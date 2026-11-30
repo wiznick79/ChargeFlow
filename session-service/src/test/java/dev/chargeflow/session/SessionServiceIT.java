@@ -23,7 +23,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -47,6 +51,8 @@ import static org.awaitility.Awaitility.await;
 
 /** Kafka → session-service → Postgres/Redis (+ session.completed, DLT) against real containers. */
 @SpringBootTest
+@AutoConfigureMockMvc
+@AutoConfigureObservability
 @Testcontainers
 class SessionServiceIT {
 
@@ -74,6 +80,10 @@ class SessionServiceIT {
     StringRedisTemplate redis;
     @Autowired
     CardSync cardSync;
+    @Autowired
+    MeterRegistry meters;
+    @Autowired
+    MockMvc mvc;
 
     private static final Instant T0 = Instant.parse("2026-03-01T10:00:00Z");
     private static KafkaProducer<String, String> producer;
@@ -360,5 +370,33 @@ class SessionServiceIT {
 
         assertThat(redis.opsForSet().isMember(RedisKeys.CARDS, "IT-OK")).isTrue();
         assertThat(redis.opsForSet().isMember(RedisKeys.CARDS, "IT-BLOCKED")).isFalse();
+    }
+
+    @Test
+    void latencyIsRecordedOnceForNewEventsAndNotForDuplicates() throws Exception {
+        String st = "CF-230";
+        long before = meters.get("chargeflow.session.event.latency").timer().count();
+        var hb = heartbeat(st);
+        send(hb);
+        awaitProcessed(hb);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(meters.get("chargeflow.session.event.latency").timer().count()).isEqualTo(before + 1));
+
+        send(hb);                                  // same event id again: duplicate, not measured
+        var sentinel = status(st, 0, ConnectorStatus.AVAILABLE);
+        send(sentinel);
+        awaitProcessed(sentinel);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(meters.get("chargeflow.session.event.latency").timer().count()).isEqualTo(before + 2));
+    }
+
+    @Test
+    void prometheusEndpointExposesLatencyBuckets() throws Exception {
+        String body = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/actuator/prometheus"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("chargeflow_session_event_latency_seconds_bucket")
+                .contains("chargeflow_session_event_latency_seconds_bucket{application=\"session-service\",le=\"2.0\"}");
     }
 }

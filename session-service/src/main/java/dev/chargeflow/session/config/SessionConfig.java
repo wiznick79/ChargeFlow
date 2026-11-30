@@ -9,6 +9,7 @@ import dev.chargeflow.session.messaging.SessionCompletedPublisher;
 import dev.chargeflow.session.messaging.StationEventListener;
 import dev.chargeflow.session.persistence.ProcessedEventRepository;
 import dev.chargeflow.session.persistence.SessionRepository;
+import dev.chargeflow.session.processing.EventLatency;
 import dev.chargeflow.session.processing.StationEventProcessor;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -25,6 +26,8 @@ import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.ExponentialBackOff;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
 
 @Configuration
 @EnableConfigurationProperties(SessionProperties.class)
@@ -91,10 +94,21 @@ public class SessionConfig {
     }
 
     @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    EventLatency eventLatency(MeterRegistry metrics, Clock clock) {
+        return new EventLatency(metrics, clock);
+    }
+
+    @Bean
     StationEventProcessor stationEventProcessor(TransactionTemplate tx, ProcessedEventRepository processed,
                                                 SessionRepository sessions, SessionCompletedPublisher publisher,
-                                                LiveStationState liveState, MeterRegistry metrics) {
-        return new StationEventProcessor(tx, processed, sessions, publisher, liveState, metrics);
+                                                LiveStationState liveState, MeterRegistry metrics,
+                                                EventLatency latency) {
+        return new StationEventProcessor(tx, processed, sessions, publisher, liveState, metrics, latency);
     }
 
     @Bean

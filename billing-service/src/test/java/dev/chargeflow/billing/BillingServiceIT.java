@@ -1,5 +1,11 @@
 package dev.chargeflow.billing;
 
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.chargeflow.billing.messaging.KafkaOutboxPublisher;
 import dev.chargeflow.billing.messaging.OutboxPublisher;
@@ -55,6 +61,8 @@ import static org.awaitility.Awaitility.await;
 // hitting a stopped database and delays JVM exit. @DirtiesContext closes the context right away.
 @Testcontainers
 @SpringBootTest
+@AutoConfigureMockMvc
+@AutoConfigureObservability
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import(BillingServiceIT.FlakyPublisherConfig.class)
 class BillingServiceIT {
@@ -77,6 +85,13 @@ class BillingServiceIT {
             }
             delegate.publish(topic, key, payload);
         }
+    }
+
+    @Test
+    void prometheusEndpointIsExposed() throws Exception {
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("jvm_memory_used_bytes")));
     }
 
     @TestConfiguration
@@ -104,6 +119,8 @@ class BillingServiceIT {
 
     @Autowired
     JdbcClient jdbc;
+    @Autowired
+    MockMvc mvc;
     @Autowired
     CdrRepository cdrs;
     @Autowired
