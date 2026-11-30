@@ -1,0 +1,8 @@
+apiVersion: v2
+name: chargeflow-infra
+description: >-
+  Infrastructure for ChargeFlow on a development cluster: single-node KRaft Kafka (with its topics),
+  Postgres 16 and Redis 7, each a StatefulSet with a PersistentVolumeClaim. Not a production setup.
+type: application
+version: 0.1.0
+appVersion: "0.2.0"

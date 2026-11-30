@@ -214,6 +214,49 @@ Tear down (add `-v` to also delete the database volume):
 docker compose down
 ```
 
+## Run on Kubernetes (kind)
+
+The same stack on a local Kubernetes cluster, packaged as two Helm charts:
+`deploy/helm/chargeflow-infra` (single-node KRaft Kafka with its topics, Postgres 16 and Redis 7 as
+StatefulSets) and `deploy/helm/chargeflow` (the five services, one template ranged over
+`services` in `values.yaml`). See [ADR 0009](docs/adr/0009-kubernetes-packaging.md).
+
+Prerequisites:
+
+- Docker Desktop (running) and `kubectl` (Docker Desktop ships it)
+- kind: `winget install Kubernetes.kind`
+- Helm (optional): `winget install Helm.Helm`. Without it, the script runs the `alpine/helm` image.
+- Ports 8080 and 8084 free: stop `scripts/demo.ps1` or the compose `apps` profile first.
+
+```powershell
+./scripts/kind-up.ps1      # create cluster "chargeflow", build and load the images, install both charts
+./scripts/kind-smoke.ps1   # end-to-end check, including a rolling restart (prints PASS/FAIL)
+./scripts/kind-down.ps1    # delete the cluster and its data
+```
+
+`kind-up.ps1` takes a few minutes the first time (image builds); `-SkipBuild` reuses the images.
+The dashboard is then at http://localhost:8084 and the gateway accepts stations at
+`ws://localhost:8080/ocpp/<stationId>` (NodePorts 30084 and 30080, mapped in
+`deploy/kind/kind-config.yaml`). Everything runs in namespace `chargeflow` on context
+`kind-chargeflow`:
+
+```powershell
+kubectl --context kind-chargeflow -n chargeflow get pods
+kubectl --context kind-chargeflow -n chargeflow logs deploy/session-service
+```
+
+`kind-smoke.ps1` waits for the rollouts and for three completed sessions, checks that every service
+runs as uid 10001 with a read-only root filesystem, restarts session-service and ocpp-gateway while
+the simulator runs, then stops the simulator (it is left scaled to 0) and asserts that every completed
+session has exactly one CDR.
+
+The services run with the `dev` profile (`global.springProfiles`), so the demo cards and tariffs are
+seeded. The database password comes from the Secret `chargeflow-db`, which `kind-up.ps1` creates with
+the local-development password `chargeflow`; on a real cluster, provide that Secret yourself and set
+`global.springProfiles` to a profile without seed data. Setting `db.existingSecret=""` makes the chart
+create the Secret from `db.password` (demo only). The pods start in any order: without the
+infrastructure they stay running but not ready, and become ready once it is installed.
+
 ## Simulator configuration
 
 Set under `chargeflow.simulator` in `station-simulator/src/main/resources/application.yml` (or as

@@ -1,0 +1,6 @@
+{{- range $name, $svc := .Values.services }}
+{{- if or (ne $name "station-simulator") $.Values.simulator.enabled }}
+---
+{{ include "chargeflow.service" (dict "name" $name "svc" $svc "root" $) }}
+{{- end }}
+{{- end }}

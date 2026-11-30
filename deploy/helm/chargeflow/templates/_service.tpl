@@ -1,0 +1,160 @@
+{{/*
+One ChargeFlow service: ConfigMap, Deployment and Service.
+Called with (dict "name" <key of .Values.services> "svc" <its values> "root" $).
+*/}}
+
+{{- define "chargeflow.labels" -}}
+app.kubernetes.io/name: {{ .name }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/part-of: chargeflow
+app.kubernetes.io/component: service
+app.kubernetes.io/version: {{ .root.Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .root.Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
+{{- end }}
+
+{{- define "chargeflow.selector" -}}
+app.kubernetes.io/name: {{ .name }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+{{- end }}
+
+{{- define "chargeflow.dbSecretName" -}}
+{{- .Values.db.existingSecret | default "chargeflow-db" -}}
+{{- end }}
+
+{{/* Plain environment of a service: global env, then the service's env, then fixed keys. */}}
+{{- define "chargeflow.env" -}}
+{{- $env := merge (dict) (.svc.env | default dict) .root.Values.global.env -}}
+{{- $_ := set $env "SPRING_PROFILES_ACTIVE" .root.Values.global.springProfiles -}}
+{{- $_ := set $env "SERVER_PORT" (toString .svc.port) -}}
+{{- if .svc.database }}
+{{- $_ := set $env "DB_USER" .root.Values.db.user -}}
+{{- end }}
+{{- range $k, $v := $env }}
+{{ $k }}: {{ $v | toString | quote }}
+{{- end }}
+{{- end }}
+
+{{- define "chargeflow.service" -}}
+{{- $name := .name }}
+{{- $svc := .svc }}
+{{- $root := .root }}
+{{- $env := include "chargeflow.env" . | trim }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  labels:
+    {{- include "chargeflow.labels" . | nindent 4 }}
+data:
+  {{- $env | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chargeflow.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $svc.replicas | default 1 }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # a replacement must be ready before the old pod goes
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "chargeflow.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "chargeflow.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ $env | sha256sum }}
+    spec:
+      # Without this, the "redis" Service would inject REDIS_PORT=tcp://..., which Spring reads as
+      # the Redis port.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $root.Values.global.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001    # the "chargeflow" user of docker/service.Dockerfile
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: {{ $name }}
+          image: {{ $svc.image }}
+          imagePullPolicy: {{ $root.Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+          envFrom:
+            - configMapRef:
+                name: {{ $name }}-config
+          {{- if $svc.database }}
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "chargeflow.dbSecretName" $root }}
+                  key: {{ $root.Values.db.secretKey }}
+          {{- end }}
+          # Generous: a cold JVM on a busy laptop node, or Flyway waiting for Postgres, takes a while.
+          # Liveness and readiness only start once this has succeeded.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          {{- if $svc.preStopSleepSeconds }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "{{ $svc.preStopSleepSeconds }}"]
+          {{- end }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp   # Tomcat work dirs and the JVM's hsperfdata
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chargeflow.labels" . | nindent 4 }}
+spec:
+  type: {{ if $svc.nodePort }}NodePort{{ else }}ClusterIP{{ end }}
+  selector:
+    {{- include "chargeflow.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+      {{- if $svc.nodePort }}
+      nodePort: {{ $svc.nodePort }}
+      {{- end }}
+{{- end }}
