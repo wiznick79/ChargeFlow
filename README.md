@@ -5,7 +5,7 @@ An event-driven backend for an EV charging network. Simulated stations speak a s
 records (CDRs), keeps live station state in Redis, and exposes a REST API and a small dashboard.
 
 Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
-See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for scope and [docs/adr](docs/adr) for design decisions.
+Design decisions are recorded in [docs/adr](docs/adr).
 
 > **Status:** Phase 1, milestone M1 (skeleton). Services start and expose health endpoints but have
 > no business logic yet.

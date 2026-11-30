@@ -8,3 +8,6 @@ target/
 *.log
 .env
 .claude/settings.local.json
+
+# Local project brief (working spec, not published)
+PROJECT_BRIEF.md
