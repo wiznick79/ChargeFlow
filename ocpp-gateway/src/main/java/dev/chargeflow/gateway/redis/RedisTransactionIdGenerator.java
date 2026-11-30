@@ -6,7 +6,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 /** Network-wide unique ids via Redis INCR (atomic, survives gateway restarts and replicas). */
 public class RedisTransactionIdGenerator implements TransactionIdGenerator {
 
-    public static final String KEY = "chargeflow:transaction-id";
+    public static final String KEY = dev.chargeflow.common.RedisKeys.TRANSACTION_ID;
 
     private final StringRedisTemplate redis;
 

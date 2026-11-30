@@ -7,9 +7,9 @@ records (CDRs), keeps live station state in Redis, and exposes a REST API and a 
 Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
 Design decisions are recorded in [docs/adr](docs/adr).
 
-> **Status:** Phase 1, milestone M2 (gateway and simulator). Stations can connect, run full charging
-> sessions and have their messages published to Kafka. Session, billing and API services are still
-> skeletons.
+> **Status:** Phase 1, milestone M3 (session service). Stations connect, run full charging sessions,
+> and the session service turns the events into sessions in Postgres, live station state in Redis and
+> `session.completed` events. Billing and the API are still skeletons.
 
 ```
 station-simulator --OCPP 1.6J/WebSocket--> ocpp-gateway --Kafka--> session-service --Kafka--> billing-service
@@ -59,31 +59,58 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    mvn verify
    ```
 
-3. Start the gateway, then the simulator (two terminals). The `dev` profile seeds the demo cards and
-   makes the simulator fast, reproducible (fixed seed) and slightly unreliable (random disconnects,
-   faults and duplicate messages):
+3. Start the gateway, the session service and the simulator (three terminals). The `dev` profile
+   seeds the demo cards (`CARD-001`..`CARD-003`; `CARD-BAD` is blocked) and makes the simulator fast,
+   reproducible (fixed seed) and slightly unreliable (random disconnects, faults and duplicates):
 
    ```powershell
    mvn -pl ocpp-gateway spring-boot:run "-Dspring-boot.run.profiles=dev"
    ```
 
    ```powershell
+   mvn -pl session-service spring-boot:run "-Dspring-boot.run.profiles=dev"
+   ```
+
+   ```powershell
    mvn -pl station-simulator spring-boot:run "-Dspring-boot.run.profiles=dev"
    ```
 
-4. Watch the events arrive, either in Kafka UI (topic `ocpp.station-events`) or on the console:
+4. Watch what happens. Events and completed sessions on Kafka (or in Kafka UI):
 
    ```powershell
    docker exec chargeflow-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic ocpp.station-events --from-beginning --property print.key=true
    ```
 
-Gateway metrics (connected stations, messages by action and outcome, errors by code) are at
-http://localhost:8080/actuator/metrics, e.g. `chargeflow.gateway.messages`.
+   ```powershell
+   docker exec chargeflow-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic session.completed --from-beginning
+   ```
+
+   Sessions in Postgres, and live station state in Redis:
+
+   ```powershell
+   docker exec chargeflow-postgres psql -U chargeflow -c "select station_id, transaction_id, status, energy_wh from session.charging_session order by started_at desc limit 10"
+   ```
+
+   ```powershell
+   docker exec chargeflow-redis redis-cli hgetall chargeflow:station:CF-001
+   ```
+
+   Records the session service could not process end up on `ocpp.station-events.dlt`.
+
+Metrics: the gateway exposes connected stations, messages by action/outcome and errors by code at
+http://localhost:8080/actuator/metrics (`chargeflow.gateway.*`); the session service exposes
+`chargeflow.session.events` (by event type and outcome: applied, duplicate, ignored) at
+http://localhost:8082/actuator/metrics.
+
+Live state in Redis (`chargeflow:station:{id}`): `status`, `lastHeartbeat`, `lastSeen`,
+`activeSessionId`, `latestPowerW`, `latestEnergyWh`, plus per-connector status, session and power.
+The key `chargeflow:station:{id}:online` expires 3 minutes after the last message.
 
 Connection defaults match `docker-compose.yml` (Kafka `localhost:9092`, Postgres `localhost:5432`
 db/user/password `chargeflow`, Redis `localhost:6379`). Everything is overridable through environment
-variables (`KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST`, `REDIS_PORT`, `GATEWAY_URL`, `SERVER_PORT`);
-nothing secret is committed (the Postgres password is a local-development value).
+variables (`KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST`, `REDIS_PORT`, `DB_URL`, `DB_USER`, `DB_PASSWORD`,
+`GATEWAY_URL`, `SERVER_PORT`). Nothing secret is committed: without the `dev` profile the database
+password must be supplied as `DB_PASSWORD` (the `dev` profile sets the local-development value).
 
 Tear down (add `-v` to also delete the database volume):
 
@@ -112,7 +139,9 @@ command-line/environment overrides):
   simulator scenarios and energy model).
 - Integration tests: `*IT`, run by Failsafe during `mvn verify` with Testcontainers (Docker must be
   running). `OcppGatewayIT` drives the real gateway with a WebSocket client against Kafka and Redis.
+  `SessionServiceIT` feeds events into Kafka and checks Postgres, Redis, `session.completed` and the
+  dead-letter topic (redelivery, out-of-order events, poison messages, online-flag expiry).
 
 ## Roadmap
 
-M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service · M4 Billing · M5 API and dashboard · M6 Polish and E2E
+M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing · M5 API and dashboard · M6 Polish and E2E

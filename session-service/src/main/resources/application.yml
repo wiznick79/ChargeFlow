@@ -1,15 +1,53 @@
 spring:
   application:
     name: session-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargeflow?currentSchema=session}
+    username: ${DB_USER:chargeflow}
+    password: ${DB_PASSWORD:}
+  flyway:
+    schemas: session
+    default-schema: session
+    create-schemas: true
+    # The dev profile adds seed migrations; do not fail when they are absent in another profile.
+    ignore-migration-patterns: "*:missing"
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: session-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      concurrency: 3
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
 
 server:
   port: ${SERVER_PORT:8082}
+
+chargeflow:
+  session:
+    online-ttl: 3m           # a station counts as online for this long after its last message
+    kafka-send-timeout: 5s
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       probes:

@@ -5,7 +5,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 public class RedisCardRegistry implements CardRegistry {
 
-    public static final String KEY = "chargeflow:cards";
+    public static final String KEY = dev.chargeflow.common.RedisKeys.CARDS;
 
     private final StringRedisTemplate redis;
 

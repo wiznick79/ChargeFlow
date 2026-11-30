@@ -29,8 +29,11 @@ import dev.chargeflow.common.ocpp.message.StopTransactionRequest;
 import dev.chargeflow.common.ocpp.message.StopTransactionResponse;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -38,9 +41,9 @@ import java.util.UUID;
  * The protocol logic of the gateway, free of WebSocket, Kafka and Redis specifics: turns one CALL
  * into a response payload and (usually) a normalized {@link StationEvent}.
  *
- * <p>Event ids are derived from {@code stationId + uniqueId}. If a message is ever processed twice
- * (e.g. the gateway crashed between publishing and remembering the reply), the duplicate event has
- * the same id and downstream consumers drop it.
+ * <p>Event ids are derived from {@code stationId + uniqueId + fingerprint(action, payload)}. If a
+ * message is ever processed twice (e.g. the gateway crashed between publishing and remembering the
+ * reply), the duplicate event has the same id and downstream consumers drop it.
  */
 public final class OcppRequestHandler {
 
@@ -65,7 +68,7 @@ public final class OcppRequestHandler {
     public Outcome handle(String stationId, OcppFrame.Call call) {
         try {
             Instant receivedAt = clock.instant();
-            UUID eventId = eventId(stationId, call.uniqueId());
+            UUID eventId = eventId(stationId, call);
             return switch (call.action()) {
                 case "BootNotification" -> boot(stationId, eventId, receivedAt, call.payload());
                 case "Heartbeat" -> heartbeat(stationId, eventId, receivedAt, call.payload());
@@ -82,8 +85,25 @@ public final class OcppRequestHandler {
         }
     }
 
-    public static UUID eventId(String stationId, String uniqueId) {
-        return UUID.nameUUIDFromBytes((stationId + ":" + uniqueId).getBytes(StandardCharsets.UTF_8));
+    /**
+     * Stable identity of a message: the same message re-sent yields the same event id, while a
+     * different message that merely reuses a unique id (stations may restart their counters on
+     * reboot) yields a different one.
+     */
+    public static UUID eventId(String stationId, OcppFrame.Call call) {
+        return UUID.nameUUIDFromBytes(
+                (stationId + ":" + call.uniqueId() + ":" + fingerprint(call)).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** SHA-256 over action and payload text; identical re-sends produce the identical fingerprint. */
+    public static String fingerprint(OcppFrame.Call call) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest((call.action() + "|" + call.payload()).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is required by the Java platform", e);
+        }
     }
 
     private Outcome boot(String stationId, UUID eventId, Instant receivedAt, JsonNode payload) {

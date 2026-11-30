@@ -216,6 +216,24 @@ class OcppGatewayIT {
     }
 
     @Test
+    void aRebootedStationReusingUniqueIdsIsNotMistakenForADuplicate() throws Exception {
+        String station = "CF-108";
+        try (var client = OcppTestClient.connect(port, station)) {
+            client.send("[2,\"1\",\"StatusNotification\",{\"connectorId\":1,\"errorCode\":\"NoError\",\"status\":\"Available\"}]");
+            client.next();
+        }
+        try (var client = OcppTestClient.connect(port, station)) { // "rebooted": counter starts at 1 again
+            client.send("[2,\"1\",\"StatusNotification\",{\"connectorId\":1,\"errorCode\":\"NoError\",\"status\":\"Charging\"}]");
+            client.next();
+        }
+
+        List<StationEvent> events = awaitEvents(station, 2);
+        assertThat(events).extracting(e -> ((StationStatusChanged) e).status().name())
+                .containsExactly("AVAILABLE", "CHARGING");
+        assertThat(events.get(0).eventId()).isNotEqualTo(events.get(1).eventId());
+    }
+
+    @Test
     void reconnectingStationReplacesTheOldConnectionAndKeepsDedupe() throws Exception {
         String station = "CF-105";
         String boot = "[2,\"boot-1\",\"BootNotification\",{\"chargePointVendor\":\"Acme\",\"chargePointModel\":\"AC22\"}]";

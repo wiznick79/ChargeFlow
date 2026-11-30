@@ -90,7 +90,8 @@ public class OcppWebSocketHandler extends TextWebSocketHandler implements SubPro
     }
 
     private void handleCall(WebSocketSession session, String stationId, OcppFrame.Call call) throws IOException {
-        Optional<String> previousReply = dedupe.findReply(stationId, call.uniqueId());
+        String fingerprint = OcppRequestHandler.fingerprint(call);
+        Optional<String> previousReply = dedupe.findReply(stationId, call.uniqueId(), fingerprint);
         if (previousReply.isPresent()) {
             log.debug("Duplicate {} {} from {}: replaying reply", call.action(), call.uniqueId(), stationId);
             metrics.message(call.action(), "duplicate");
@@ -104,7 +105,7 @@ public class OcppWebSocketHandler extends TextWebSocketHandler implements SubPro
             String reply = OcppFrameCodec.serialize(new OcppFrame.CallResult(call.uniqueId(), outcome.responsePayload()));
             // Publish first, remember second: a crash in between leads to a re-publish of the same
             // eventId when the station retries, which consumers deduplicate (at-least-once).
-            dedupe.saveReply(stationId, call.uniqueId(), reply);
+            dedupe.saveReply(stationId, call.uniqueId(), fingerprint, reply);
             metrics.message(call.action(), "ok");
             send(session, reply);
         } catch (OcppProtocolException e) {

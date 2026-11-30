@@ -20,13 +20,17 @@ stations that reconnect or re-send messages to be handled safely.
 3. **Protocol errors never close the connection.** Malformed frames and invalid payloads get a
    CALLERROR (`-1` as id when the id is unreadable); the connection stays open.
 4. **Idempotency by reply replay.** After handling a CALL the gateway stores the reply in Redis for
-   10 minutes under `stationId + uniqueId`. A re-sent CALL gets the stored reply and nothing is
-   published again.
+   10 minutes under `stationId + uniqueId`, together with a SHA-256 fingerprint of action and
+   payload. A re-sent CALL (same fingerprint) gets the stored reply and nothing is published again.
+   A *different* message that only reuses an old unique id is processed normally. This matters:
+   real stations restart their message counters when they reboot, and the first version of this
+   rule (keyed on ids alone) made the gateway and downstream consumers silently drop genuine
+   messages. It was found by running the simulator twice against the same stack.
 5. **At-least-once publishing.** The gateway publishes to Kafka and waits for the ack (`acks=all`,
    idempotent producer) *before* replying and storing the reply. If the gateway dies between publish
    and store, the station retries and the event is published again. To make that harmless, the
-   `eventId` is derived deterministically from `stationId + uniqueId`, so consumers can drop the
-   duplicate by `eventId`. One known gap: a retried `StartTransaction` in that crash window would
+   `eventId` is derived deterministically from `stationId + uniqueId + fingerprint`, so consumers
+   can drop the duplicate by `eventId`. One known gap: a retried `StartTransaction` in that crash window would
    allocate a second transaction id; session-service must also guard on natural keys.
 6. **Events are JSON strings** on Kafka (`StringSerializer`), written and read with the shared
    `ChargeFlowJson` mapper and polymorphic `type` field, rather than Spring's JSON serializer with

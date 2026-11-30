@@ -1,0 +1,10 @@
+# Local development defaults; they match docker-compose.yml.
+spring:
+  datasource:
+    password: chargeflow
+  flyway:
+    locations: classpath:db/migration,classpath:db/dev
+
+logging:
+  level:
+    dev.chargeflow: DEBUG

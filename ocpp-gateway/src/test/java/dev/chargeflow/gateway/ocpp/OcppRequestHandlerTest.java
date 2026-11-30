@@ -141,7 +141,7 @@ class OcppRequestHandlerTest {
     }
 
     @Test
-    void eventIdIsDeterministicPerStationAndUniqueId() {
+    void eventIdIsDeterministicPerStationUniqueIdAndContent() {
         var first = handler.handle(STATION, call("same", "Heartbeat", "{}")).event().orElseThrow();
         var again = handler.handle(STATION, call("same", "Heartbeat", "{}")).event().orElseThrow();
         var otherStation = handler.handle("CF-002", call("same", "Heartbeat", "{}")).event().orElseThrow();
@@ -150,6 +150,17 @@ class OcppRequestHandlerTest {
         assertThat(again.eventId()).isEqualTo(first.eventId());
         assertThat(otherStation.eventId()).isNotEqualTo(first.eventId());
         assertThat(otherId.eventId()).isNotEqualTo(first.eventId());
+    }
+
+    @Test
+    void aDifferentMessageReusingAnOldUniqueIdGetsADifferentEventId() {
+        String body = "{\"connectorId\":1,\"errorCode\":\"NoError\",\"status\":\"%s\"}";
+        var available = handler.handle(STATION, call("1", "StatusNotification", body.formatted("Available")))
+                .event().orElseThrow();
+        var charging = handler.handle(STATION, call("1", "StatusNotification", body.formatted("Charging")))
+                .event().orElseThrow();
+
+        assertThat(charging.eventId()).isNotEqualTo(available.eventId());
     }
 
     @Test
