@@ -24,6 +24,9 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
       concurrency: 3
+      observation-enabled: true   # consumer span continues the traceparent header of the record
+    template:
+      observation-enabled: true   # producer span, injects traceparent into outgoing records
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -41,10 +44,22 @@ chargeflow:
       poll-interval: 500ms   # how often unpublished outbox rows are relayed to Kafka
       batch-size: 50         # max rows relayed per poll
 
+logging:
+  pattern:
+    correlation: "[${spring.application.name:},%X{traceId:-},%X{spanId:-}] "
+
 management:
   metrics:
     tags:
       application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:0.1}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+      export:
+        enabled: ${TRACING_ENABLED:false}   # no collector needed for local runs and tests
   endpoints:
     web:
       exposure:
