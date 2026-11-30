@@ -42,6 +42,27 @@ class SessionLifecycleTest {
     }
 
     @Test
+    void timestampsAreCutToMicrosecondsSoTheyMatchWhatPostgresStores() {
+        Instant withNanos = Instant.parse("2026-03-01T10:00:00.123456789Z");
+        Instant micros = Instant.parse("2026-03-01T10:00:00.123456Z");
+
+        var started = SessionLifecycle.onStarted(Optional.empty(),
+                new TransactionStarted(UUID.randomUUID(), "CF-001", withNanos, T0, StationEvent.CURRENT_VERSION,
+                        42, 1, "CARD-1", 1000), NEW_ID).session();
+        var metered = SessionLifecycle.onMeterValues(Optional.of(active(1000, 0)),
+                new MeterValuesReceived(UUID.randomUUID(), "CF-001", withNanos, T0, StationEvent.CURRENT_VERSION,
+                        1, 42L, 1600, 7000)).session();
+        var stopped = SessionLifecycle.onStopped(Optional.of(active(1000, 0)),
+                new TransactionStopped(UUID.randomUUID(), "CF-001", withNanos, T0, StationEvent.CURRENT_VERSION,
+                        42, "CARD-1", 2000, "Local"), NEW_ID).session();
+
+        assertThat(started.startedAt()).isEqualTo(micros);
+        assertThat(metered.lastEnergyAt()).isEqualTo(micros);
+        assertThat(stopped.stoppedAt()).isEqualTo(micros);
+        assertThat(stopped.lastEnergyAt()).isEqualTo(micros);
+    }
+
+    @Test
     void lastEnergyAtMovesOnlyWhenEnergyIncreases() {
         Instant first = T0.plusSeconds(60);
         var afterFirst = SessionLifecycle.onMeterValues(Optional.of(active(1000, 0)),

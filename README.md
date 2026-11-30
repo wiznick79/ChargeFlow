@@ -1,23 +1,56 @@
 # ChargeFlow
 
+[![CI](https://github.com/wiznick79/ChargeFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/wiznick79/ChargeFlow/actions/workflows/ci.yml)
+
 An event-driven backend for an EV charging network. Simulated stations speak a subset of the public
 **OCPP 1.6J** protocol; the backend turns messages into charging sessions and priced charge detail
 records (CDRs), keeps live station state in Redis, and exposes a REST API and a small dashboard.
 
 Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
-Design decisions are recorded in [docs/adr](docs/adr).
 
-> **Status:** Phase 1, milestone M5 (API and dashboard). Stations connect and charge; the session
-> service turns events into sessions and live station state; billing prices each completed session
-> into a charge detail record; the API and a small dashboard show it all live.
+![The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue](docs/img/dashboard.jpg)
 
+> **Status:** Phase 1 is complete. Stations connect and charge; the session service turns events into
+> sessions and live station state; billing prices each completed session into a charge detail record;
+> the API and a small dashboard show it all live. Phase 2 (containers, Kubernetes, observability) is next.
+
+**Where to read more:** [Architecture and design trade-offs](docs/architecture.md) ·
+[Architecture decision records](docs/adr) · [REST API](#rest-api)
+
+```mermaid
+flowchart LR
+    SIM["station-simulator"] -- "OCPP 1.6J / WebSocket" --> GW["ocpp-gateway"]
+    GW -- "Kafka" --> SES["session-service"]
+    SES -- "Kafka" --> BIL["billing-service"]
+    SES --- PGS[("Postgres")]
+    SES --- R[("Redis")]
+    BIL --- PGB[("Postgres")]
+    API["api-dashboard<br/>REST + UI"] --- R
+    API --- PGS
+    API --- PGB
 ```
-station-simulator --OCPP 1.6J/WebSocket--> ocpp-gateway --Kafka--> session-service --Kafka--> billing-service
-                                                                       |   \                       |
-                                                                   Postgres Redis              Postgres
-                                                                         \    |                 /
-                                                                          api-dashboard (REST + UI)
+
+## Try it in two minutes
+
+With JDK 21, Maven and Docker installed, from a PowerShell prompt in the repository root:
+
+```powershell
+./scripts/demo.ps1
 ```
+
+This starts Kafka, Postgres and Redis, builds the project, starts the gateway, session service,
+billing service, API and a simulator with four stations, and opens the dashboard at
+http://localhost:8084. Within a minute you will see stations connect, sessions start and finish,
+and priced CDRs and revenue accumulate. The simulator is seeded, so runs are reproducible, and it
+injects a few disconnects, faults and duplicate messages to exercise the failure handling. The API
+docs are at http://localhost:8084/swagger-ui.html.
+
+```powershell
+./scripts/stop-demo.ps1            # stop the services
+./scripts/stop-demo.ps1 -Infra -Volumes   # also stop Docker and delete the data
+```
+
+The manual steps behind the script are in [Quick start](#quick-start).
 
 ## Modules
 
@@ -29,6 +62,7 @@ station-simulator --OCPP 1.6J/WebSocket--> ocpp-gateway --Kafka--> session-servi
 | `session-service` | Builds sessions, Postgres + Redis | 8082 |
 | `billing-service` | Prices sessions into CDRs | 8083 |
 | `api-dashboard` | REST API + dashboard | 8084 |
+| `e2e` | End-to-end test: the real jars plus the simulator against Testcontainers | – |
 
 Java package root is `dev.chargeflow.<module>` using the short module name (`simulator`, `gateway`,
 `session`, `billing`, `api`, `common`).
@@ -199,7 +233,29 @@ command-line/environment overrides):
   `ApiIT` runs the API against real Postgres and Redis (tables built from the other services' own
   migrations) and checks pagination, filters, stats, OpenAPI, the dashboard and read-only access;
   `ApiControllersTest` (MockMvc) covers request validation and error responses.
+- End-to-end test: `PipelineE2EIT` (module `e2e`) starts the real gateway, session, billing and API
+  jars and the simulator as separate processes against Kafka, Postgres and Redis containers. After the
+  simulator has run 6 sessions it recomputes, independently, what each session should have delivered
+  and cost from the raw `ocpp.station-events` stream, and checks that Postgres, `billing.cdr-created`
+  and the API agree: 6 sessions, 6 CDRs, correct energy, idle time and amounts, nothing dead-lettered.
+  It runs last in `mvn verify` because it launches the jars the other modules build. To run it alone:
 
-## Roadmap
+  ```powershell
+  mvn -DskipTests package
+  mvn -pl common,e2e verify
+  ```
 
-M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E
+  To skip it (and everything else that needs Docker) while developing: `mvn verify -DskipITs`.
+
+CI (`.github/workflows/ci.yml`) runs `mvn -B verify` on every push and pull request.
+
+## Phase 1 status and what comes next
+
+Phase 1 delivers the full event-driven path from OCPP station to priced charge detail record, with
+tests at every level. Not in scope yet, by design: Kubernetes, Helm, cloud deployment, OpenTelemetry
+and Grafana dashboards, authentication, OCPI roaming, driver and fleet cards. The services are
+stateless, configured through environment variables and expose Actuator health probes, so Phase 2
+(Dockerfiles, Helm, kind/k3s, metrics and an event-to-session latency SLO, load testing) can build
+directly on this. [docs/architecture.md](docs/architecture.md) lists the known limits.
+
+M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E ✅

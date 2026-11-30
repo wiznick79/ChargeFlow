@@ -27,6 +27,8 @@
         <module>session-service</module>
         <module>billing-service</module>
         <module>api-dashboard</module>
+        <!-- Keep last: it launches the jars the modules above build (see e2e/README note in the test). -->
+        <module>e2e</module>
     </modules>
 
     <properties>

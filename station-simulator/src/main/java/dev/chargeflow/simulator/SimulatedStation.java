@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Random;
 
@@ -112,10 +113,15 @@ public final class SimulatedStation implements Runnable {
         JsonNode response = link.call("BootNotification",
                 new BootNotificationRequest("ChargeFlow Sim", "SIM-AC22", "1.0.0"), false);
         log.info("{} booted: {}", stationId, response.path("status").asText());
-        sendStatus(0, ConnectorStatus.AVAILABLE, "NoError", clock.instant());
+        sendStatus(0, ConnectorStatus.AVAILABLE, "NoError", now());
         for (int connector = 1; connector <= props.connectorsPerStation(); connector++) {
-            sendStatus(connector, ConnectorStatus.AVAILABLE, "NoError", clock.instant());
+            sendStatus(connector, ConnectorStatus.AVAILABLE, "NoError", now());
         }
+    }
+
+    /** Real stations report millisecond timestamps (OCPP); do the same instead of nanoseconds. */
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MILLIS);
     }
 
     // ---- one charging session --------------------------------------------------------------------
@@ -124,7 +130,7 @@ public final class SimulatedStation implements Runnable {
         String idTag = props.idTags().get(random.nextInt(props.idTags().size()));
         int powerW = EnergyModel.pickPowerW(random);
         long stepSeconds = props.messageInterval().toSeconds() * props.timeAcceleration();
-        Instant simNow = clock.instant();
+        Instant simNow = now();
 
         sendStatus(connector, ConnectorStatus.PREPARING, "NoError", simNow);
         JsonNode auth = send("Authorize", new AuthorizeRequest(idTag));
