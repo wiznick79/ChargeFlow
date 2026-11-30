@@ -87,6 +87,16 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    docker compose --profile ui up -d
    ```
 
+   Alternatively run the whole stack in containers (builds the five service images from
+   `docker/service.Dockerfile` the first time; this replaces steps 2 and 3, and the dashboard is then
+   at http://localhost:8084):
+
+   ```powershell
+   docker compose --profile apps up -d --build
+   ```
+
+   `scripts/image-smoke.ps1 -Module <name> -WithInfra` builds and health-checks a single image.
+
 2. Build and test everything (integration tests start their own containers, so Docker must be running):
 
    ```powershell

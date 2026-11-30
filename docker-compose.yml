@@ -1,6 +1,7 @@
 # Local infrastructure for ChargeFlow. Application services run from Maven/your IDE (see README).
 #   docker compose up -d            -> kafka, postgres, redis
 #   docker compose --profile ui up -d -> additionally kafka-ui on http://localhost:8090
+#   docker compose --profile apps up -d --build -> additionally the five services (images built from docker/service.Dockerfile)
 name: chargeflow
 
 services:
@@ -92,6 +93,76 @@ services:
     environment:
       KAFKA_CLUSTERS_0_NAME: chargeflow
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
+
+  # ---- Application services (profile "apps"): built from docker/service.Dockerfile ----
+  ocpp-gateway:
+    profiles: ["apps"]
+    image: chargeflow/ocpp-gateway:dev
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { MODULE: ocpp-gateway, PORT: "8080" } }
+    container_name: chargeflow-ocpp-gateway
+    depends_on: &infra
+      kafka-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports: ["8080:8080"]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      REDIS_HOST: redis
+
+  session-service:
+    profiles: ["apps"]
+    image: chargeflow/session-service:dev
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { MODULE: session-service, PORT: "8082" } }
+    container_name: chargeflow-session-service
+    depends_on: *infra
+    ports: ["8082:8082"]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      REDIS_HOST: redis
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=session
+      DB_USER: chargeflow
+      DB_PASSWORD: chargeflow   # local development only
+
+  billing-service:
+    profiles: ["apps"]
+    image: chargeflow/billing-service:dev
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { MODULE: billing-service, PORT: "8083" } }
+    container_name: chargeflow-billing-service
+    depends_on: *infra
+    ports: ["8083:8083"]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=billing
+      DB_USER: chargeflow
+      DB_PASSWORD: chargeflow   # local development only
+
+  api-dashboard:
+    profiles: ["apps"]
+    image: chargeflow/api-dashboard:dev
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { MODULE: api-dashboard, PORT: "8084" } }
+    container_name: chargeflow-api-dashboard
+    depends_on: *infra
+    ports: ["8084:8084"]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      REDIS_HOST: redis
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?readOnlyMode=always
+      DB_USER: chargeflow
+      DB_PASSWORD: chargeflow   # local development only
+
+  station-simulator:
+    profiles: ["apps"]
+    image: chargeflow/station-simulator:dev
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { MODULE: station-simulator, PORT: "8081" } }
+    container_name: chargeflow-station-simulator
+    depends_on: [ocpp-gateway]
+    ports: ["8081:8081"]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      GATEWAY_URL: ws://ocpp-gateway:8080/ocpp
 
 volumes:
   postgres-data:
