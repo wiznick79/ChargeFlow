@@ -1,0 +1,97 @@
+# Local infrastructure for ChargeFlow. Application services run from Maven/your IDE (see README).
+#   docker compose up -d            -> kafka, postgres, redis
+#   docker compose --profile ui up -d -> additionally kafka-ui on http://localhost:8090
+name: chargeflow
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: chargeflow-kafka
+    ports:
+      - "9092:9092"   # host listener: apps running on your machine use localhost:9092
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: HOST://:9092,INTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,INTERNAL://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 15s
+
+  # One-shot: creates the topics (partitions matter: events are keyed by stationId).
+  kafka-init:
+    image: apache/kafka:3.9.1
+    container_name: chargeflow-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        B=kafka:19092
+        T=/opt/kafka/bin/kafka-topics.sh
+        $$T --bootstrap-server $$B --create --if-not-exists --topic ocpp.station-events --partitions 6 --replication-factor 1
+        $$T --bootstrap-server $$B --create --if-not-exists --topic ocpp.station-events.dlt --partitions 1 --replication-factor 1
+        $$T --bootstrap-server $$B --create --if-not-exists --topic session.completed --partitions 6 --replication-factor 1
+        $$T --bootstrap-server $$B --create --if-not-exists --topic session.completed.dlt --partitions 1 --replication-factor 1
+        $$T --bootstrap-server $$B --create --if-not-exists --topic billing.cdr-created --partitions 6 --replication-factor 1
+        $$T --bootstrap-server $$B --list
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: chargeflow-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: chargeflow
+      POSTGRES_USER: chargeflow
+      POSTGRES_PASSWORD: chargeflow   # local development only
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chargeflow -d chargeflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: chargeflow-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: chargeflow-kafka-ui
+    profiles: ["ui"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8090:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: chargeflow
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
+
+volumes:
+  postgres-data:
