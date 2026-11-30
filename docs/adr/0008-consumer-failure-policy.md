@@ -33,14 +33,19 @@ The failures fall into three groups with different right answers:
 2. **Transient: retry without a deadline and pause the container.** The back-off function returns an
    `ExponentialBackOff` from 0.5 s, doubling, capped at 30 s per interval, with no maximum elapsed
    time. Spring Kafka's `ContainerPausingBackOffHandler` pauses the listener container for each
-   back-off interval instead of sleeping on the consumer thread, so the consumer keeps polling (and
-   stays in the group) while it fetches nothing. The failed record is re-sought and retried when the
-   container resumes.
+   back-off interval instead of sleeping on the consumer thread, so the consumers keep polling (and
+   stay in the group) while they fetch nothing. The failed record is re-sought and retried when the
+   container resumes. Spring hands the handler the parent concurrent container, so the pause covers
+   every partition of the service; that is intended, since the dependency is down for all of them.
+   A small `ByFailureBackOffHandler` routes by exception: only transient failures go to the pausing
+   handler.
 3. **Poison: never retried.** `PoisonEventException` (and billing's `NoApplicableTariffException`, a
    subclass) goes straight to `<topic>.dlt`, as before.
 4. **Everything else: bounded, then dead-letter.** Unclassified exceptions keep the old exponential
    back-off with a window of `chargeflow.<session|billing>.retry.max-elapsed` (default `32s`), then
-   go to the DLT, partition chosen by the producer (`-1`) because the DLT has fewer partitions.
+   go to the DLT, partition chosen by the producer (`-1`) because the DLT has fewer partitions. This
+   back-off uses Spring Kafka's `DefaultBackOffHandler`: it sleeps only the failing consumer thread,
+   and the other consumers of the service keep processing their partitions.
 5. **One class per service.** `ConsumerErrorHandling` exists in both services with the same shape, the
    way `PoisonEventException` already does; the services share no code beyond the event contract in
    `common`.
@@ -52,13 +57,15 @@ The failures fall into three groups with different right answers:
   `BillingServiceIT` (`outageLongerThanRetryWindowDoesNotDeadLetter`), which pause the Postgres
   container well past a 2 s retry window.
 - Positive: poison records still leave immediately and bugs still cannot hold a partition forever.
-- Negative: a permanent failure misclassified as transient blocks its partition, and pauses that
-  consumer, until someone deploys a fix or moves the offset. This is why the transient list is short
-  and explicit, and why unknown exceptions stay bounded instead of being treated as transient by
-  default: an unknown exception costs at most the retry window, a wrong "transient" costs an outage.
+- Negative: a permanent failure misclassified as transient stalls the whole service, every partition
+  on every consumer thread, because the pause is container-wide, until someone deploys a fix or moves
+  the offset. This is the real cost of the classification choice. It is why the transient list is
+  short and explicit, and why unknown exceptions stay bounded instead of being treated as transient
+  by default: an unknown exception costs one consumer thread at most the retry window, a wrong
+  "transient" costs an outage of the service.
 - Negative: during an outage the whole listener container pauses, so partitions that could have
   progressed wait too. For a shared database that is what we want; it would not be for a failure
-  that hits only some records.
+  that hits only some records, which is why only transient failures pause.
 - Neutral: the back-off state resets when the exception type changes between attempts (Spring
   Kafka's default), so during an outage that alternates between, say, connection and rollback
   failures, retries restart at 0.5 s. That only makes retries more frequent, never ends them.

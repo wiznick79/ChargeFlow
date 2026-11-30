@@ -195,18 +195,20 @@ revenue is never summed across currencies. No `double` in the money path.
 Session and billing classify every listener failure (ADR 0008):
 
 - **Transient** (database unreachable, Kafka send not acknowledged; found anywhere in the cause chain):
-  retried without a deadline, exponential back-off from 0.5 s capped at 30 s, and the listener
-  container is paused while it backs off. An outage never dead-letters a good event; events wait in
-  Kafka and are processed when the dependency is back.
+  retried without a deadline, exponential back-off from 0.5 s capped at 30 s, and the whole listener
+  container (every partition of the service) is paused while it backs off, because the dependency is
+  down for all of them. An outage never dead-letters a good event; events wait in Kafka and are
+  processed when the dependency is back.
 - **Poison** (unparsable, contradictory, no applicable tariff): no retry, straight to the dead-letter
   topic together with the exception.
 - **Anything else** (an unexpected exception, usually a bug): retried for
   `chargeflow.<session|billing>.retry.max-elapsed` (default 32 s), then dead-lettered, so a bad record
-  cannot block its partition forever.
+  cannot block its partition forever. The back-off only sleeps the failing consumer thread; the other
+  consumers of the service keep going.
 
-*Trade-off:* a permanent failure that is misclassified as transient blocks its partition (and pauses
-the consumer) until someone intervenes; that is why the transient list is short and explicit and
-unknown exceptions stay bounded.
+*Trade-off:* a permanent failure that is misclassified as transient stalls the whole service, because
+the pause is container-wide, until someone intervenes. That is why the transient list is short and
+explicit and unknown exceptions stay bounded.
 
 ### Read API over the other services' schemas
 The API reads Redis and, over read-only connections, the two schemas. This bends table ownership on

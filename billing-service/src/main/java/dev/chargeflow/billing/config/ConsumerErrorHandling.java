@@ -8,10 +8,14 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.BackOffHandler;
 import org.springframework.kafka.listener.ContainerPausingBackOffHandler;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultBackOffHandler;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.ListenerContainerPauseService;
+import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.lang.Nullable;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.backoff.ExponentialBackOff;
@@ -24,10 +28,10 @@ import java.time.Duration;
  *
  * <ul>
  *   <li>Transient failures (database or Kafka unreachable) are retried without a deadline, with a
- *       back-off capped at 30 s, and the listener container is paused while it backs off. An outage
- *       never sends a good record to the DLT; the records simply wait.</li>
- *   <li>Every other failure is retried for a bounded window, then dead-lettered, so a bug cannot
- *       block a partition forever.</li>
+ *       back-off capped at 30 s, and the whole listener container is paused while it backs off. An
+ *       outage never sends a good record to the DLT; the records simply wait.</li>
+ *   <li>Every other failure is retried for a bounded window, sleeping only the failing consumer
+ *       thread, then dead-lettered, so a bug cannot block a partition forever.</li>
  *   <li>{@link PoisonEventException} (including {@link NoApplicableTariffException}) is not retried at
  *       all and goes straight to the DLT.</li>
  * </ul>
@@ -53,8 +57,9 @@ final class ConsumerErrorHandling {
         var bounded = new ExponentialBackOff(INITIAL_INTERVAL_MS, MULTIPLIER);
         bounded.setMaxElapsedTime(poisonRetryWindow.toMillis());
 
-        var handler = new DefaultErrorHandler(recoverer, bounded, new ContainerPausingBackOffHandler(
-                new ListenerContainerPauseService(null, backOffScheduler())));
+        var handler = new DefaultErrorHandler(recoverer, bounded, new ByFailureBackOffHandler(
+                new ContainerPausingBackOffHandler(new ListenerContainerPauseService(null, backOffScheduler())),
+                new DefaultBackOffHandler()));
         // null selects the bounded default above
         handler.setBackOffFunction((record, ex) -> isTransient(ex) ? untilItHeals() : null);
         // NoApplicableTariffException is a PoisonEventException; named for the reader
@@ -92,6 +97,28 @@ final class ConsumerErrorHandling {
     private static Throwable next(Throwable t) {
         Throwable cause = t.getCause();
         return cause == t ? null : cause;
+    }
+
+    /**
+     * Pauses the whole listener container (every partition of the service) while a transient failure
+     * backs off: the dependency is down for all of them. Any other failure only sleeps the failing
+     * consumer thread, so one bad record does not stall the other consumers.
+     */
+    static final class ByFailureBackOffHandler implements BackOffHandler {
+
+        private final BackOffHandler pausing;
+        private final BackOffHandler sleeping;
+
+        ByFailureBackOffHandler(BackOffHandler pausing, BackOffHandler sleeping) {
+            this.pausing = pausing;
+            this.sleeping = sleeping;
+        }
+
+        @Override
+        public void onNextBackOff(@Nullable MessageListenerContainer container, Exception exception,
+                                  long nextBackOff) {
+            (isTransient(exception) ? pausing : sleeping).onNextBackOff(container, exception, nextBackOff);
+        }
     }
 
     /** No max elapsed time: the record is retried until the dependency is back. */
