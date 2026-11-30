@@ -1,0 +1,55 @@
+package dev.chargeflow.simulator;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+import java.time.Duration;
+import java.util.List;
+
+/**
+ * Simulator configuration ({@code chargeflow.simulator.*}).
+ *
+ * <p>Time model: every {@code messageInterval} of real time the station reports one meter reading
+ * that stands for {@code messageInterval × timeAcceleration} of charging, so a short demo run still
+ * produces realistic energy amounts. Message timestamps follow this simulated time within a session.
+ *
+ * <p>Set {@code seed} for deterministic runs: same seed, same stations, same choices and failures.
+ */
+@ConfigurationProperties("chargeflow.simulator")
+public record SimulatorProperties(
+        @DefaultValue("true") boolean enabled,
+        @DefaultValue("ws://localhost:8080/ocpp") String gatewayUrl,
+        @DefaultValue("3") int stations,
+        @DefaultValue("CF-") String stationIdPrefix,
+        @DefaultValue("2") int connectorsPerStation,
+        @DefaultValue("5s") Duration messageInterval,
+        @DefaultValue("12") int meterValuesPerSession,
+        @DefaultValue("10s") Duration idleBetweenSessions,
+        @DefaultValue("0") int sessionsPerStation,
+        @DefaultValue("60") int timeAcceleration,
+        @DefaultValue("10s") Duration callTimeout,
+        Long seed,
+        @DefaultValue({"CARD-001", "CARD-002", "CARD-003"}) List<String> idTags,
+        @DefaultValue Failure failure) {
+
+    /** Per-tick probabilities (0.0 – 1.0) of injected failures. */
+    public record Failure(
+            @DefaultValue("0") double disconnectProbability,
+            @DefaultValue("0") double faultProbability,
+            @DefaultValue("0") double duplicateProbability) {
+    }
+
+    public SimulatorProperties {
+        if (stations < 1 || connectorsPerStation < 1 || meterValuesPerSession < 1 || timeAcceleration < 1) {
+            throw new IllegalArgumentException(
+                    "stations, connectorsPerStation, meterValuesPerSession and timeAcceleration must be >= 1");
+        }
+        if (idTags.isEmpty()) {
+            throw new IllegalArgumentException("at least one idTag is required");
+        }
+    }
+
+    public String stationId(int index) {
+        return "%s%03d".formatted(stationIdPrefix, index);
+    }
+}

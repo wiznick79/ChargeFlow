@@ -1,9 +1,29 @@
 spring:
   application:
     name: station-simulator
+  threads:
+    virtual:
+      enabled: true
 
 server:
   port: ${SERVER_PORT:8081}
+
+chargeflow:
+  simulator:
+    gateway-url: ${GATEWAY_URL:ws://localhost:8080/ocpp}
+    stations: 3
+    connectors-per-station: 2
+    message-interval: 5s        # real time between MeterValues
+    time-acceleration: 60       # 1 real second = 60 simulated seconds of charging
+    meter-values-per-session: 12
+    idle-between-sessions: 10s
+    sessions-per-station: 0     # 0 = run forever
+    # seed: 42                  # set for a deterministic run
+    id-tags: [CARD-001, CARD-002, CARD-003]
+    failure:
+      disconnect-probability: 0 # per MeterValues tick, 0.0 - 1.0
+      fault-probability: 0
+      duplicate-probability: 0
 
 management:
   endpoints:

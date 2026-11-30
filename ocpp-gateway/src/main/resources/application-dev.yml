@@ -1,0 +1,12 @@
+# Local development defaults; they match docker-compose.yml.
+chargeflow:
+  gateway:
+    # Known RFID cards, loaded into Redis at startup. CARD-BAD is intentionally not listed.
+    seed-cards:
+      - CARD-001
+      - CARD-002
+      - CARD-003
+
+logging:
+  level:
+    dev.chargeflow: DEBUG

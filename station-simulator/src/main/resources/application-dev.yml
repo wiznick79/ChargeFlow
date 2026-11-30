@@ -1,0 +1,16 @@
+# Fast, noisy demo: short sessions, a little failure injection, reproducible with the fixed seed.
+chargeflow:
+  simulator:
+    stations: 3
+    message-interval: 1s
+    meter-values-per-session: 8
+    idle-between-sessions: 3s
+    seed: 42
+    failure:
+      disconnect-probability: 0.02
+      fault-probability: 0.02
+      duplicate-probability: 0.05
+
+logging:
+  level:
+    dev.chargeflow: DEBUG

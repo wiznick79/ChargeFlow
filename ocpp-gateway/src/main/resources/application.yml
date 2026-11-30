@@ -1,15 +1,38 @@
 spring:
   application:
     name: ocpp-gateway
+  threads:
+    virtual:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
 
 server:
   port: ${SERVER_PORT:8080}
+
+chargeflow:
+  gateway:
+    # Stations whose id matches this regex may connect (placeholder for a real station registry).
+    station-id-pattern: "CF-[0-9]{3,}"
+    heartbeat-interval-seconds: 60
+    dedupe-ttl: 10m
+    kafka-send-timeout: 5s
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       probes:
