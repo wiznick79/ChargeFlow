@@ -40,6 +40,8 @@ server:
 chargeflow:
   billing:
     kafka-send-timeout: 5s
+    retry:
+      max-elapsed: 32s         # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
     outbox:
       poll-interval: 500ms   # how often unpublished outbox rows are relayed to Kafka
       batch-size: 50         # max rows relayed per poll

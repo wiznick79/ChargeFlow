@@ -1,6 +1,5 @@
 package dev.chargeflow.billing.config;
 
-import dev.chargeflow.billing.domain.PoisonEventException;
 import dev.chargeflow.billing.messaging.KafkaOutboxPublisher;
 import dev.chargeflow.billing.messaging.OutboxPublisher;
 import dev.chargeflow.billing.messaging.OutboxRelay;
@@ -12,18 +11,14 @@ import dev.chargeflow.billing.processing.BillingService;
 import dev.chargeflow.common.Topics;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
-import org.apache.kafka.common.TopicPartition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.TopicBuilder;
-import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.util.backoff.ExponentialBackOff;
 
 import java.time.Clock;
 
@@ -48,22 +43,17 @@ public class BillingConfig {
         return TopicBuilder.name(Topics.CDR_CREATED).partitions(Topics.STATION_EVENTS_PARTITIONS).build();
     }
 
-    // ---- error handling: retry transient failures, dead-letter the rest ------------------------
+    // ---- error handling: wait out outages, dead-letter what cannot succeed ----------------------
 
     /**
-     * Same policy as session-service: exponential backoff (about 30 s) for transient failures,
-     * no retry for {@link PoisonEventException}, then {@code session.completed.dlt}. The partition
-     * is left to the producer because the DLT has fewer partitions than the source topic.
+     * Same policy as session-service: outages (database, Kafka) pause the consumer and retry until
+     * they heal; other failures are retried for {@code chargeflow.billing.retry.max-elapsed} and then
+     * go to {@code session.completed.dlt}; a {@link dev.chargeflow.billing.domain.PoisonEventException}
+     * (such as a missing tariff) goes there at once. See {@link ConsumerErrorHandling} and ADR 0008.
      */
     @Bean
-    DefaultErrorHandler errorHandler(KafkaTemplate<String, String> template) {
-        var recoverer = new DeadLetterPublishingRecoverer((KafkaOperations<?, ?>) template,
-                (record, ex) -> new TopicPartition(Topics.dlt(record.topic()), -1));
-        var backOff = new ExponentialBackOff(500L, 2.0);
-        backOff.setMaxElapsedTime(32_000L);
-        var handler = new DefaultErrorHandler(recoverer, backOff);
-        handler.addNotRetryableExceptions(PoisonEventException.class);
-        return handler;
+    DefaultErrorHandler errorHandler(KafkaTemplate<String, String> template, BillingProperties properties) {
+        return ConsumerErrorHandling.create(template, properties.retry().maxElapsed());
     }
 
     // ---- application beans ---------------------------------------------------------------------

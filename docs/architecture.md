@@ -192,12 +192,21 @@ its own and the total is the sum, enforced by a database check. Currency is stor
 revenue is never summed across currencies. No `double` in the money path.
 
 ### Failure policy and the dead-letter topics
-Transient failures are retried with exponential backoff (about 30 seconds). Records that can never
-succeed (unparsable, contradictory, no applicable tariff) skip the retries. After that the record goes
-to a dead-letter topic together with the exception, so a bad record cannot block its partition.
-*Trade-off:* a database outage longer than the retry window dead-letters events that were fine; they
-must be replayed by hand. Pausing the consumers instead of dead-lettering is the better policy for a
-production deployment (Phase 2).
+Session and billing classify every listener failure (ADR 0008):
+
+- **Transient** (database unreachable, Kafka send not acknowledged; found anywhere in the cause chain):
+  retried without a deadline, exponential back-off from 0.5 s capped at 30 s, and the listener
+  container is paused while it backs off. An outage never dead-letters a good event; events wait in
+  Kafka and are processed when the dependency is back.
+- **Poison** (unparsable, contradictory, no applicable tariff): no retry, straight to the dead-letter
+  topic together with the exception.
+- **Anything else** (an unexpected exception, usually a bug): retried for
+  `chargeflow.<session|billing>.retry.max-elapsed` (default 32 s), then dead-lettered, so a bad record
+  cannot block its partition forever.
+
+*Trade-off:* a permanent failure that is misclassified as transient blocks its partition (and pauses
+the consumer) until someone intervenes; that is why the transient list is short and explicit and
+unknown exceptions stay bounded.
 
 ### Read API over the other services' schemas
 The API reads Redis and, over read-only connections, the two schemas. This bends table ownership on
@@ -220,7 +229,7 @@ path if more teams start consuming the topics.
 |---|---|
 | Kafka | Gateway answers CALLs with `InternalError` and stations retry; session and billing consumers pause; billing keeps accumulating outbox rows and publishes them on recovery |
 | Redis | Gateway cannot authorize or deduplicate (answers `InternalError`); session-service keeps processing events (live state is skipped and heals later); API station endpoints fail |
-| Postgres | session and billing retry with backoff, then dead-letter (see above); the API fails |
+| Postgres | session and billing consumers pause and retry until it is back; events wait in Kafka and nothing is dead-lettered (see above); the API fails |
 | session-service | Events accumulate in Kafka and are processed when it returns; billing sees nothing new |
 | billing-service | `session.completed` accumulates; nothing is lost; CDRs appear after recovery |
 | A station | Its online flag expires after the TTL; sessions stay `ACTIVE` until a stop arrives |

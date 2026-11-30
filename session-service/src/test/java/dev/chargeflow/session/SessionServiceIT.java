@@ -65,13 +65,19 @@ class SessionServiceIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=session");
+        // socketTimeout (seconds): a query against an unreachable database fails instead of hanging
+        registry.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=session&socketTimeout=1");
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("chargeflow.session.online-ttl", () -> "5s");
+        // Short retry window for non-transient failures, and a database that fails fast when it is
+        // unreachable (instead of blocking the consumer), for outageLongerThanRetryWindowDoesNotDeadLetter.
+        registry.add("chargeflow.session.retry.max-elapsed", () -> "2s");
+        registry.add("spring.datasource.hikari.connection-timeout", () -> "1000");
+        registry.add("spring.datasource.hikari.validation-timeout", () -> "500");
     }
 
     @Autowired
@@ -388,6 +394,28 @@ class SessionServiceIT {
         awaitProcessed(sentinel);
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                 assertThat(meters.get("chargeflow.session.event.latency").timer().count()).isEqualTo(before + 2));
+    }
+
+    @Test
+    void outageLongerThanRetryWindowDoesNotDeadLetter() throws Exception {
+        String st = "CF-209";
+        long tx = 2009;
+        var start = start(st, tx, 100);
+
+        var docker = POSTGRES.getDockerClient();
+        docker.pauseContainerCmd(POSTGRES.getContainerId()).exec();
+        try {
+            send(start);
+            // Well past the 2 s window: a bounded policy has given up by now (0.5 + 1 + 2 s of back-off
+            // plus ~1 s per failed attempt), so only an outage-aware policy still has the record.
+            Thread.sleep(10_000);
+        } finally {
+            docker.unpauseContainerCmd(POSTGRES.getContainerId()).exec();
+        }
+
+        await().atMost(Duration.ofSeconds(60)).until(() -> session(st, tx).isPresent());
+        assertThat(session(st, tx).orElseThrow()).containsEntry("status", "ACTIVE");
+        assertThat(dltTopic.matching(r -> r.value().contains(start.eventId().toString()))).isEmpty();
     }
 
     @Test

@@ -2,7 +2,6 @@ package dev.chargeflow.session.config;
 
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.session.CardSync;
-import dev.chargeflow.session.domain.PoisonEventException;
 import dev.chargeflow.session.live.LiveStationState;
 import dev.chargeflow.session.messaging.KafkaSessionCompletedPublisher;
 import dev.chargeflow.session.messaging.SessionCompletedPublisher;
@@ -13,18 +12,14 @@ import dev.chargeflow.session.processing.EventLatency;
 import dev.chargeflow.session.processing.StationEventProcessor;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
-import org.apache.kafka.common.TopicPartition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.TopicBuilder;
-import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.util.backoff.ExponentialBackOff;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -50,24 +45,17 @@ public class SessionConfig {
         return TopicBuilder.name(Topics.SESSION_COMPLETED).partitions(Topics.STATION_EVENTS_PARTITIONS).build();
     }
 
-    // ---- error handling: retry transient failures, dead-letter the rest ------------------------
+    // ---- error handling: wait out outages, dead-letter what cannot succeed ----------------------
 
     /**
-     * Failures are retried with backoff (0.5s, 1s, 2s, ... up to 6 retries) so a short database or
-     * Kafka outage heals itself. A {@link PoisonEventException} is never retried. When retries are
-     * exhausted the record goes to {@code <topic>.dlt} (with the exception in headers) so one bad
-     * message cannot block its partition. Letting the DLT choose the partition (-1) matters because
-     * the DLT has fewer partitions than the source topic.
+     * Outages (database, Kafka) pause the consumer and retry until they heal; other failures are
+     * retried for {@code chargeflow.session.retry.max-elapsed} and then go to {@code <topic>.dlt};
+     * a {@link dev.chargeflow.session.domain.PoisonEventException} goes there at once. See
+     * {@link ConsumerErrorHandling} and ADR 0008.
      */
     @Bean
-    DefaultErrorHandler errorHandler(KafkaTemplate<String, String> template) {
-        var recoverer = new DeadLetterPublishingRecoverer((KafkaOperations<?, ?>) template,
-                (record, ex) -> new TopicPartition(Topics.dlt(record.topic()), -1));
-        var backOff = new ExponentialBackOff(500L, 2.0);
-        backOff.setMaxElapsedTime(32_000L);
-        var handler = new DefaultErrorHandler(recoverer, backOff);
-        handler.addNotRetryableExceptions(PoisonEventException.class);
-        return handler;
+    DefaultErrorHandler errorHandler(KafkaTemplate<String, String> template, SessionProperties properties) {
+        return ConsumerErrorHandling.create(template, properties.retry().maxElapsed());
     }
 
     // ---- application beans ---------------------------------------------------------------------

@@ -45,6 +45,8 @@ chargeflow:
   session:
     online-ttl: 3m           # a station counts as online for this long after its last message
     kafka-send-timeout: 5s
+    retry:
+      max-elapsed: 32s       # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
 
 logging:
   pattern:
