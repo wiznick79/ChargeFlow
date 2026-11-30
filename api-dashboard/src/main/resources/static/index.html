@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChargeFlow</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>ChargeFlow</h1>
+    <nav>
+      <a href="swagger-ui.html">API docs</a>
+      <span id="updated" class="muted" aria-live="polite">connecting…</span>
+    </nav>
+  </header>
+
+  <main>
+    <section aria-label="Summary" class="cards" id="summary">
+      <div class="card"><span class="label">Stations online</span><strong id="stat-online">–</strong></div>
+      <div class="card"><span class="label">Sessions (active / total)</span><strong id="stat-sessions">–</strong></div>
+      <div class="card"><span class="label">Energy delivered</span><strong id="stat-energy">–</strong></div>
+      <div class="card"><span class="label">Revenue</span><strong id="stat-revenue">–</strong></div>
+    </section>
+
+    <section>
+      <h2>Stations</h2>
+      <div class="scroll">
+        <table id="stations">
+          <thead>
+            <tr><th>Station</th><th>State</th><th>Status</th><th>Connectors</th><th class="num">Power</th><th>Last seen</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Recent sessions</h2>
+      <div class="scroll">
+        <table id="sessions">
+          <thead>
+            <tr><th>Started</th><th>Station</th><th>Card</th><th>Status</th><th class="num">Energy</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Recent charge detail records</h2>
+      <div class="scroll">
+        <table id="cdrs">
+          <thead>
+            <tr><th>Ended</th><th>Station</th><th class="num">Energy</th><th class="num">Idle</th><th class="num">Amount</th><th>Tariff</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

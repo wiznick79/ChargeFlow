@@ -7,9 +7,9 @@ records (CDRs), keeps live station state in Redis, and exposes a REST API and a 
 Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
 Design decisions are recorded in [docs/adr](docs/adr).
 
-> **Status:** Phase 1, milestone M4 (billing). Stations connect and charge; the session service turns
-> events into sessions and live station state; billing prices each completed session into a charge
-> detail record and announces it on `billing.cdr-created`. The API and dashboard are still a skeleton.
+> **Status:** Phase 1, milestone M5 (API and dashboard). Stations connect and charge; the session
+> service turns events into sessions and live station state; billing prices each completed session
+> into a charge detail record; the API and a small dashboard show it all live.
 
 ```
 station-simulator --OCPP 1.6J/WebSocket--> ocpp-gateway --Kafka--> session-service --Kafka--> billing-service
@@ -59,10 +59,10 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    mvn verify
    ```
 
-3. Start the gateway, the session service, billing and the simulator (four terminals). The `dev`
-   profile seeds the demo cards (`CARD-001`..`CARD-003`; `CARD-BAD` is blocked) and a tariff, and
-   makes the simulator fast, reproducible (fixed seed) and slightly unreliable (random disconnects,
-   faults and duplicates):
+3. Start the gateway, the session service, billing, the API and the simulator (five terminals). The
+   `dev` profile seeds the demo cards (`CARD-001`..`CARD-003`; `CARD-BAD` is blocked) and a tariff,
+   and makes the simulator fast, reproducible (fixed seed) and slightly unreliable (random
+   disconnects, faults and duplicates):
 
    ```powershell
    mvn -pl ocpp-gateway spring-boot:run "-Dspring-boot.run.profiles=dev"
@@ -77,8 +77,15 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    ```
 
    ```powershell
+   mvn -pl api-dashboard spring-boot:run "-Dspring-boot.run.profiles=dev"
+   ```
+
+   ```powershell
    mvn -pl station-simulator spring-boot:run "-Dspring-boot.run.profiles=dev"
    ```
+
+   Then open the dashboard at http://localhost:8084 and the API docs at
+   http://localhost:8084/swagger-ui.html.
 
    Note: with `-pl` Maven needs the other modules built once first, so run `mvn -DskipTests install`
    (or `mvn verify`) before the first `spring-boot:run`.
@@ -111,6 +118,29 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
 
    Records that could not be processed end up on `ocpp.station-events.dlt` (session service) or
    `session.completed.dlt` (billing).
+
+## REST API
+
+Read-only; interactive docs at `/swagger-ui.html`, machine-readable at `/v3/api-docs`. Timestamps are
+ISO-8601 UTC. Errors are `application/problem+json`. See [ADR 0005](docs/adr/0005-read-api-and-dashboard.md).
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/stations` | All stations with live status from Redis (online flag, connectors, power) |
+| `GET /api/stations/{id}` | One station plus its running sessions; 404 if unknown |
+| `GET /api/sessions?stationId=&from=&to=&page=&size=` | Sessions, newest first; `from` inclusive / `to` exclusive on start time |
+| `GET /api/cdrs?stationId=&from=&to=&page=&size=` | Charge detail records, newest first; time range on session end |
+| `GET /api/stats/summary` | Energy delivered, session counts, revenue per currency, stations online |
+
+Paging: `page` is 0-based, `size` is 1-100 (default 20); responses carry `items`, `page`, `size`,
+`totalItems`, `totalPages`.
+
+```powershell
+curl "http://localhost:8084/api/sessions?stationId=CF-001&size=5"
+```
+
+The API holds no data of its own: it reads Redis and, over a read-only connection, the `session` and
+`billing` schemas. There is no authentication yet, so do not expose it publicly.
 
 Pricing: a tariff is `price_per_kwh`, an optional `start_fee` and an optional `idle_fee_per_min`
 (charged for each full minute the car stays plugged in after charging ended). Sessions are priced
@@ -166,7 +196,10 @@ command-line/environment overrides):
   `BillingServiceIT` checks pricing and rounding end to end, that a replayed session yields exactly
   one CDR (and that the database itself refuses a second one), tariff versioning, dead-lettering, and
   that the outbox survives a broker outage. `PricerTest` covers the pricing rules and rounding.
+  `ApiIT` runs the API against real Postgres and Redis (tables built from the other services' own
+  migrations) and checks pagination, filters, stats, OpenAPI, the dashboard and read-only access;
+  `ApiControllersTest` (MockMvc) covers request validation and error responses.
 
 ## Roadmap
 
-M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard · M6 Polish and E2E
+M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E

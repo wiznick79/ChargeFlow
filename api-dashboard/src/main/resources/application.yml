@@ -1,15 +1,40 @@
 spring:
   application:
     name: api-dashboard
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # Read-only access to the session and billing schemas (see ADR 0005). `readOnlyMode=always`
+    # makes PostgreSQL itself reject any write on these connections.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargeflow?readOnlyMode=always}
+    username: ${DB_USER:chargeflow}
+    password: ${DB_PASSWORD:}
+    hikari:
+      read-only: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  mvc:
+    problemdetails:
+      enabled: true
 
 server:
   port: ${SERVER_PORT:8084}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+  api-docs:
+    path: /v3/api-docs
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       probes:
