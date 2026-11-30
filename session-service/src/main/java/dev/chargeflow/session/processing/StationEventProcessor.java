@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
@@ -131,8 +132,11 @@ public class StationEventProcessor {
     static SessionCompleted toSessionCompleted(ChargingSession s) {
         // Deterministic id: re-publishing after a retry yields an identical event.
         UUID eventId = UUID.nameUUIDFromBytes(("session-completed:" + s.id()).getBytes(StandardCharsets.UTF_8));
+        // Without any energy increase there is no known end of charging, hence no idle time.
+        Instant chargingEndedAt = s.lastEnergyAt() != null && !s.lastEnergyAt().isAfter(s.stoppedAt())
+                ? s.lastEnergyAt() : s.stoppedAt();
         return new SessionCompleted(eventId, s.id(), s.stationId(), s.connectorId(), s.idTag(), s.startedAt(),
-                s.stoppedAt(), s.energyWh(), SessionCompleted.CURRENT_VERSION);
+                s.stoppedAt(), chargingEndedAt, s.energyWh(), SessionCompleted.CURRENT_VERSION);
     }
 
     private void count(StationEvent event, String outcome) {

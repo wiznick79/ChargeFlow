@@ -29,14 +29,15 @@ public final class SessionLifecycle {
         if (existing.isEmpty()) {
             return Transition.created(new ChargingSession(newId, event.stationId(), event.transactionId(),
                     event.connectorId(), event.idTag(), Status.ACTIVE, event.occurredAt(), null,
-                    event.meterStartWh(), null, 0L), null);
+                    event.meterStartWh(), null, 0L, null), null);
         }
         ChargingSession session = existing.get();
         if (session.status() == Status.INCOMPLETE) {
             long energy = energy(event.meterStartWh(), session.meterStopWh(), session);
             return Transition.completed(new ChargingSession(session.id(), session.stationId(),
                     session.transactionId(), event.connectorId(), event.idTag(), Status.COMPLETED,
-                    event.occurredAt(), session.stoppedAt(), event.meterStartWh(), session.meterStopWh(), energy));
+                    event.occurredAt(), session.stoppedAt(), event.meterStartWh(), session.meterStopWh(), energy,
+                    session.lastEnergyAt()));
         }
         return Transition.ignored(session, "TransactionStarted for a session that is already " + session.status());
     }
@@ -59,23 +60,30 @@ public final class SessionLifecycle {
         if (energySoFar < session.energyWh()) {
             return Transition.ignored(session, "Stale MeterValues (older reading than already recorded)");
         }
-        return Transition.updated(withEnergy(session, energySoFar));
+        // Idle time starts when the energy stops increasing, so only an increase moves lastEnergyAt.
+        var lastEnergyAt = energySoFar > session.energyWh() ? event.occurredAt() : session.lastEnergyAt();
+        return Transition.updated(new ChargingSession(session.id(), session.stationId(), session.transactionId(),
+                session.connectorId(), session.idTag(), session.status(), session.startedAt(), session.stoppedAt(),
+                session.meterStartWh(), session.meterStopWh(), energySoFar, lastEnergyAt));
     }
 
     public static Transition onStopped(Optional<ChargingSession> existing, TransactionStopped event, UUID newId) {
         if (existing.isEmpty()) {
             return Transition.created(new ChargingSession(newId, event.stationId(), event.transactionId(), null,
-                    event.idTag(), Status.INCOMPLETE, null, event.occurredAt(), null, event.meterStopWh(), null),
-                    "TransactionStopped without a known start; waiting for it");
+                    event.idTag(), Status.INCOMPLETE, null, event.occurredAt(), null, event.meterStopWh(), null,
+                    null), "TransactionStopped without a known start; waiting for it");
         }
         ChargingSession session = existing.get();
         if (session.status() != Status.ACTIVE) {
             return Transition.ignored(session, "TransactionStopped for a session that is already " + session.status());
         }
         long energy = energy(session.meterStartWh(), event.meterStopWh(), session);
+        // The stop reading is authoritative; if it is higher than the last meter reading, energy was
+        // still flowing until then.
+        var lastEnergyAt = energy > session.energyWh() ? event.occurredAt() : session.lastEnergyAt();
         return Transition.completed(new ChargingSession(session.id(), session.stationId(), session.transactionId(),
                 session.connectorId(), session.idTag(), Status.COMPLETED, session.startedAt(), event.occurredAt(),
-                session.meterStartWh(), event.meterStopWh(), energy));
+                session.meterStartWh(), event.meterStopWh(), energy, lastEnergyAt));
     }
 
     private static long energy(long meterStartWh, long meterStopWh, ChargingSession session) {
@@ -84,11 +92,6 @@ public final class SessionLifecycle {
                     .formatted(session.transactionId(), session.stationId(), meterStopWh, meterStartWh));
         }
         return meterStopWh - meterStartWh;
-    }
-
-    private static ChargingSession withEnergy(ChargingSession s, long energyWh) {
-        return new ChargingSession(s.id(), s.stationId(), s.transactionId(), s.connectorId(), s.idTag(), s.status(),
-                s.startedAt(), s.stoppedAt(), s.meterStartWh(), s.meterStopWh(), energyWh);
     }
 
     private SessionLifecycle() {

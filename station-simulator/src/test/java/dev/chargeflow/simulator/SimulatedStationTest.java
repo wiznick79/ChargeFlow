@@ -82,7 +82,7 @@ class SimulatedStationTest {
 
     private static SimulatorProperties props(int meterValues, SimulatorProperties.Failure failure) {
         return new SimulatorProperties(true, "ws://unused", 1, "CF-", 2, Duration.ofSeconds(5), meterValues,
-                Duration.ofSeconds(1), 1, 60, Duration.ofSeconds(1), 42L, List.of("CARD-001"), failure);
+                Duration.ofSeconds(1), 1, 60, Duration.ofSeconds(1), 10, 42L, List.of("CARD-001"), failure);
     }
 
     private static final SimulatorProperties.Failure NO_FAILURES = new SimulatorProperties.Failure(0, 0, 0);
@@ -137,6 +137,17 @@ class SimulatedStationTest {
                 .map(s -> Instant.parse(s.payload().at("/meterValue/0/timestamp").asText())).toList();
         assertThat(times.get(0)).isEqualTo(CLOCK.instant().plusSeconds(300));
         assertThat(times.get(1)).isEqualTo(CLOCK.instant().plusSeconds(600));
+    }
+
+    @Test
+    void stopIsTimestampedWithinTheIdleWindowAfterTheLastReading() {
+        FakeLink link = run(props(2, NO_FAILURES), "Accepted", 1);
+
+        Instant lastReading = Instant.parse(link.of("MeterValues").get(1).payload()
+                .at("/meterValue/0/timestamp").asText());
+        Instant stop = Instant.parse(link.of("StopTransaction").get(0).payload().get("timestamp").asText());
+
+        assertThat(stop).isBetween(lastReading, lastReading.plusSeconds(10 * 60));
     }
 
     @Test

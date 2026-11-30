@@ -37,7 +37,46 @@ class SessionLifecycleTest {
     }
 
     private static ChargingSession active(long meterStart, long energy) {
-        return new ChargingSession(NEW_ID, "CF-001", 42, 1, "CARD-1", Status.ACTIVE, T0, null, meterStart, null, energy);
+        return new ChargingSession(NEW_ID, "CF-001", 42, 1, "CARD-1", Status.ACTIVE, T0, null, meterStart, null,
+                energy, null);
+    }
+
+    @Test
+    void lastEnergyAtMovesOnlyWhenEnergyIncreases() {
+        Instant first = T0.plusSeconds(60);
+        var afterFirst = SessionLifecycle.onMeterValues(Optional.of(active(1000, 0)),
+                new MeterValuesReceived(UUID.randomUUID(), "CF-001", first, T0, StationEvent.CURRENT_VERSION,
+                        1, 42L, 1600, 7000)).session();
+        assertThat(afterFirst.lastEnergyAt()).isEqualTo(first);
+
+        // same reading again, later: the car is full, energy no longer increases
+        var afterPlateau = SessionLifecycle.onMeterValues(Optional.of(afterFirst),
+                new MeterValuesReceived(UUID.randomUUID(), "CF-001", first.plusSeconds(600), T0,
+                        StationEvent.CURRENT_VERSION, 1, 42L, 1600, 0)).session();
+        assertThat(afterPlateau.lastEnergyAt()).isEqualTo(first);
+        assertThat(afterPlateau.energyWh()).isEqualTo(600);
+    }
+
+    @Test
+    void completedSessionKeepsTheLastEnergyTimeSoIdleTimeIsStopMinusThat() {
+        Instant lastEnergy = T0.plusSeconds(600);
+        var charging = new ChargingSession(NEW_ID, "CF-001", 42, 1, "CARD-1", Status.ACTIVE, T0, null, 1000L, null,
+                600L, lastEnergy);
+
+        Transition t = SessionLifecycle.onStopped(Optional.of(charging), stopped(1600), NEW_ID);
+
+        assertThat(t.session().lastEnergyAt()).isEqualTo(lastEnergy);
+        assertThat(t.session().stoppedAt()).isEqualTo(T1);
+    }
+
+    @Test
+    void stopReadingAboveTheLastMeterReadingCountsAsEnergyUntilTheStop() {
+        var charging = new ChargingSession(NEW_ID, "CF-001", 42, 1, "CARD-1", Status.ACTIVE, T0, null, 1000L, null,
+                600L, T0.plusSeconds(600));
+
+        Transition t = SessionLifecycle.onStopped(Optional.of(charging), stopped(2500), NEW_ID);
+
+        assertThat(t.session().lastEnergyAt()).isEqualTo(T1);
     }
 
     @Test

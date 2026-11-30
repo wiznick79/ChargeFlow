@@ -15,7 +15,7 @@ public class SessionRepository {
 
     private static final String COLUMNS = """
             id, station_id, transaction_id, connector_id, id_tag, status,
-            started_at, stopped_at, meter_start_wh, meter_stop_wh, energy_wh""";
+            started_at, stopped_at, meter_start_wh, meter_stop_wh, energy_wh, last_energy_at""";
 
     private final JdbcClient jdbc;
 
@@ -44,7 +44,7 @@ public class SessionRepository {
         jdbc.sql("""
                         INSERT INTO charging_session (%s)
                         VALUES (:id, :stationId, :transactionId, :connectorId, :idTag, :status,
-                                :startedAt, :stoppedAt, :meterStartWh, :meterStopWh, :energyWh)"""
+                                :startedAt, :stoppedAt, :meterStartWh, :meterStopWh, :energyWh, :lastEnergyAt)"""
                         .formatted(COLUMNS))
                 .paramSource(params(s))
                 .update();
@@ -56,7 +56,7 @@ public class SessionRepository {
                             connector_id = :connectorId, id_tag = :idTag, status = :status,
                             started_at = :startedAt, stopped_at = :stoppedAt,
                             meter_start_wh = :meterStartWh, meter_stop_wh = :meterStopWh,
-                            energy_wh = :energyWh, updated_at = now()
+                            energy_wh = :energyWh, last_energy_at = :lastEnergyAt, updated_at = now()
                         WHERE id = :id""")
                 .paramSource(params(s))
                 .update();
@@ -74,7 +74,8 @@ public class SessionRepository {
                 .addValue("stoppedAt", toDb(s.stoppedAt()), java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
                 .addValue("meterStartWh", s.meterStartWh(), java.sql.Types.BIGINT)
                 .addValue("meterStopWh", s.meterStopWh(), java.sql.Types.BIGINT)
-                .addValue("energyWh", s.energyWh(), java.sql.Types.BIGINT);
+                .addValue("energyWh", s.energyWh(), java.sql.Types.BIGINT)
+                .addValue("lastEnergyAt", toDb(s.lastEnergyAt()), java.sql.Types.TIMESTAMP_WITH_TIMEZONE);
     }
 
     private static OffsetDateTime toDb(Instant instant) {
@@ -105,6 +106,7 @@ public class SessionRepository {
                 fromDb(rs, "stopped_at"),
                 nullableLong(rs, "meter_start_wh"),
                 nullableLong(rs, "meter_stop_wh"),
-                nullableLong(rs, "energy_wh"));
+                nullableLong(rs, "energy_wh"),
+                fromDb(rs, "last_energy_at"));
     }
 }

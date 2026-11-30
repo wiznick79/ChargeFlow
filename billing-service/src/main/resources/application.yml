@@ -1,15 +1,51 @@
 spring:
   application:
     name: billing-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargeflow?currentSchema=billing}
+    username: ${DB_USER:chargeflow}
+    password: ${DB_PASSWORD:}
+  flyway:
+    schemas: billing
+    default-schema: billing
+    create-schemas: true
+    # The dev profile adds seed migrations; do not fail when they are absent in another profile.
+    ignore-migration-patterns: "*:missing"
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: billing-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      concurrency: 3
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
 
 server:
   port: ${SERVER_PORT:8083}
+
+chargeflow:
+  billing:
+    kafka-send-timeout: 5s
+    outbox:
+      poll-interval: 500ms   # how often unpublished outbox rows are relayed to Kafka
+      batch-size: 50         # max rows relayed per poll
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       probes:

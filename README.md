@@ -7,9 +7,9 @@ records (CDRs), keeps live station state in Redis, and exposes a REST API and a 
 Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
 Design decisions are recorded in [docs/adr](docs/adr).
 
-> **Status:** Phase 1, milestone M3 (session service). Stations connect, run full charging sessions,
-> and the session service turns the events into sessions in Postgres, live station state in Redis and
-> `session.completed` events. Billing and the API are still skeletons.
+> **Status:** Phase 1, milestone M4 (billing). Stations connect and charge; the session service turns
+> events into sessions and live station state; billing prices each completed session into a charge
+> detail record and announces it on `billing.cdr-created`. The API and dashboard are still a skeleton.
 
 ```
 station-simulator --OCPP 1.6J/WebSocket--> ocpp-gateway --Kafka--> session-service --Kafka--> billing-service
@@ -59,9 +59,10 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    mvn verify
    ```
 
-3. Start the gateway, the session service and the simulator (three terminals). The `dev` profile
-   seeds the demo cards (`CARD-001`..`CARD-003`; `CARD-BAD` is blocked) and makes the simulator fast,
-   reproducible (fixed seed) and slightly unreliable (random disconnects, faults and duplicates):
+3. Start the gateway, the session service, billing and the simulator (four terminals). The `dev`
+   profile seeds the demo cards (`CARD-001`..`CARD-003`; `CARD-BAD` is blocked) and a tariff, and
+   makes the simulator fast, reproducible (fixed seed) and slightly unreliable (random disconnects,
+   faults and duplicates):
 
    ```powershell
    mvn -pl ocpp-gateway spring-boot:run "-Dspring-boot.run.profiles=dev"
@@ -72,8 +73,15 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    ```
 
    ```powershell
+   mvn -pl billing-service spring-boot:run "-Dspring-boot.run.profiles=dev"
+   ```
+
+   ```powershell
    mvn -pl station-simulator spring-boot:run "-Dspring-boot.run.profiles=dev"
    ```
+
+   Note: with `-pl` Maven needs the other modules built once first, so run `mvn -DskipTests install`
+   (or `mvn verify`) before the first `spring-boot:run`.
 
 4. Watch what happens. Events and completed sessions on Kafka (or in Kafka UI):
 
@@ -95,12 +103,26 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    docker exec chargeflow-redis redis-cli hgetall chargeflow:station:CF-001
    ```
 
-   Records the session service could not process end up on `ocpp.station-events.dlt`.
+   Priced charge detail records (energy, start fee and idle fee lines add up to `amount`):
+
+   ```powershell
+   docker exec chargeflow-postgres psql -U chargeflow -c "select station_id, energy_wh, idle_minutes, energy_amount, start_fee, idle_fee, amount, currency, tariff_version from billing.charge_detail_record order by created_at desc limit 10"
+   ```
+
+   Records that could not be processed end up on `ocpp.station-events.dlt` (session service) or
+   `session.completed.dlt` (billing).
+
+Pricing: a tariff is `price_per_kwh`, an optional `start_fee` and an optional `idle_fee_per_min`
+(charged for each full minute the car stays plugged in after charging ended). Sessions are priced
+with the tariff in force when they started; change prices by inserting a new `billing.tariff` row
+with a higher `version` and a later `valid_from`. See [ADR 0004](docs/adr/0004-billing-model.md).
 
 Metrics: the gateway exposes connected stations, messages by action/outcome and errors by code at
 http://localhost:8080/actuator/metrics (`chargeflow.gateway.*`); the session service exposes
 `chargeflow.session.events` (by event type and outcome: applied, duplicate, ignored) at
-http://localhost:8082/actuator/metrics.
+http://localhost:8082/actuator/metrics; billing exposes `chargeflow.billing.sessions` (billed,
+duplicate) and `chargeflow.billing.outbox.*` (pending, published, failures) at
+http://localhost:8083/actuator/metrics.
 
 Live state in Redis (`chargeflow:station:{id}`): `status`, `lastHeartbeat`, `lastSeen`,
 `activeSessionId`, `latestPowerW`, `latestEnergyWh`, plus per-connector status, session and power.
@@ -141,7 +163,10 @@ command-line/environment overrides):
   running). `OcppGatewayIT` drives the real gateway with a WebSocket client against Kafka and Redis.
   `SessionServiceIT` feeds events into Kafka and checks Postgres, Redis, `session.completed` and the
   dead-letter topic (redelivery, out-of-order events, poison messages, online-flag expiry).
+  `BillingServiceIT` checks pricing and rounding end to end, that a replayed session yields exactly
+  one CDR (and that the database itself refuses a second one), tariff versioning, dead-lettering, and
+  that the outbox survives a broker outage. `PricerTest` covers the pricing rules and rounding.
 
 ## Roadmap
 
-M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing · M5 API and dashboard · M6 Polish and E2E
+M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard · M6 Polish and E2E

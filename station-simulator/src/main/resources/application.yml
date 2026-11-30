@@ -18,6 +18,7 @@ chargeflow:
     meter-values-per-session: 12
     idle-between-sessions: 10s
     sessions-per-station: 0     # 0 = run forever
+    max-idle-minutes: 10        # car stays plugged in 0..N simulated minutes after charging
     # seed: 42                  # set for a deterministic run
     id-tags: [CARD-001, CARD-002, CARD-003]
     failure:

@@ -207,11 +207,33 @@ class SessionServiceIT {
         assertThat(completed.get("energyWh").asLong()).isEqualTo(1500);
         assertThat(completed.get("idTag").asText()).isEqualTo("CARD-001");
         assertThat(completed.get("connectorId").asInt()).isEqualTo(1);
+        assertThat(completed.get("stoppedAt").asText()).isEqualTo("2026-03-01T10:30:00Z");
+        // the stop reading (2500) is above the last meter reading (2200): energy flowed until the stop
+        assertThat(completed.get("chargingEndedAt").asText()).isEqualTo("2026-03-01T10:30:00Z");
 
         assertThat(live(st)).doesNotContainKeys("connector.1.session", "activeSessionId")
                 .containsEntry("latestPowerW", "0");
         assertThat(redis.hasKey(RedisKeys.stationOnline(st))).isTrue();
         assertThat(redis.opsForSet().isMember(RedisKeys.STATIONS, st)).isTrue();
+    }
+
+    @Test
+    void completedSessionReportsWhenChargingEndedSoBillingCanChargeIdleTime() throws Exception {
+        String st = "CF-208";
+        long tx = 2008;
+        send(start(st, tx, 1000));
+        send(new MeterValuesReceived(UUID.randomUUID(), st, T0.plusSeconds(300), T0, V, 1, tx, 1800, 7200));
+        send(new MeterValuesReceived(UUID.randomUUID(), st, T0.plusSeconds(600), T0, V, 1, tx, 2000, 7200));
+        send(new MeterValuesReceived(UUID.randomUUID(), st, T0.plusSeconds(900), T0, V, 1, tx, 2000, 0)); // full
+        var stop = stop(st, tx, 2000);                                                                   // 10:30
+        send(stop);
+        awaitProcessed(stop);
+
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(completedFor(st)).hasSize(1));
+        JsonNode completed = completedFor(st).get(0);
+        assertThat(completed.get("chargingEndedAt").asText()).isEqualTo("2026-03-01T10:10:00Z");
+        assertThat(completed.get("stoppedAt").asText()).isEqualTo("2026-03-01T10:30:00Z");
+        assertThat(completed.get("energyWh").asLong()).isEqualTo(1000);
     }
 
     @Test

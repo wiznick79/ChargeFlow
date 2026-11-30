@@ -48,7 +48,11 @@ at-least-once, events can be redelivered, and a station's messages can arrive in
    default 3 minutes, i.e. three missed 60 s heartbeats) and is refreshed by every message from the
    station, not only by heartbeats, because any message proves the connection is alive. The hash
    with the last known state outlives the flag.
-9. **`auth_card` is the source of truth for cards.** At startup, accepted cards are copied into the
+9. **Idle time for billing.** The session tracks `last_energy_at`, the time of the latest reading at
+   which energy increased (a stop reading above the last meter reading counts as energy until the
+   stop). `SessionCompleted.chargingEndedAt` carries it; billing charges `stoppedAt − chargingEndedAt`
+   as idle time (see ADR 0004).
+10. **`auth_card` is the source of truth for cards.** At startup, accepted cards are copied into the
    Redis set the gateway reads (swapped atomically; an empty table leaves Redis alone). Dev seed data
    lives in a repeatable migration under `db/dev`, active only with the `dev` profile.
 

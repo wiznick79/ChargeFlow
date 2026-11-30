@@ -173,10 +173,13 @@ public final class SimulatedStation implements Runnable {
                     EnergyModel.powerW(delta, stepSeconds)));
         }
 
+        // Charging is done, but the driver leaves the car plugged in for a while before the session
+        // is stopped. This idle time is what an idle fee is charged for.
+        Instant stoppedAt = simNow.plusSeconds(60L * random.nextInt(props.maxIdleMinutes() + 1));
         sendStatus(connector, ConnectorStatus.FINISHING, "NoError", simNow);
-        send("StopTransaction", new StopTransactionRequest(transactionId, idTag, meter, simNow, "Local"));
+        send("StopTransaction", new StopTransactionRequest(transactionId, idTag, meter, stoppedAt, "Local"));
         meterWh[connector - 1] = meter;
-        sendStatus(connector, ConnectorStatus.AVAILABLE, "NoError", simNow);
+        sendStatus(connector, ConnectorStatus.AVAILABLE, "NoError", stoppedAt);
         log.info("{} session {} finished: {} Wh delivered", stationId, transactionId, meter - meterAtStart);
     }
 

@@ -13,6 +13,9 @@ import java.util.List;
  * that stands for {@code messageInterval × timeAcceleration} of charging, so a short demo run still
  * produces realistic energy amounts. Message timestamps follow this simulated time within a session.
  *
+ * <p>After charging, a car stays plugged in for a random 0..{@code maxIdleMinutes} simulated minutes
+ * before the transaction is stopped (this idle time can be billed).
+ *
  * <p>Set {@code seed} for deterministic runs: same seed, same stations, same choices and failures.
  */
 @ConfigurationProperties("chargeflow.simulator")
@@ -28,6 +31,7 @@ public record SimulatorProperties(
         @DefaultValue("0") int sessionsPerStation,
         @DefaultValue("60") int timeAcceleration,
         @DefaultValue("10s") Duration callTimeout,
+        @DefaultValue("10") int maxIdleMinutes,
         Long seed,
         @DefaultValue({"CARD-001", "CARD-002", "CARD-003"}) List<String> idTags,
         @DefaultValue Failure failure) {
@@ -43,6 +47,9 @@ public record SimulatorProperties(
         if (stations < 1 || connectorsPerStation < 1 || meterValuesPerSession < 1 || timeAcceleration < 1) {
             throw new IllegalArgumentException(
                     "stations, connectorsPerStation, meterValuesPerSession and timeAcceleration must be >= 1");
+        }
+        if (maxIdleMinutes < 0) {
+            throw new IllegalArgumentException("maxIdleMinutes must be >= 0");
         }
         if (idTags.isEmpty()) {
             throw new IllegalArgumentException("at least one idTag is required");

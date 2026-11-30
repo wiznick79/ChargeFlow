@@ -71,7 +71,7 @@ class EventSerializationTest {
     @Test
     void sessionCompletedRoundTrips() throws Exception {
         var event = new SessionCompleted(UUID.randomUUID(), UUID.randomUUID(), "CF-001", 1, "CARD-1",
-                T, T.plusSeconds(1800), 11_000L, SessionCompleted.CURRENT_VERSION);
+                T, T.plusSeconds(1800), T.plusSeconds(1500), 11_000L, SessionCompleted.CURRENT_VERSION);
         String json = ChargeFlowJson.mapper().writeValueAsString(event);
         assertThat(ChargeFlowJson.mapper().readValue(json, SessionCompleted.class)).isEqualTo(event);
     }
