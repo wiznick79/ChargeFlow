@@ -27,13 +27,28 @@ public class TokenAuthFilter extends OncePerRequestFilter {
 
     private static final String PROBLEM_JSON = "application/problem+json";
 
+    /** The default failure body: an RFC 9457 problem document. */
+    static final TokenAuthFailureWriter PROBLEM_JSON_WRITER = (response, status, title, detail) -> {
+        response.setContentType(PROBLEM_JSON);
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write("{\"type\":\"about:blank\",\"title\":\"" + title + "\",\"status\":" + status
+                + ",\"detail\":\"" + detail + "\"}");
+    };
+
     private final TokenAuthProperties properties;
+    private final TokenAuthFailureWriter failureWriter;
     private final AntPathMatcher matcher = new AntPathMatcher();
     private final List<byte[]> hashes;
     private final List<Set<Role>> roles;
 
     public TokenAuthFilter(TokenAuthProperties properties) {
+        this(properties, PROBLEM_JSON_WRITER);
+    }
+
+    /** @param failureWriter writes the body of 401 and 403 answers (see {@link TokenAuthFailureWriter}) */
+    public TokenAuthFilter(TokenAuthProperties properties, TokenAuthFailureWriter failureWriter) {
         this.properties = properties;
+        this.failureWriter = failureWriter == null ? PROBLEM_JSON_WRITER : failureWriter;
         this.hashes = properties.tokens().stream().map(t -> HexFormat.of().parseHex(t.sha256().toLowerCase())).toList();
         this.roles = properties.tokens().stream().map(TokenAuthProperties.Token::roles).toList();
     }
@@ -133,12 +148,9 @@ public class TokenAuthFilter extends OncePerRequestFilter {
                 "A valid token is required in the Authorization header.");
     }
 
-    private static void problem(HttpServletResponse response, int status, String title, String detail)
+    private void problem(HttpServletResponse response, int status, String title, String detail)
             throws IOException {
         response.setStatus(status);
-        response.setContentType(PROBLEM_JSON);
-        response.setCharacterEncoding("UTF-8");
-        response.getWriter().write("{\"type\":\"about:blank\",\"title\":\"" + title + "\",\"status\":" + status
-                + ",\"detail\":\"" + detail + "\"}");
+        failureWriter.write(response, status, title, detail);
     }
 }

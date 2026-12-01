@@ -143,4 +143,27 @@ class TokenAuthFilterTest {
                 new Token("t", TokenAuthProperties.sha256Hex(READ_TOKEN).toUpperCase(), Set.of(Role.READ))));
         assertThat(run(upper, "GET", "/x", "Bearer " + READ_TOKEN).passed()).isTrue();
     }
+    @Test
+    void aFailureWriterReplacesTheProblemBodyButKeepsStatusAndChallenge() throws Exception {
+        TokenAuthFailureWriter writer = (response, status, title, detail) -> {
+            response.setContentType("application/json");
+            response.getWriter().write("{\"custom\":" + status + ",\"title\":\"" + title + "\"}");
+        };
+        var request = new MockHttpServletRequest("GET", "/ocpi/versions");
+        var response = new MockHttpServletResponse();
+        var chain = new MockFilterChain();
+        new TokenAuthFilter(props(true, "Token", true), writer).doFilter(request, response, chain);
+        assertThat(chain.getRequest()).isNull();
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getHeader("WWW-Authenticate")).isEqualTo("Token");
+        assertThat(response.getContentType()).startsWith("application/json");
+        assertThat(response.getContentAsString()).isEqualTo("{\"custom\":401,\"title\":\"Unauthorized\"}");
+
+        var post = new MockHttpServletRequest("POST", "/ocpi/versions");
+        post.addHeader("Authorization", "Token " + Base64.getEncoder().encodeToString(READ_TOKEN.getBytes(StandardCharsets.UTF_8)));
+        var forbidden = new MockHttpServletResponse();
+        new TokenAuthFilter(props(true, "Token", true), writer).doFilter(post, forbidden, new MockFilterChain());
+        assertThat(forbidden.getStatus()).isEqualTo(403);
+        assertThat(forbidden.getContentAsString()).isEqualTo("{\"custom\":403,\"title\":\"Forbidden\"}");
+    }
 }

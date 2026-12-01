@@ -1,0 +1,92 @@
+spring:
+  application:
+    name: ocpi-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # Owns the schema `ocpi` (Flyway writes it); reads billing.charge_detail_record and
+    # session.charging_session only in read-only transactions (see ADR 0012). Queries are schema-qualified.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargeflow?currentSchema=ocpi}
+    username: ${DB_USER:chargeflow}
+    password: ${DB_PASSWORD:}
+  flyway:
+    schemas: ocpi
+    default-schema: ocpi
+    create-schemas: true
+    # The dev profile adds seed migrations; do not fail when they are absent in another profile.
+    ignore-migration-patterns: "*:missing"
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  jackson:
+    # OCPI field names are snake_case; optional fields without a value are left out.
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+
+server:
+  port: ${SERVER_PORT:8085}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+  api-docs:
+    path: /v3/api-docs
+
+chargeflow:
+  ocpi:
+    # This CPO's OCPI identity (country_code and party_id of every Location and CDR).
+    country-code: ${OCPI_COUNTRY_CODE:DE}
+    party-id: ${OCPI_PARTY_ID:CFL}
+    # Public base URL for the URLs in responses; empty = taken from the request (Host header).
+    base-url: ${OCPI_BASE_URL:}
+    # OCPP 1.6 does not report connector hardware: every connector is described with these values.
+    connector:
+      standard: IEC_62196_T2
+      format: SOCKET
+      power-type: AC_3_PHASE
+      max-voltage: 400
+      max-amperage: 32
+  auth:
+    # OCPI 2.2.1 credentials: "Authorization: Token <base64 of the token>", see ADR 0010 and 0012.
+    # Off by default for local runs. Env style: AUTH_ENABLED=true AUTH_TOKENS_0_NAME=partner
+    # AUTH_TOKENS_0_SHA256=<sha256 hex of the token, not of its base64> AUTH_TOKENS_0_ROLES=read
+    # Only /actuator/** is open: the versions endpoints need the token too.
+    enabled: ${AUTH_ENABLED:false}
+    scheme: Token
+    base64: true
+    # Two slots (index 0 and 1); a slot whose variables are all unset is ignored.
+    tokens:
+      - name: ${AUTH_TOKENS_0_NAME:}
+        sha256: ${AUTH_TOKENS_0_SHA256:}
+        roles: ${AUTH_TOKENS_0_ROLES:}
+      - name: ${AUTH_TOKENS_1_NAME:}
+        sha256: ${AUTH_TOKENS_1_SHA256:}
+        roles: ${AUTH_TOKENS_1_ROLES:}
+
+logging:
+  pattern:
+    correlation: "[${spring.application.name:},%X{traceId:-},%X{spanId:-}] "
+
+management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:0.1}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+      export:
+        enabled: ${TRACING_ENABLED:false}   # no collector needed for local runs and tests
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

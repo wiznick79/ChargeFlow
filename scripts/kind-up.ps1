@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     1. creates the cluster from deploy/kind/kind-config.yaml (host ports 8080 and 8084), or reuses it
-    2. builds the five images chargeflow/<module>:dev from docker/service.Dockerfile (skip with -SkipBuild)
+    2. builds the six images chargeflow/<module>:dev from docker/service.Dockerfile (skip with -SkipBuild)
     3. loads them into the cluster node with `kind load docker-image` (nothing is pulled from a registry)
     4. creates namespace "chargeflow" and the Secret "chargeflow-db" (local-development password)
     5. with -WithObservability: installs kube-prometheus-stack (Prometheus, Alertmanager, Grafana) and
@@ -43,7 +43,7 @@ $kubePrometheusStack = @{ Repo = 'https://prometheus-community.github.io/helm-ch
 $tempo = @{ Repo = 'https://grafana-community.github.io/helm-charts'; Chart = 'tempo'; Version = '3.2.1' }
 $modules = [ordered]@{
     'ocpp-gateway' = 8080; 'station-simulator' = 8081; 'session-service' = 8082
-    'billing-service' = 8083; 'api-dashboard' = 8084
+    'billing-service' = 8083; 'api-dashboard' = 8084; 'ocpi-service' = 8085
 }
 
 function Assert-Command([string]$Name, [string]$Hint) {
@@ -150,7 +150,7 @@ if ($WithObservability) {
 # ---- charts -----------------------------------------------------------------------------------
 Write-Host '==> Installing chargeflow-infra (Kafka, Postgres, Redis)'
 Invoke-Helm upgrade --install chargeflow-infra deploy/helm/chargeflow-infra -n $Namespace --wait --timeout 10m
-Write-Host '==> Installing chargeflow (the five services)'
+Write-Host '==> Installing chargeflow (the six services)'
 Invoke-Helm upgrade --install chargeflow deploy/helm/chargeflow -n $Namespace @appObservabilityArgs --wait --timeout 10m
 
 Write-Host ''

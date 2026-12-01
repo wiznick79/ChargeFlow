@@ -66,10 +66,11 @@ The manual steps behind the script are in [Quick start](#quick-start).
 | `session-service` | Builds sessions, Postgres + Redis | 8082 |
 | `billing-service` | Prices sessions into CDRs | 8083 |
 | `api-dashboard` | REST API + dashboard | 8084 |
+| `ocpi-service` | OCPI 2.2.1 CPO interface: Locations and CDRs for roaming partners | 8085 |
 | `e2e` | End-to-end test: the real jars plus the simulator against Testcontainers | – |
 
 Java package root is `dev.chargeflow.<module>` using the short module name (`simulator`, `gateway`,
-`session`, `billing`, `api`, `common`).
+`session`, `billing`, `api`, `ocpi`, `common`).
 
 ## Prerequisites
 
@@ -91,7 +92,7 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    docker compose --profile ui up -d
    ```
 
-   Alternatively run the whole stack in containers (builds the five service images from
+   Alternatively run the whole stack in containers (builds the six service images from
    `docker/service.Dockerfile` the first time; this replaces steps 2 and 3, and the dashboard is then
    at http://localhost:8084):
 
@@ -263,11 +264,50 @@ Tear down (add `-v` to also delete the database volume):
 docker compose down
 ```
 
+## OCPI 2.2.1 (roaming)
+
+`ocpi-service` (port 8085) is the CPO side of OCPI 2.2.1 for roaming partners, pull only: a partner
+reads our charging locations and the CDRs of sessions on them. See
+[ADR 0012](docs/adr/0012-ocpi-slice.md) for what is in scope and what is not (no credentials
+handshake, no push, no Sessions, Tariffs or Tokens modules).
+
+| Endpoint | Description |
+|---|---|
+| `GET /ocpi/versions` | The one version offered, `2.2.1`, with its details URL |
+| `GET /ocpi/2.2.1` | Version details: `locations` and `cdrs`, both role `SENDER` |
+| `GET /ocpi/cpo/2.2.1/locations?offset=&limit=&date_from=&date_to=` | Locations with one EVSE per connector and its live status |
+| `GET /ocpi/cpo/2.2.1/locations/{location_id}` | One Location; `404` with `status_code` 2003 if unknown |
+| `GET /ocpi/cpo/2.2.1/cdrs?offset=&limit=&date_from=&date_to=` | CDRs of stations that have a location, oldest first |
+
+Every answer is the OCPI envelope `{"data": ..., "status_code": 1000, "status_message": "Success",
+"timestamp": "..."}`. Lists are paginated: `limit` defaults to 50 and is capped at 100 (`X-Limit`
+says so), `date_from` (inclusive) and `date_to` (exclusive) filter on `last_updated`, and the response
+carries `X-Total-Count` and, when there is more, `Link: <...>; rel="next"`. A bad parameter (`limit=0`,
+a negative `offset`, an unparsable date) is HTTP 200 with `status_code` 2001.
+
+Locations are operator data in the table `ocpi.station_location` (owned by this service; the `dev`
+profile seeds fictional Berlin addresses for `CF-001`..`CF-003`). A station without a row is not
+published, and its CDRs are left out (counted in `ocpi_cdr_skipped_total` and logged at WARN).
+The party identity is `chargeflow.ocpi.country-code` / `party-id` (`OCPI_COUNTRY_CODE`,
+`OCPI_PARTY_ID`), and `OCPI_BASE_URL` sets the public URL used in responses.
+
+```powershell
+curl http://localhost:8085/ocpi/versions
+curl "http://localhost:8085/ocpi/cpo/2.2.1/cdrs?limit=2" -i   # X-Total-Count, X-Limit, Link
+```
+
+With `AUTH_ENABLED=true` every OCPI path (the versions endpoints too) needs
+`Authorization: Token <base64 of the token>`; configure the token as its SHA-256 with role `read`
+(`AUTH_TOKENS_0_NAME=partner`, `AUTH_TOKENS_0_SHA256=<sha256 hex of the token itself>`,
+`AUTH_TOKENS_0_ROLES=read`). A missing or wrong token is `401` with the OCPI envelope
+(`status_code` 2000). On kind the service has no NodePort:
+`kubectl --context kind-chargeflow -n chargeflow port-forward svc/ocpi-service 8085`.
+
 ## Run on Kubernetes (kind)
 
 The same stack on a local Kubernetes cluster, packaged as two Helm charts:
 `deploy/helm/chargeflow-infra` (single-node KRaft Kafka with its topics, Postgres 16 and Redis 7 as
-StatefulSets) and `deploy/helm/chargeflow` (the five services, one template ranged over
+StatefulSets) and `deploy/helm/chargeflow` (the six services, one template ranged over
 `services` in `values.yaml`). See [ADR 0009](docs/adr/0009-kubernetes-packaging.md).
 
 Prerequisites:
@@ -295,7 +335,8 @@ kubectl --context kind-chargeflow -n chargeflow get pods
 kubectl --context kind-chargeflow -n chargeflow logs deploy/session-service
 ```
 
-`kind-smoke.ps1` waits for the rollouts and for three completed sessions, checks that every service
+`kind-smoke.ps1` waits for the rollouts and for three completed sessions, checks
+`GET /ocpi/versions` through a short-lived port-forward to `svc/ocpi-service`, checks that every service
 runs as uid 10001 with a read-only root filesystem, restarts session-service and ocpp-gateway while
 the simulator runs, then stops the simulator (it is left scaled to 0) and asserts that every completed
 session has exactly one CDR.
@@ -391,7 +432,7 @@ CPU and memory, Hikari, Kafka listener timings). Exit codes:
 `.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
 `.github/workflows/images.yml` covers the container side, in three jobs:
 
-- **images**: builds the five service images from `docker/service.Dockerfile` (one matrix entry per
+- **images**: builds the six service images from `docker/service.Dockerfile` (one matrix entry per
   module) and scans each with Trivy. Any fixable `HIGH` or `CRITICAL` vulnerability fails the job.
   On pushes to `main` only, the job then pushes `ghcr.io/<owner>/chargeflow-<module>:<sha>` and
   `:main`; pull requests build and scan but never log in or push. Only this job has `packages: write`.
@@ -437,6 +478,10 @@ command-line/environment overrides):
   `ApiIT` runs the API against real Postgres and Redis (tables built from the other services' own
   migrations) and checks pagination, filters, stats, OpenAPI, the dashboard and read-only access;
   `ApiControllersTest` (MockMvc) covers request validation and error responses.
+  `OcpiApiIT` runs the OCPI interface with token authentication on against real Postgres and Redis
+  (versions, Locations with live EVSE status, CDR paging with `Link`/`X-Total-Count`, date filters,
+  status 2001 and 401 envelopes, CDRs without a location left out); `CdrMapperTest` and
+  `EvseStatusMapperTest` cover the CDR units and the OCPP-to-OCPI status table.
 - End-to-end test: `PipelineE2EIT` (module `e2e`) starts the real gateway, session, billing and API
   jars and the simulator as separate processes against Kafka, Postgres and Redis containers. After the
   simulator has run 6 sessions it recomputes, independently, what each session should have delivered

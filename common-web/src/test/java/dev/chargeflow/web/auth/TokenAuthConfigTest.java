@@ -3,6 +3,9 @@ package dev.chargeflow.web.auth;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.util.Map;
 
@@ -85,6 +88,33 @@ class TokenAuthConfigTest {
                 assertThat(t.name()).isEqualTo("ops");
                 assertThat(t.roles()).containsExactly(TokenAuthProperties.Role.READ);
             });
+        });
+    }
+
+    @Test
+    void aTokenAuthFailureWriterBeanIsUsedByTheFilter() {
+        runner.withPropertyValues("chargeflow.auth.enabled=true", "chargeflow.auth.tokens[0].name=a",
+                        "chargeflow.auth.tokens[0].sha256=" + HASH, "chargeflow.auth.tokens[0].roles=read")
+                .withBean(TokenAuthFailureWriter.class, () -> (response, status, title, detail) ->
+                        response.getWriter().write("custom " + status))
+                .run(ctx -> {
+                    var response = new MockHttpServletResponse();
+                    ctx.getBean(TokenAuthFilter.class)
+                            .doFilter(new MockHttpServletRequest("GET", "/x"), response, new MockFilterChain());
+                    assertThat(response.getStatus()).isEqualTo(401);
+                    assertThat(response.getContentAsString()).isEqualTo("custom 401");
+                });
+    }
+
+    @Test
+    void withoutAFailureWriterBeanTheFilterWritesProblemJson() {
+        runner.withPropertyValues("chargeflow.auth.enabled=true", "chargeflow.auth.tokens[0].name=a",
+                "chargeflow.auth.tokens[0].sha256=" + HASH, "chargeflow.auth.tokens[0].roles=read").run(ctx -> {
+            var response = new MockHttpServletResponse();
+            ctx.getBean(TokenAuthFilter.class)
+                    .doFilter(new MockHttpServletRequest("GET", "/x"), response, new MockFilterChain());
+            assertThat(response.getStatus()).isEqualTo(401);
+            assertThat(response.getContentType()).startsWith("application/problem+json");
         });
     }
 

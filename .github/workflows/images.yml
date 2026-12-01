@@ -34,6 +34,7 @@ jobs:
           - { module: session-service, port: 8082 }
           - { module: billing-service, port: 8083 }
           - { module: api-dashboard, port: 8084 }
+          - { module: ocpi-service, port: 8085 }
     env:
       LOCAL_IMAGE: chargeflow/${{ matrix.module }}:ci
     steps:
@@ -146,7 +147,7 @@ jobs:
           cluster_name: chargeflow
           config: deploy/kind/kind-config.yaml
 
-      # Builds chargeflow/<module>:dev for the five services on the runner, loads them into the cluster
+      # Builds chargeflow/<module>:dev for the six services on the runner, loads them into the cluster
       # (no registry pull) and installs both charts with helm --wait.
       - name: Build images and deploy
         shell: pwsh

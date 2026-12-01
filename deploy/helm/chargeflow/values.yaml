@@ -118,3 +118,20 @@ services:
     env:
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?readOnlyMode=always
       MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,redis
+
+  # OCPI 2.2.1 for roaming partners (ADR 0012). No NodePort: reach it with
+  # `kubectl port-forward svc/ocpi-service 8085` or through an ingress. Owns the schema `ocpi`
+  # (Flyway); reads billing and session tables in read-only transactions with schema-qualified SQL.
+  ocpi-service:
+    image: chargeflow/ocpi-service:dev
+    port: 8085
+    replicas: 1
+    resources:   # the JVM takes 75 % of the memory limit as heap (MaxRAMPercentage)
+      requests: { cpu: 100m, memory: 320Mi }
+      limits: { cpu: "1", memory: 640Mi }
+    database: true
+    env:
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=ocpi
+      SPRING_FLYWAY_CONNECT_RETRIES: "60"
+      SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 10s
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,redis
