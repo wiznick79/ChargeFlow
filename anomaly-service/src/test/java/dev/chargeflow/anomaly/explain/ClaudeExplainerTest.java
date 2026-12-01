@@ -103,7 +103,7 @@ class ClaudeExplainerTest {
 
     private ClaudeExplainer explainer(Duration timeout) {
         var properties = new ExplainerProperties(true, "http://127.0.0.1:" + server.getAddress().getPort() + "/",
-                API_KEY, "claude-haiku-5-5", timeout);
+                API_KEY, "claude-haiku-5-5", timeout, 4);
         return new ClaudeExplainer(HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(), properties,
                 metrics);
     }
@@ -246,7 +246,7 @@ class ClaudeExplainerTest {
         assertThat(logs.list).noneMatch(e -> e.getFormattedMessage().contains(API_KEY)
                 || String.valueOf(e.getThrowableProxy()).contains(API_KEY)
                 || e.getArgumentArray() != null && java.util.Arrays.toString(e.getArgumentArray()).contains(API_KEY));
-        assertThat(new ExplainerProperties(true, "http://x", API_KEY, "m", Duration.ofSeconds(1)).toString())
+        assertThat(new ExplainerProperties(true, "http://x", API_KEY, "m", Duration.ofSeconds(1), 4).toString())
                 .doesNotContain(API_KEY);
     }
 }

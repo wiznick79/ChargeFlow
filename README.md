@@ -342,8 +342,10 @@ $env:ANTHROPIC_API_KEY = "<your key>"      # required when enabled, startup fail
 mvn -pl anomaly-service spring-boot:run
 ```
 
-`chargeflow.anomaly.explainer.model` (`claude-haiku-5-5`), `.timeout` (10s) and `.base-url` tune it; the
-counters `anomaly_explainer_requests_total` and `anomaly_explainer_failures_total` show usage. On
+`chargeflow.anomaly.explainer.model` (`claude-haiku-5-5`), `.timeout` (10s), `.max-concurrent` (4; the excess waits up to the
+timeout, then is dropped, never retried) and `.base-url` tune it; the counters
+`anomaly_explainer_requests_total`, `anomaly_explainer_failures_total` and `anomaly_explainer_dropped_total`
+show usage. On
 Kubernetes put the key in a Secret (`kubectl create secret generic anthropic --from-literal=api-key=...`)
 and set `CHARGEFLOW_ANOMALY_EXPLAINER_ENABLED` for `anomaly-service`; the chart reads the key as an optional
 Secret reference, so without the Secret the pod still starts.

@@ -26,7 +26,8 @@ public class ExplainerConfig {
     ExplanationDispatcher explanationDispatcher(ExplainerProperties properties, AnomalyExplainer explainer,
                                                 ExplanationStore store, MeterRegistry metrics) {
         return properties.enabled()
-                ? ExplanationDispatcher.virtualThreads(explainer, store, metrics)
+                ? ExplanationDispatcher.virtualThreads(explainer, store, metrics, properties.maxConcurrent(),
+                        properties.timeout())
                 : ExplanationDispatcher.disabled();
     }
 }

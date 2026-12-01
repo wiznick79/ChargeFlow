@@ -34,8 +34,12 @@ reserved for this since the first migration.
    `UPDATE ... SET explanation = ? WHERE id = ? AND explanation IS NULL`, so even a second call could not
    overwrite the first text. `max_tokens` is 200, the default model is a haiku-class one
    (`claude-haiku-5-5`, `chargeflow.anomaly.explainer.model`), the request timeout is 10 s
-   (`.timeout`). There is no per-hour cap: a burst of anomalies is a burst of calls, which is the signal
-   that the thresholds are wrong; watch the request counter.
+   (`.timeout`). Concurrency is capped: at most `chargeflow.anomaly.explainer.max-concurrent` (default 4, at
+   least 1) calls are in flight. Each submission waits for a permit up to the configured timeout; if it
+   gets none in time, or the service is shutting down, that explanation is dropped and counted in
+   `anomaly_explainer_dropped_total`. A dropped (or failed) explanation is never retried, so a burst of
+   anomalies can leave some rows without a hint; the counters show how many. The cap also bounds how
+   long shutdown waits. There is no per-hour cap.
 5. **No SDK.** One POST to `{base-url}/v1/messages` with `x-api-key`, `anthropic-version: 2023-06-01`
    and a JSON body built with Jackson, over the JDK `HttpClient`. That is about 100 lines, adds no
    dependency to the image or the supply chain, has no transitive HTTP stack to align with the rest of
@@ -75,6 +79,6 @@ retention and training before enabling it with real traffic.
 - An anomaly can briefly exist without an explanation, and can keep `explanation = NULL` forever when the
   call failed. Readers must treat the column as optional.
 - Explanations are generated once and not regenerated when the thresholds change.
-- A pod stopping waits for in-flight calls (bounded by the 10 s timeout) before the JVM exits, within the
-  termination grace period.
+- A pod stopping waits only for the calls already running (each bounded by the 10 s timeout); queued ones
+  are dropped.
 - Model output is untrusted text: it is rendered as text by whoever shows it, never as markup.

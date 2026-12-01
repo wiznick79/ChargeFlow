@@ -7,7 +7,10 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -28,24 +31,44 @@ public class ExplanationDispatcher implements AutoCloseable {
     private final AnomalyExplainer explainer;
     private final ExplanationStore store;
     private final Counter failures;
+    private final Counter dropped;
     private final ExecutorService executor;   // null when disabled
+    private final Semaphore permits;
+    private final Duration acquireTimeout;
+    private volatile boolean closing;
 
     private ExplanationDispatcher(AnomalyExplainer explainer, ExplanationStore store, Counter failures,
-                                  ExecutorService executor) {
+                                  Counter dropped, ExecutorService executor, int maxConcurrent,
+                                  Duration acquireTimeout) {
         this.explainer = explainer;
         this.store = store;
         this.failures = failures;
+        this.dropped = dropped;
         this.executor = executor;
+        this.permits = new Semaphore(Math.max(1, maxConcurrent));
+        this.acquireTimeout = acquireTimeout;
+    }
+
+    /**
+     * At most {@code maxConcurrent} calls run at once; a task that cannot get a permit within
+     * {@code acquireTimeout}, or finds the dispatcher closing, is dropped and counted in
+     * {@code anomaly.explainer.dropped}.
+     */
+    public static ExplanationDispatcher virtualThreads(AnomalyExplainer explainer, ExplanationStore store,
+                                                       MeterRegistry metrics, int maxConcurrent,
+                                                       Duration acquireTimeout) {
+        return new ExplanationDispatcher(explainer, store, metrics.counter("anomaly.explainer.failures"),
+                metrics.counter("anomaly.explainer.dropped"), Executors.newVirtualThreadPerTaskExecutor(),
+                maxConcurrent, acquireTimeout);
     }
 
     public static ExplanationDispatcher virtualThreads(AnomalyExplainer explainer, ExplanationStore store,
                                                        MeterRegistry metrics) {
-        return new ExplanationDispatcher(explainer, store, metrics.counter("anomaly.explainer.failures"),
-                Executors.newVirtualThreadPerTaskExecutor());
+        return virtualThreads(explainer, store, metrics, 4, Duration.ofSeconds(10));
     }
 
     public static ExplanationDispatcher disabled() {
-        return new ExplanationDispatcher(new NoopExplainer(), (f, t) -> { }, null, null);
+        return new ExplanationDispatcher(new NoopExplainer(), (f, t) -> { }, null, null, null, 1, Duration.ZERO);
     }
 
     public boolean isActive() {
@@ -64,22 +87,60 @@ public class ExplanationDispatcher implements AutoCloseable {
         }
     }
 
+    private boolean acquire() throws InterruptedException {
+        long deadline = System.nanoTime() + acquireTimeout.toNanos();
+        while (!closing) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                return false;
+            }
+            if (permits.tryAcquire(Math.min(left, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void run(Finding finding, SessionFact fact) {
+        boolean acquired;
+        try {
+            acquired = acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            acquired = false;
+        }
+        if (!acquired) {
+            dropped.increment();
+            log.warn("Explanation for {} finding dropped: explainer busy or shutting down", finding.rule());
+            return;
+        }
         try {
             Optional<String> text = explainer.explain(finding, fact);
             if (text.isPresent()) {
                 String value = text.get();
-                store.store(finding, value.length() > MAX_LENGTH ? value.substring(0, MAX_LENGTH) : value);
+                store.store(finding, truncate(value));
             }
         } catch (RuntimeException e) {
             failures.increment();
             log.warn("Explanation for {} finding failed: {}", finding.rule(), e.toString());
+        } finally {
+            permits.release();
         }
+    }
+
+    /** Cuts at 500 chars without splitting a surrogate pair. */
+    static String truncate(String value) {
+        if (value.length() <= MAX_LENGTH) {
+            return value;
+        }
+        int end = Character.isHighSurrogate(value.charAt(MAX_LENGTH - 1)) ? MAX_LENGTH - 1 : MAX_LENGTH;
+        return value.substring(0, end);
     }
 
     /** Graceful shutdown: lets running calls finish (each is bounded by the request timeout). */
     @Override
     public void close() {
+        closing = true;   // queued tasks drop within ~100 ms; running calls finish
         if (executor != null) {
             executor.close();
         }
