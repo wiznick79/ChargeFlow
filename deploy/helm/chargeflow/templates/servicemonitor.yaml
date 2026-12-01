@@ -1,0 +1,26 @@
+{{- /*
+One ServiceMonitor for every ChargeFlow service of this release (Prometheus Operator CRD; ADR 0007).
+Selects the Services of templates/_service.tpl by their part-of/component labels and scrapes their
+"http" port at /actuator/prometheus.
+*/ -}}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chargeflow
+  labels:
+    {{- include "chargeflow.monitoringLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: chargeflow
+      app.kubernetes.io/component: service
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  namespaceSelector:
+    matchNames: [{{ .Release.Namespace }}]
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+      scrapeTimeout: 10s
+{{- end }}

@@ -13,6 +13,18 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
 {{- end }}
 
+{{/* Labels of the monitoring resources (ServiceMonitor, PrometheusRule, dashboard); called with $. */}}
+{{- define "chargeflow.monitoringLabels" -}}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/part-of: chargeflow
+app.kubernetes.io/component: monitoring
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
+{{- with .Values.metrics.serviceMonitor.additionalLabels }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
 {{- define "chargeflow.selector" -}}
 app.kubernetes.io/name: {{ .name }}
 app.kubernetes.io/instance: {{ .root.Release.Name }}
@@ -27,6 +39,11 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 {{- $env := merge (dict) (.svc.env | default dict) .root.Values.global.env -}}
 {{- $_ := set $env "SPRING_PROFILES_ACTIVE" .root.Values.global.springProfiles -}}
 {{- $_ := set $env "SERVER_PORT" (toString .svc.port) -}}
+{{- $_ := set $env "TRACING_ENABLED" (toString .root.Values.tracing.enabled) -}}
+{{- if .root.Values.tracing.enabled }}
+{{- $_ := set $env "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" .root.Values.tracing.endpoint -}}
+{{- $_ := set $env "TRACING_SAMPLING" (toString .root.Values.tracing.sampling) -}}
+{{- end }}
 {{- if .svc.database }}
 {{- $_ := set $env "DB_USER" .root.Values.db.user -}}
 {{- end }}

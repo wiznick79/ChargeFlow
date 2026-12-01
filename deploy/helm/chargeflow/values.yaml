@@ -14,7 +14,6 @@ global:
     REDIS_PORT: "6379"
     SERVER_SHUTDOWN: graceful                          # finish in-flight requests on SIGTERM
     SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s   # < terminationGracePeriodSeconds
-    TRACING_ENABLED: "false"
   terminationGracePeriodSeconds: 45
 
 # Database credentials. DB_PASSWORD is read from the Secret `existingSecret` (key `secretKey`); the
@@ -30,9 +29,28 @@ db:
 simulator:
   enabled: true   # false = no station-simulator Deployment (connect real or external stations)
 
+# Monitoring with the Prometheus Operator (kube-prometheus-stack, ADR 0007). Off by default, so the
+# chart installs on a cluster without the operator CRDs. When on, it renders a ServiceMonitor for all
+# services (/actuator/prometheus), a PrometheusRule with the event-latency SLO rules
+# (files/slo-rules.yaml) and a ConfigMap with the Grafana dashboard (label grafana_dashboard: "1").
 metrics:
   serviceMonitor:
-    enabled: false   # Prometheus Operator ServiceMonitors (added with the monitoring stack)
+    enabled: false
+    interval: 15s
+    # Extra labels on the ServiceMonitor and PrometheusRule, e.g. {release: <kube-prometheus-stack
+    # release>} for a Prometheus that only selects its own release. The kind setup selects all.
+    additionalLabels: {}
+  # Grafana dashboard JSON. It lives outside the chart, in deploy/observability/dashboards, and is
+  # passed in with --set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json
+  # (scripts/kind-up.ps1 does). Required when serviceMonitor.enabled is true.
+  dashboard: ""
+
+# Trace export over OTLP/HTTP straight to Tempo (ADR 0007). Rendered into every service's
+# TRACING_ENABLED, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT and TRACING_SAMPLING.
+tracing:
+  enabled: false
+  endpoint: http://tempo.observability:4318/v1/traces
+  sampling: "0.1"   # share of new traces kept; downstream services follow the gateway's decision
 
 services:
   ocpp-gateway:

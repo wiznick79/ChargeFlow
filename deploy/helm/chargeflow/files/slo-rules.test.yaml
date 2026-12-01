@@ -1,0 +1,107 @@
+# Unit tests of slo-rules.yaml (event-latency SLO, ADR 0007). Run with:
+#   docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool prom/prometheus:v3.16.0 test rules /r/slo-rules.test.yaml
+#
+# Input series mimic session-service's Micrometer histogram: cumulative buckets, an +Inf bucket equal
+# to the count, and the `application` tag on every series. 60 events per minute in every test; the
+# first two tests use one pod, the third two pods so the rules must sum across instances.
+# The fast-burn threshold is 14.4 x the 1 % budget, i.e. more than 14.4 % of events slower than 2 s.
+
+rule_files:
+  - slo-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # All events within 2 s: SLI 1, no alert.
+  - interval: 1m
+    input_series:
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="0.5"}'
+        values: '0+48x30'
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="2.0"}'
+        values: '0+60x30'
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="5.0"}'
+        values: '0+60x30'
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="+Inf"}'
+        values: '0+60x30'
+      - series: 'chargeflow_session_event_latency_seconds_count{application="session-service",instance="10.0.0.1:8082"}'
+        values: '0+60x30'
+    promql_expr_test:
+      - expr: chargeflow:session_event_latency:good_ratio_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_5m'
+            value: 1
+      - expr: chargeflow:session_event_latency:good_ratio_1h
+        eval_time: 10m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_1h'
+            value: 1
+      - expr: chargeflow:session_event_latency:good_ratio_28d
+        eval_time: 10m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_28d'
+            value: 1
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: EventLatencySLOFastBurn
+        exp_alerts: []
+
+  # 90 % within 2 s for 10 minutes: SLI 0.9. That is a burn rate of 10, below 14.4: no fast-burn page.
+  - interval: 1m
+    input_series:
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="2.0"}'
+        values: '0+54x30'
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="+Inf"}'
+        values: '0+60x30'
+      - series: 'chargeflow_session_event_latency_seconds_count{application="session-service",instance="10.0.0.1:8082"}'
+        values: '0+60x30'
+    promql_expr_test:
+      - expr: chargeflow:session_event_latency:good_ratio_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_5m'
+            value: 0.9
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: EventLatencySLOFastBurn
+        exp_alerts: []
+
+  # 80 % within 2 s, summed over two pods (75 % and 85 %): SLI 0.8, burn rate 20 on both windows.
+  # The alert is pending for 2 m (for: 2m), then fires; it is firing at 12 m.
+  - interval: 1m
+    input_series:
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="2.0"}'
+        values: '0+22.5x30'
+      - series: 'chargeflow_session_event_latency_seconds_count{application="session-service",instance="10.0.0.1:8082"}'
+        values: '0+30x30'
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.2:8082",le="2.0"}'
+        values: '0+25.5x30'
+      - series: 'chargeflow_session_event_latency_seconds_count{application="session-service",instance="10.0.0.2:8082"}'
+        values: '0+30x30'
+    promql_expr_test:
+      - expr: chargeflow:session_event_latency:good_ratio_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_5m'
+            value: 0.8
+      - expr: chargeflow:session_event_latency:good_ratio_1h
+        eval_time: 10m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_1h'
+            value: 0.8
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: EventLatencySLOFastBurn
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: EventLatencySLOFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: event-latency
+            exp_annotations:
+              summary: Event-latency SLO error budget burning more than 14.4x too fast
+              description: >-
+                More than 14.4 % of station events took longer than 2 s from gateway receipt to
+                session-service over both the last 5 minutes and the last hour. At this rate the
+                28-day error budget of 1 % is gone in under two days.

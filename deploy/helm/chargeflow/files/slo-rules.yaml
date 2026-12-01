@@ -1,0 +1,46 @@
+# Event-latency SLO (ADR 0007): 99 % of station events are applied by session-service within 2 s of
+# the gateway receiving them, over 28 days. SLI = share of events in the le="2.0" bucket of the
+# Micrometer timer chargeflow.session.event.latency, summed over every session-service pod.
+# Plain Prometheus rule groups: the chart wraps them in a PrometheusRule (templates/prometheusrule.yaml),
+# and promtool tests them as they are (slo-rules.test.yaml).
+groups:
+  - name: chargeflow-slo-event-latency.recording
+    rules:
+      - record: chargeflow:session_event_latency:good_ratio_5m
+        expr: |
+          sum(rate(chargeflow_session_event_latency_seconds_bucket{le="2.0"}[5m]))
+          /
+          sum(rate(chargeflow_session_event_latency_seconds_count[5m]))
+      - record: chargeflow:session_event_latency:good_ratio_1h
+        expr: |
+          sum(rate(chargeflow_session_event_latency_seconds_bucket{le="2.0"}[1h]))
+          /
+          sum(rate(chargeflow_session_event_latency_seconds_count[1h]))
+      # The SLO window. Over raw samples, which is fine at this scale; a large installation would
+      # evaluate it less often or derive it from the 1h ratio and its event counts.
+      - record: chargeflow:session_event_latency:good_ratio_28d
+        expr: |
+          sum(rate(chargeflow_session_event_latency_seconds_bucket{le="2.0"}[28d]))
+          /
+          sum(rate(chargeflow_session_event_latency_seconds_count[28d]))
+
+  - name: chargeflow-slo-event-latency.alerts
+    rules:
+      # Multiwindow fast burn (Google SRE workbook): error rate above 14.4 x the 1 % budget on both the
+      # 5 m and the 1 h window, i.e. 2 % of the 28-day budget spent in one hour. The short window makes
+      # the alert stop soon after the problem does. No traffic gives NaN and no alert.
+      - alert: EventLatencySLOFastBurn
+        expr: |
+          (1 - chargeflow:session_event_latency:good_ratio_5m) > (14.4 * 0.01)
+          and
+          (1 - chargeflow:session_event_latency:good_ratio_1h) > (14.4 * 0.01)
+        for: 2m
+        labels:
+          severity: page
+          slo: event-latency
+        annotations:
+          summary: Event-latency SLO error budget burning more than 14.4x too fast
+          description: >-
+            More than 14.4 % of station events took longer than 2 s from gateway receipt to
+            session-service over both the last 5 minutes and the last hour. At this rate the
+            28-day error budget of 1 % is gone in under two days.
