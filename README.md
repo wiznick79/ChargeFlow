@@ -11,12 +11,15 @@ Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Tes
 
 ![The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue](docs/img/dashboard.jpg)
 
-> **Status:** Phase 1 is complete. Stations connect and charge; the session service turns events into
-> sessions and live station state; billing prices each completed session into a charge detail record;
-> the API and a small dashboard show it all live. Phase 2 (containers, Kubernetes, observability) is next.
+> **Status:** Phases 1 and 2 are complete. Stations connect and charge; the session service turns
+> events into sessions and live station state; billing prices each completed session into a charge
+> detail record; the API and a small dashboard show it all live. Phase 2 adds hardened container
+> images, Helm charts on kind, Prometheus, Grafana and Tempo with an event-latency SLO, CI image
+> builds and scans, and a k6 load test: the SLO held at 100 stations and broke at 300 in one of three
+> runs on one desktop ([numbers](docs/performance.md)).
 
 **Where to read more:** [Architecture and design trade-offs](docs/architecture.md) ·
-[Architecture decision records](docs/adr) · [REST API](#rest-api)
+[Architecture decision records](docs/adr) · [Performance](docs/performance.md) · [REST API](#rest-api)
 
 ```mermaid
 flowchart LR
@@ -310,6 +313,23 @@ The rules have promtool unit tests:
 docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool prom/prometheus:v3.16.0 test rules /r/slo-rules.test.yaml
 ```
 
+### Load test
+
+A k6 script drives the gateway with virtual OCPP stations; results and the hardware they were measured
+on are in [docs/performance.md](docs/performance.md).
+
+```powershell
+./scripts/kind-up.ps1 -WithObservability
+./scripts/load-test.ps1 -Stations 1 -Duration 20s -Ramp 5s   # smoke
+./scripts/load-test.ps1 -Stations 300 -Duration 5m            # ramp 1 min, hold 5 min
+```
+
+`load-test.ps1` scales the simulator to 0 for the run (and restores it), runs `grafana/k6:2.4.0` in
+Docker on the `kind` network against the gateway NodePort, waits until the consumers' committed
+Kafka lag is 0, port-forwards Prometheus for the test window, and writes `load/results/<timestamp>-<n>st.json` (k6 summary) and `.cluster.json` (SLI,
+consumer lag, per-pod CPU and memory, Hikari, Kafka listener timings). It exits non-zero when a k6
+threshold (p95 call round trip < 500 ms, checks > 99 %) fails.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
@@ -375,13 +395,24 @@ command-line/environment overrides):
 
 CI (`.github/workflows/ci.yml`) runs `mvn -B verify` on every push and pull request.
 
-## Phase 1 status and what comes next
+## Status and what comes next
 
 Phase 1 delivers the full event-driven path from OCPP station to priced charge detail record, with
-tests at every level. Not in scope yet, by design: Kubernetes, Helm, cloud deployment, OpenTelemetry
-and Grafana dashboards, authentication, OCPI roaming, driver and fleet cards. The services are
-stateless, configured through environment variables and expose Actuator health probes, so Phase 2
-(Dockerfiles, Helm, kind/k3s, metrics and an event-to-session latency SLO, load testing) can build
-directly on this. [docs/architecture.md](docs/architecture.md) lists the known limits.
+tests at every level.
+
+Phase 2 makes the services run on Kubernetes and makes them observable:
+
+- container images ([ADR 0006](docs/adr/0006-container-images.md))
+- Prometheus, Grafana and Tempo with the event-latency SLO ([ADR 0007](docs/adr/0007-observability-stack.md))
+- a consumer failure policy that pauses on outages instead of dead-lettering ([ADR 0008](docs/adr/0008-consumer-failure-policy.md))
+- Helm charts and kind ([ADR 0009](docs/adr/0009-kubernetes-packaging.md))
+- CI image builds with Trivy scans and a kind smoke test
+- a k6 load test with published, measured numbers ([docs/performance.md](docs/performance.md))
+
+Not in scope yet: authentication, OCPI roaming, driver and fleet cards, cloud deployment.
+[docs/architecture.md](docs/architecture.md) lists the known limits; the first one the load test
+found is session-service's Kafka listener concurrency.
 
 M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E ✅
+
+P2: Container images ✅ · Metrics and tracing ✅ · Consumer failure policy ✅ · Helm on kind ✅ · Observability and SLO ✅ · CI images and scans ✅ · Load test ✅

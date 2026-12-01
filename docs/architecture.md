@@ -238,11 +238,86 @@ path if more teams start consuming the topics.
 | billing-service | `session.completed` accumulates; nothing is lost; CDRs appear after recovery |
 | A station | Its online flag expires after the TTL; sessions stay `ACTIVE` until a stop arrives |
 
-## Known limits and where Phase 2 picks up
+## Deployment on Kubernetes (kind)
 
-- No authentication or authorization anywhere (stations are identified by URL path only).
+Phase 2 packages every service as a hardened container image (ADR 0006) and deploys them with two
+Helm charts (ADR 0009) onto a single-node kind cluster; `scripts/kind-up.ps1 -WithObservability` adds
+the observability stack (ADR 0007).
+
+```mermaid
+flowchart LR
+    subgraph host["Host (Docker Desktop)"]
+        ST(["stations / k6"])
+        BR(["browser"])
+    end
+    subgraph kind["kind node chargeflow-control-plane"]
+        subgraph ns1["namespace chargeflow"]
+            GW["ocpp-gateway<br/>NodePort 30080"]
+            SIM["station-simulator"]
+            SES["session-service"]
+            BIL["billing-service"]
+            API["api-dashboard<br/>NodePort 30084"]
+            K[("kafka<br/>StatefulSet")]
+            PG[("postgres<br/>StatefulSet")]
+            RD[("redis<br/>StatefulSet, AOF")]
+        end
+        subgraph ns2["namespace observability"]
+            PROM["Prometheus<br/>(kube-prometheus-stack)"]
+            AM["Alertmanager"]
+            GRAF["Grafana<br/>NodePort 30300"]
+            TEMPO["Tempo"]
+        end
+    end
+    ST -- "ws :8080" --> GW
+    BR -- ":8084" --> API
+    BR -- ":3000" --> GRAF
+    SIM --> GW
+    GW --> K --> SES --> K --> BIL
+    GW --- RD
+    SES --- PG
+    SES --- RD
+    BIL --- PG
+    API --- PG
+    API --- RD
+    PROM -- "ServiceMonitor<br/>/actuator/prometheus" --> ns1
+    PROM -- "SLO rules" --> AM
+    ns1 -- "OTLP/HTTP traces" --> TEMPO
+    GRAF --> PROM
+    GRAF --> TEMPO
+```
+
+Host ports are bound to 127.0.0.1 through `deploy/kind/kind-config.yaml`. Each service is one
+Deployment with liveness, readiness and startup probes on Actuator, a read-only root filesystem and
+uid 10001; Kafka, Postgres and Redis are single-replica StatefulSets from `chargeflow-infra`.
+
+## Service level objective
+
+**SLO:** 99 % of station events are applied by session-service within 2 s of the gateway receiving
+them, over a rolling 28 days.
+
+- **SLI:** session-service records the timer `chargeflow.session.event.latency` (Prometheus
+  `chargeflow_session_event_latency_seconds_*`, label `application`) from the event's `receivedAt`
+  (gateway clock) to the moment it is applied. The recording rules
+  `chargeflow:session_event_latency:good_ratio_5m`, `_1h` and `_28d` are the share of events in the
+  `le="2.0"` bucket (`deploy/helm/chargeflow/files/slo-rules.yaml`, unit-tested with promtool).
+- **Alert:** `EventLatencySLOFastBurn` (severity `page`) fires when the 5 m and the 1 h error ratio
+  both exceed 14.4 x the 1 % budget for 2 minutes.
+- **Measured** ([performance.md](performance.md), k6 on kind): SLI 1 at 100 stations. At 300 stations
+  it was at the edge: 0.9953, 0.8689 and 1 in three runs. At 600 stations it was 0.0909. The first
+  limit is session-service's three Kafka listener threads (about 5 ms per event, mostly a database
+  transaction), not CPU.
+
+## Known limits
+
+- No authentication or authorization anywhere (stations are identified by URL path only; Grafana is
+  anonymous read-only on 127.0.0.1).
 - `processed_event` and published `outbox` rows have no retention job.
-- Transaction ids come from a Redis counter; losing it would collide with stored sessions.
-- No metrics pipeline yet: services expose Micrometer metrics through Actuator, ready for
-  Prometheus, Grafana and tracing in Phase 2, as are health probes for Kubernetes.
-- Single-node infrastructure in Docker Compose; no deployment descriptors yet.
+- Transaction ids come from a Redis counter. Redis runs with AOF in `chargeflow-infra`, which makes
+  losing it unlikely, not impossible; losing it would collide with stored sessions.
+- Single node, single replica: one Kafka broker, one Postgres, one Redis and one pod per service on a
+  one-node kind cluster; the infra chart has no backups, TLS or authentication and Kafka runs with
+  replication factor 1 (ADR 0009). The gateway keeps each station's WebSocket in memory
+  (`ConnectionRegistry`), so more gateway replicas spread stations but do not share them.
+- Event throughput is bounded by session-service's `spring.kafka.listener.concurrency: 3` and one
+  database transaction per event. On the test machine the SLO broke at 300 stations in one of three
+  runs ([performance.md](performance.md)). Those numbers are for one machine, not a production sizing.
