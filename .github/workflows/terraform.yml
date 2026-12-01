@@ -7,11 +7,13 @@ on:
   pull_request:
     paths:
       - 'deploy/terraform/**'
+      - 'scripts/terraform-policy-check.ps1'
       - '.github/workflows/terraform.yml'
   push:
     branches: [main]
     paths:
       - 'deploy/terraform/**'
+      - 'scripts/terraform-policy-check.ps1'
       - '.github/workflows/terraform.yml'
 
 permissions:
@@ -35,6 +37,12 @@ jobs:
         working-directory: deploy/terraform
     steps:
       - uses: actions/checkout@v7
+
+      # Data services (Postgres, Managed Redis, Event Hubs) must have no public endpoint and no public IP.
+      - name: data-service network policy
+        working-directory: .
+        shell: pwsh
+        run: ./scripts/terraform-policy-check.ps1
 
       - uses: hashicorp/setup-terraform@v4
         with:

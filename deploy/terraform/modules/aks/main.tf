@@ -3,6 +3,27 @@
 # Vault secrets provider (Secrets Store CSI driver) and web application routing (managed NGINX,
 # ingress class webapprouting.kubernetes.azure.com). Networking: Azure CNI overlay powered by Cilium,
 # so pods take addresses from pod_cidr and not from the subnet.
+#
+# Control-plane identity: user-assigned, created here, with Network Contributor on the node subnet
+# BEFORE the cluster is created. A system-assigned identity only exists once the cluster does, so its
+# role could only be granted afterwards and the first load balancer / NIC operations on the
+# bring-your-own subnet could fail. The kubelet identity stays the one AKS creates (AcrPull, module.acr).
+
+resource "azurerm_user_assigned_identity" "control_plane" {
+  name                = "${var.name}-control-plane"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  tags                = var.tags
+}
+
+# The control plane manages the load balancer and node NICs on a subnet outside its node resource
+# group (bring-your-own VNet), so it needs Network Contributor there.
+resource "azurerm_role_assignment" "cluster_network" {
+  scope                = var.subnet_id
+  role_definition_name = "Network Contributor"
+  principal_id         = azurerm_user_assigned_identity.control_plane.principal_id
+  principal_type       = "ServicePrincipal" # skips the directory lookup of a just-created identity
+}
 
 resource "azurerm_kubernetes_cluster" "this" {
   #checkov:skip=CKV_AZURE_170:Free control-plane tier on purpose (plan decision 2): no uptime SLA, demo cost.
@@ -45,7 +66,8 @@ resource "azurerm_kubernetes_cluster" "this" {
   }
 
   identity {
-    type = "SystemAssigned"
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.control_plane.id]
   }
 
   network_profile {
@@ -77,13 +99,7 @@ resource "azurerm_kubernetes_cluster" "this" {
     # No Azure DNS zone: the public name is the <label>.<region>.cloudapp.azure.com of the ingress IP.
     dns_zone_ids = []
   }
-}
 
-# The cluster identity manages the load balancer and node NICs on a subnet outside its node resource
-# group (bring-your-own VNet), so it needs Network Contributor there.
-resource "azurerm_role_assignment" "cluster_network" {
-  scope                = var.subnet_id
-  role_definition_name = "Network Contributor"
-  principal_id         = azurerm_kubernetes_cluster.this.identity[0].principal_id
-  principal_type       = "ServicePrincipal"
+  # The subnet role must exist before the control plane first touches the subnet.
+  depends_on = [azurerm_role_assignment.cluster_network]
 }

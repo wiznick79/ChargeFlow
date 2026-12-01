@@ -5,3 +5,13 @@
 # node_count               = 2
 # github_repository        = "wiznick79/ChargeFlow"
 # aks_authorized_ip_ranges = ["203.0.113.7/32"]   # your public IP, recommended
+#
+# Data-service cost levers (README, Variables). The token hashes are never variables: see README,
+# "Operator secrets".
+# postgres_sku_name               = "B_Standard_B1ms"
+# postgres_storage_mb             = 32768
+# postgres_backup_retention_days  = 7
+# redis_sku_name                  = "Balanced_B0"
+# redis_high_availability_enabled = true
+# redis_persistence               = "aof"   # aof | rdb | none (none is required when HA is off)
+# eventhubs_capacity              = 1

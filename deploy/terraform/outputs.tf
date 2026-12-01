@@ -90,3 +90,20 @@ output "private_dns_zone_ids" {
   description = "Private DNS zones linked to the VNet, by key: postgres (VNet-integrated flexible server), redis (Managed Redis private endpoint), eventhubs (Event Hubs private endpoint)."
   value       = module.network.private_dns_zone_ids
 }
+
+# Data services (Task 9). Host names only: the password, access key and connection string are written
+# to Key Vault (db-password, redis-key, kafka-jaas) inside the modules and are never outputs.
+output "postgres_fqdn" {
+  description = "PostgreSQL Flexible Server FQDN, private DNS only (values-azure.yaml azure.postgresHost)."
+  value       = module.postgres.fqdn
+}
+
+output "redis_host" {
+  description = "Azure Managed Redis host name, TLS port 10000, private endpoint (values-azure.yaml azure.redisHost)."
+  value       = module.redis.hostname
+}
+
+output "eventhubs_namespace" {
+  description = "Event Hubs namespace name without domain; Kafka endpoint <name>.servicebus.windows.net:9093 (values-azure.yaml azure.eventHubsNamespace)."
+  value       = module.eventhubs.namespace_name
+}

@@ -160,10 +160,10 @@ step (the consumers must handle redelivery anyway, ADR 0003, 0008; check that be
 
 Azure Managed Redis, not Azure Cache for Redis: per the plan (decision 2), Azure Cache for Redis can no
 longer be created by existing customers since 2026-10-01 and retires on 2028-09-30, as stated in
-Microsoft's retirement FAQ. These dates are taken from the plan and not re-checked here; verify them
-before Task 9. Managed Redis listens with TLS on port 10000; the services use access-key auth
-(`SPRING_DATA_REDIS_PASSWORD`). Its persistence differs from the AOF of the kind StatefulSet (plan
-decision 14: fix the Redis transaction counter before Task 11).
+Microsoft's retirement FAQ. These dates are taken from the plan and not re-checked here. Managed Redis
+listens with TLS on port 10000; the services use access-key auth (`SPRING_DATA_REDIS_PASSWORD`). Its
+availability and persistence differ from the AOF of the kind StatefulSet; see "Terraform data
+services" below (plan decision 14: fix the Redis transaction counter before Task 11).
 
 ### Terraform foundation (Task 8)
 
@@ -181,6 +181,11 @@ decision 14: fix the Redis transaction counter before Task 11).
   user pool, accepted for the demo's cost. Public API server with an optional allow-list
   (`aks_authorized_ip_ranges`), local accounts kept (no kubelogin dependency for kubectl and the addons
   root).
+- **User-assigned control-plane identity** (changed in Task 9, before any apply): the cluster runs as
+  `<prefix>-aks-control-plane`, which gets `Network Contributor` on the bring-your-own AKS subnet before
+  the cluster is created (`depends_on`). With a system-assigned identity the role could only be
+  assigned after the cluster existed, leaving a window in which load balancer and NIC operations on the
+  subnet fail. The kubelet identity is still the one AKS creates (it gets `AcrPull`).
 - **Key Vault in RBAC mode**, not access policies: access is ordinary Azure role assignments
   (`Key Vault Secrets User` for the workload identity, `Key Vault Secrets Officer` for whoever runs
   Terraform), the same model as ACR (`AcrPull` kubelet, `AcrPush` GitHub). Purge protection is on by
@@ -199,6 +204,54 @@ decision 14: fix the Redis transaction counter before Task 11).
   deviations" (cost-driven: Free tier, ACR Basic without Premium features, no Log Analytics; access:
   public API server and Key Vault endpoint).
 
+### Terraform data services (Task 9)
+
+Validated statically only, against azurerm 4.81.0 (provider schema dumped from the pinned binary and
+the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
+
+- **No public endpoint on any data service**, enforced by `scripts/terraform-policy-check.ps1` in the
+  Terraform workflow (plan "Review Focus" 5). Postgres uses VNet integration (delegated subnet + private
+  DNS zone); Managed Redis and Event Hubs use private endpoints in the `private-endpoints` subnet,
+  registered in `privatelink.redis.azure.net` / `privatelink.servicebus.windows.net`. The host names are
+  therefore only resolvable and reachable from inside the VNet (the cluster).
+- **PostgreSQL Flexible Server 16, Burstable `B_Standard_B1ms`**, 32 GiB with auto-grow, 7 days of
+  backups, no HA, no geo-redundant backup. The administrator login is fixed to `chargeflow`, the chart's
+  `db.user`; the password is a `random_password`, written to Key Vault as `db-password`. One database
+  `chargeflow`; Flyway creates the per-service schemas as on kind. The services connect as the server
+  administrator (one login for all schemas, as on kind); per-service roles are a follow-up.
+- **Azure Managed Redis via the native `azurerm_managed_redis`** (present in azurerm 4.81.0, so no azapi
+  fallback), smallest SKU `Balanced_B0`, TLS only, access keys on, **clustering policy `NoCluster`**:
+  the services use a standalone (non-cluster) client and session-service `RENAME`s a temporary hash onto
+  `chargeflow:station-secrets`, which fails with `CROSSSLOT` under the Enterprise policy and with `MOVED`
+  under the OSS policy (the provider default). Eviction `NoEviction`, like the kind Redis default: the
+  keys are state, not cache.
+- **Redis availability and persistence are not the kind AOF.** The kind StatefulSet runs one Redis with
+  `appendonly yes` on a persistent volume. Managed Redis here runs with high availability (primary and
+  replica shards on two nodes) and AOF persistence once per second, and Microsoft documents that with
+  HA the AOF is written **on the replica shards only**; persistence also requires HA, so
+  `redis_high_availability_enabled = false` means no persistence at all. A failover can therefore lose
+  the writes the replica had not yet received, and a full restore replays at most up to the last
+  flushed second. For the transaction-id counter (`chargeflow:transaction-id`, an `INCR`) a lost
+  increment means the counter goes back and hands out an id that a stored session already has: exactly
+  the risk in [architecture.md, Known limits](../architecture.md#known-limits). It must be re-evaluated
+  before relying on Managed Redis for it, and plan decision 14 (fix the counter before Task 11) stands.
+- **Event Hubs Standard, 1 throughput unit, TLS 1.2 minimum**, one event hub per topic of `Topics.java`
+  plus the `.dlt` topic of each consumed topic: `ocpp.station-events`, `session.completed`,
+  `billing.cdr-created` with 6 partitions (the partition count of the services' `NewTopic` beans and of
+  the infra chart's topic-init Job; the listeners run with concurrency 3) and their `.dlt` topics with 1.
+  Retention 1 day. Partitions cannot be changed on Standard after creation. Kafka consumer groups are
+  created implicitly, so Terraform creates none. One namespace-level `listen-send` rule (no manage)
+  provides the connection string in `kafka-jaas`; SAS stays enabled because the Kafka clients use SASL
+  PLAIN.
+- **Secrets:** Terraform writes `db-password`, `redis-key` and `kafka-jaas` inside the module that owns
+  each value, so no output (root or module) carries a secret. `api-token-sha256` and
+  `ocpi-token-sha256` are never Terraform resources: as variables they would land in the plan and the
+  state, so the operator sets them with `az keyvault secret set` (README, "Operator secrets"). The
+  secret writes wait for `time_sleep.key_vault_rbac` (120 s after the `Key Vault Secrets Officer`
+  assignment) because Azure RBAC propagation would otherwise make the first apply fail with 403.
+- The state still holds the generated password, the Redis access keys and the Event Hubs connection
+  strings (sensitive attributes); it lives in the Entra-only storage account (decision 4).
+
 ## Consequences
 
 - One chart for kind and Azure; the default values render byte-identical, guarded in CI by
@@ -208,5 +261,11 @@ decision 14: fix the Redis transaction counter before Task 11).
   change, not a code change.
 - Every pod mounts a service-account token and the CSI volume when Key Vault is on; with it off, pods
   keep `automountServiceAccountToken: false`.
-- Task 9 must write the five Key Vault secrets with exactly the names above (the plan's Task 9 list
-  predates `ocpi-token-sha256`) and the Postgres admin login must match `db.user` (`chargeflow`).
+- The five Key Vault secrets carry exactly the names above: Terraform writes `db-password`, `redis-key`
+  and `kafka-jaas`; the operator writes `api-token-sha256` and `ocpi-token-sha256` after the first apply,
+  and until then every pod hangs in `ContainerCreating`. The Postgres admin login is `chargeflow`
+  (`db.user`).
+- No data service is reachable from the internet, so diagnostics against Postgres, Redis or Event Hubs
+  run from inside the cluster.
+- The Redis transaction counter is less durable on Managed Redis than on kind's single AOF Redis
+  (replica-only AOF, failover can lose the last writes); see "Terraform data services".

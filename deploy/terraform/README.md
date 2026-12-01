@@ -1,10 +1,10 @@
-# deploy/terraform: Azure foundation
+# deploy/terraform: Azure foundation and data services
 
-Terraform for ChargeFlow on Azure (plan Phase 3, ADR 0015). This root creates the foundation: network,
-AKS, ACR, Key Vault and the two federated identities. The data services (PostgreSQL Flexible Server,
-Azure Managed Redis, Event Hubs) are added to this root in Task 9; Argo CD and cert-manager live in a
-separate `addons` root (Task 10) applied after the cluster exists. The full runbook will be
-`docs/azure.md` (Task 11).
+Terraform for ChargeFlow on Azure (plan Phase 3, ADR 0015). This root creates the foundation (Task 8:
+network, AKS, ACR, Key Vault, the two federated identities) and the data services (Task 9, `data.tf`:
+PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the five Key Vault secrets).
+Argo CD and cert-manager live in a separate `addons` root (Task 10) applied after the cluster exists.
+The full runbook will be `docs/azure.md` (Task 11).
 
 Nothing here has been applied by an agent: CI and agents only run the static checks below.
 
@@ -14,10 +14,55 @@ Nothing here has been applied by an agent: CI and agents only run the static che
 |---|---|
 | root | resource group `<prefix>-rg`, `random_string` suffix for globally unique names |
 | `modules/network` | VNet `<prefix>-vnet` (10.40.0.0/16), subnets `aks` (/22), `postgres` (/24, delegated to `Microsoft.DBforPostgreSQL/flexibleServers`, `Microsoft.Storage` service endpoint), `private-endpoints` (/24); one NSG per subnet (the AKS one allows TCP 80/443 from the internet, nothing else is opened); private DNS zones linked to the VNet: `<prefix>.private.postgres.database.azure.com`, `privatelink.redis.azure.net`, `privatelink.servicebus.windows.net` |
-| `modules/aks` | AKS `<prefix>-aks`: Free tier, one system pool of `node_count` x `node_vm_size` (Azure Linux), Azure CNI overlay powered by Cilium (pods 192.168.0.0/16, services 172.16.0.0/16), OIDC issuer + workload identity, Key Vault secrets provider (CSI driver, rotation every 2 min), web application routing (managed NGINX, ingress class `webapprouting.kubernetes.azure.com`), patch auto-upgrade; `Network Contributor` for the cluster identity on its subnet |
+| `modules/aks` | AKS `<prefix>-aks`: Free tier, one system pool of `node_count` x `node_vm_size` (Azure Linux), Azure CNI overlay powered by Cilium (pods 192.168.0.0/16, services 172.16.0.0/16), OIDC issuer + workload identity, Key Vault secrets provider (CSI driver, rotation every 2 min), web application routing (managed NGINX, ingress class `webapprouting.kubernetes.azure.com`), patch auto-upgrade; control-plane identity: user-assigned `<prefix>-aks-control-plane` with `Network Contributor` on the AKS subnet, assigned **before** the cluster is created (a system-assigned identity could only get the role after the cluster exists); kubelet identity created by AKS (AcrPull) |
 | `modules/acr` | ACR Basic `<prefix>acr<suffix>`, admin user off; `AcrPull` for the kubelet identity, `AcrPush` for the GitHub identity |
 | `modules/keyvault` | Key Vault `<prefix>-kv-<suffix>`, RBAC authorization, soft delete 7 days, purge protection on; `Key Vault Secrets Officer` for whoever runs Terraform, `Key Vault Secrets User` for the workload identity |
 | `modules/identity` | user-assigned identity `<prefix>-workload` federated to the AKS issuer, subject `system:serviceaccount:chargeflow:chargeflow`; user-assigned identity `<prefix>-github` federated to `https://token.actions.githubusercontent.com`, subject `repo:<github_repository>:ref:refs/heads/main`; audience `api://AzureADTokenExchange` for both |
+| root `data.tf` | `time_sleep.key_vault_rbac` (120 s after the `Key Vault Secrets Officer` assignment; every secret write waits for it, see Order of operations) |
+| `modules/postgres` | PostgreSQL Flexible Server 16 `<prefix>-pg-<suffix>`, `B_Standard_B1ms` (Burstable), 32 GiB with auto-grow, 7 days of backups, no geo-redundant backup, no HA; private access only: VNet-integrated in the `postgres` subnet, A record in the `postgres` private DNS zone, `public_network_access_enabled = false`, no firewall rule; administrator login `chargeflow` (fixed: the chart's `db.user`), password from `random_password` (32 chars); database `chargeflow` (UTF8; the services' Flyway creates the schemas `session`, `billing`, `ocpi`, `anomaly`); `zone` left to Azure and ignored afterwards; Key Vault secret **`db-password`** |
+| `modules/redis` | Azure Managed Redis `<prefix>-redis-<suffix>` (`azurerm_managed_redis`, native in azurerm 4.81.0), `Balanced_B0`, high availability on, AOF persistence (1 s), `public_network_access = "Disabled"`; default database: TLS only (`Encrypted`, port 10000), access-key auth on, clustering policy **`NoCluster`**, eviction `NoEviction`; private endpoint `<name>-pe` (subresource `redisEnterprise`) in `private-endpoints`, DNS zone group on `privatelink.redis.azure.net`; Key Vault secret **`redis-key`** (primary access key) |
+| `modules/eventhubs` | Event Hubs namespace `<prefix>-eh-<suffix>`, Standard (Kafka endpoint on), 1 throughput unit, auto-inflate off, TLS 1.2 minimum, `public_network_access_enabled = false`, SAS on (Kafka SASL PLAIN); event hubs `ocpp.station-events`, `session.completed`, `billing.cdr-created` (6 partitions each) and their `.dlt` topics (1 partition each), retention 1 day; namespace rule `listen-send` (listen + send, no manage); no consumer-group resources (Kafka creates its groups implicitly); private endpoint `<name>-pe` (subresource `namespace`) in `private-endpoints`, DNS zone group on `privatelink.servicebus.windows.net`; Key Vault secret **`kafka-jaas`** |
+
+Why `NoCluster` for Redis: the services use Spring Data Redis as a standalone client
+(`spring.data.redis.host/port`). With the provider default `OSSCluster` a standalone client gets `MOVED`
+redirects; with `EnterpriseCluster` (single proxy endpoint) session-service's `StationCredentialSync`
+fails, because it `RENAME`s `chargeflow:station-secrets:sync` onto `chargeflow:station-secrets` and
+`RENAME` across hash slots is not one of the multi-key commands the Enterprise policy allows (`CROSSSLOT`).
+`NoCluster` keeps everything on one shard like the kind Redis; it needs a size of 25 GB or less and
+cannot be changed without recreating the database.
+
+The partition counts are the ones of the services' `NewTopic` beans and of the infra chart's topic-init
+Job (the three listeners run with `concurrency: 3`). On Standard the partition count of an event hub
+cannot be changed after creation.
+
+### Key Vault secrets
+
+The chart's `SecretProviderClass` reads five secrets (`deploy/helm/chargeflow/values.yaml`,
+`secrets.keyVault.objects`). Terraform writes three of them, each from the module that owns the value:
+
+| Secret | Written by | Content |
+|---|---|---|
+| `db-password` | `modules/postgres` | the generated administrator password |
+| `redis-key` | `modules/redis` | Managed Redis primary access key |
+| `kafka-jaas` | `modules/eventhubs` | `org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="<listen-send connection string>";` |
+| `api-token-sha256` | **operator** | SHA-256 hex of the operator API token (roles `admin,read`) |
+| `ocpi-token-sha256` | **operator** | SHA-256 hex of the OCPI partner token (role `read`) |
+
+### Operator secrets
+
+The two token hashes are deliberately **not** Terraform resources: they would have to enter as
+variables and would then sit in the plan and the state. The operator generates each token, keeps the
+token itself outside Azure (it is what clients send), and stores only its SHA-256 hex in the vault after
+the first apply (documented here, run by the operator; Task 11 runbook):
+
+```powershell
+az keyvault secret set --vault-name <key_vault_name> --name api-token-sha256  --value <sha256-hex-of-operator-token>
+az keyvault secret set --vault-name <key_vault_name> --name ocpi-token-sha256 --value <sha256-hex-of-ocpi-partner-token>
+```
+
+Until both exist, every pod that mounts the CSI volume hangs in `ContainerCreating` (`FailedMount`:
+secret not found), so set them before Argo CD syncs the chart. The caller needs `Key Vault Secrets
+Officer` on the vault (granted to whoever ran Terraform).
 
 The namespace `chargeflow` and ServiceAccount `chargeflow` match the chart (`values.yaml`
 `secrets.keyVault.serviceAccountName`) and the namespace Argo CD deploys to (Task 10); they are the
@@ -38,14 +83,26 @@ variables `workload_namespace` / `workload_service_account`.
 | `key_vault_purge_protection_enabled` | `true` | see Destroy |
 | `key_vault_soft_delete_retention_days` | `7` | 7-90, fixed at creation |
 | `vnet_address_space` | `10.40.0.0/16` | must not overlap the pod/service CIDRs |
+| `postgres_sku_name` | `B_Standard_B1ms` | cost lever: Burstable 1 vCore / 2 GiB |
+| `postgres_storage_mb` | `32768` | cost lever: smallest size; auto-grow is on and storage never shrinks |
+| `postgres_backup_retention_days` | `7` | 7-35; 7 is the minimum |
+| `redis_sku_name` | `Balanced_B0` | cost lever: smallest Managed Redis SKU; `NoCluster` needs 25 GB or less; Managed Redis cannot scale down |
+| `redis_high_availability_enabled` | `true` | cost lever: `false` halves the nodes but drops the SLA and all persistence (needs `redis_persistence = "none"`); changing it recreates the instance (new access key, empty data) |
+| `redis_persistence` | `aof` | `aof`, `rdb` (hourly) or `none`; see ADR 0015 on the transaction counter |
+| `eventhubs_capacity` | `1` | cost lever: throughput units (1-40), auto-inflate off |
 | `tags` | project, managed-by | |
+
+Prices are not listed here on purpose (they change): look the SKUs up on the Azure pricing pages. The
+running cost of an idle demo is driven by the two AKS nodes, the Postgres compute, the Managed Redis
+SKU and the Event Hubs throughput units; storage and private endpoints are small in comparison.
 
 `terraform.tfvars.example` lists them; a real `terraform.tfvars` is git-ignored.
 
 ## Outputs
 
-None is secret. The chart's Azure values (`deploy/helm/chargeflow/values-azure.yaml`) and the GitHub
-variables take them as follows:
+None is secret: no output, in the root or in any module, carries a password, key or connection string
+(those go straight into Key Vault inside the modules). The chart's Azure values
+(`deploy/helm/chargeflow/values-azure.yaml`) and the GitHub variables take them as follows:
 
 | Output | Used as |
 |---|---|
@@ -57,7 +114,13 @@ variables take them as follows:
 | `subscription_id` | GitHub variable `AZURE_SUBSCRIPTION_ID` |
 | `aks_name`, `resource_group` | `az aks get-credentials -g <resource_group> -n <aks_name>` |
 | `acr_name`, `aks_oidc_issuer_url`, `key_vault_id`, `location`, `name_suffix` | Task 9/10 and diagnostics |
-| `vnet_id`, `aks_subnet_id`, `postgres_subnet_id`, `private_endpoints_subnet_id`, `private_dns_zone_ids` (`postgres`, `redis`, `eventhubs`) | Task 9: the flexible server goes into `postgres_subnet_id` with the `postgres` zone; Managed Redis and Event Hubs get private endpoints in `private_endpoints_subnet_id` registered in the `redis` / `eventhubs` zones |
+| `postgres_fqdn` | `azure.postgresHost` |
+| `redis_host` | `azure.redisHost` (port 10000 is fixed in `values-azure.yaml`) |
+| `eventhubs_namespace` | `azure.eventHubsNamespace` (name without domain) |
+| `vnet_id`, `aks_subnet_id`, `postgres_subnet_id`, `private_endpoints_subnet_id`, `private_dns_zone_ids` (`postgres`, `redis`, `eventhubs`) | the data modules: the flexible server goes into `postgres_subnet_id` with the `postgres` zone; Managed Redis and Event Hubs get private endpoints in `private_endpoints_subnet_id` registered in the `redis` / `eventhubs` zones |
+
+The three host names resolve to private addresses inside the VNet only; from a laptop they do not
+connect (no public endpoint). Use `kubectl run` / `kubectl exec` in the cluster for diagnostics.
 
 ## State backend
 
@@ -79,8 +142,10 @@ terraform -chdir=deploy/terraform init `
   '-backend-config=tenant_id=<tenant-id>'
 ```
 
-The state will contain the generated Postgres password once Task 9 lands (plan decision 4), which is
-why the account is private to Entra principals with a data-plane role.
+The state contains the generated Postgres password, the Managed Redis access keys and the Event Hubs
+connection strings (sensitive attributes of their resources and of the Key Vault secrets; plan decision
+4), which is why the account is private to Entra principals with a data-plane role. The two token
+hashes never enter it (see Operator secrets).
 
 ## Order of operations
 
@@ -88,11 +153,23 @@ why the account is private to Entra principals with a data-plane role.
 2. `pwsh scripts/azure-bootstrap.ps1` once per subscription.
 3. `terraform init` with the printed flags, then `terraform plan` / `terraform apply` in this
    directory (operator only; agents never run plan or apply).
-4. Task 9 data services and Key Vault secrets (same root), Task 10 `addons` root, chart values from the
-   outputs. The end-to-end runbook is `docs/azure.md` (Task 11).
+   One apply creates the foundation and the data services. Inside it Terraform orders: resource group
+   and network (subnets, private DNS zones and their VNet links) -> AKS control-plane identity and its
+   subnet role -> AKS -> identities, ACR, Key Vault and its role assignments; in parallel the Postgres
+   server (needs the delegated subnet and the linked zone), Managed Redis and the Event Hubs namespace
+   with its event hubs, then their private endpoints; the Key Vault secrets last, after
+   `time_sleep.key_vault_rbac`. Managed Redis alone can take up to ~45 minutes (the provider's create
+   timeout).
+4. Set the two operator secrets (`api-token-sha256`, `ocpi-token-sha256`, see Operator secrets).
+5. Task 10 `addons` root, chart values from the outputs. The end-to-end runbook is `docs/azure.md`
+   (Task 11).
 
-Key Vault RBAC role assignments take a few minutes to propagate; if a secret write right after the first
-apply fails with 403, re-run `terraform apply`.
+**Key Vault RBAC propagation.** A role assignment can take several minutes to become effective, and a
+secret write right after `Key Vault Secrets Officer` was granted fails with 403 in the meantime.
+`time_sleep.key_vault_rbac` (hashicorp/time) waits 120 s after the assignment, and every
+`azurerm_key_vault_secret` takes its vault id from that resource, so the writes start afterwards. The
+sleep only runs on creation (and when the vault id changes). If a write still gets a 403 (propagation
+took longer), re-run `terraform apply`; nothing else needs repair.
 
 ## Destroy
 
@@ -107,6 +184,14 @@ apply fails with 403, re-run `terraform apply`.
 - the state storage (`<prefix>-tfstate-rg`) is not part of this root and stays; delete that group by
   hand when you are done for good.
 - AKS's node resource group (`MC_...`) is removed by Azure together with the cluster.
+- the Postgres server goes with its backups: there is no point-in-time restore after destroy. Take a
+  `pg_dump` from inside the cluster first if the data matters.
+- Managed Redis and Event Hubs data are gone too (persistence restores only into the same instance).
+- the Key Vault secrets are deleted with the vault (soft-deleted with it). Destroying only a data
+  module (`-target`) soft-deletes its secret (purge protection prevents purging it); the next apply
+  recovers the soft-deleted secret and writes the new value (azurerm's `key_vault` feature default
+  `recover_soft_deleted_secrets = true`, not overridden in `versions.tf`).
+- the operator secrets were never in state and disappear with the vault.
 
 ## Static checks (CI: `.github/workflows/terraform.yml`)
 
@@ -121,9 +206,17 @@ docker run --rm -v "${PWD}:/repo" -w /repo/deploy/terraform --entrypoint sh ghcr
   -c 'tflint --init --config "$PWD/.tflint.hcl" && tflint --recursive --config "$PWD/.tflint.hcl"'
 docker run --rm -v "${PWD}:/repo" -w /repo bridgecrew/checkov:3.4.12 -d deploy/terraform --framework terraform `
   --config-file deploy/terraform/.checkov.yaml
+pwsh scripts/terraform-policy-check.ps1
 ```
 
-`.terraform.lock.hcl` is committed (azurerm 4.81.0, random 3.9.1, hashes for linux_amd64,
+`scripts/terraform-policy-check.ps1` scans `modules/{postgres,redis,eventhubs}` and fails if a module is
+missing, if any resource sets public network access to anything but the literal `false` / `"Disabled"`,
+if the flexible server lacks `delegated_subnet_id` or an explicit `public_network_access_enabled = false`,
+if Managed Redis or the Event Hubs namespace does not disable public access explicitly (their provider
+defaults are public), or if a public IP, firewall rule or `ip_rule` appears. `-ModulesRoot <dir>` checks
+a copy.
+
+`.terraform.lock.hcl` is committed (azurerm 4.81.0, random 3.9.1, time 0.14.2, hashes for linux_amd64,
 windows_amd64 and darwin_arm64). After changing a provider version, regenerate it with
 `terraform providers lock -platform=linux_amd64 -platform=windows_amd64 -platform=darwin_arm64`.
 
@@ -149,4 +242,8 @@ concerns; tflint has one rule disabled in `.tflint.hcl`.
 | CKV_AZURE_164, 165, 166, 167, 233, 237 | ACR | Content trust, geo-replication, quarantine, retention, zone redundancy, dedicated data endpoints: all Premium only; Basic for cost |
 | CKV_AZURE_189, CKV_AZURE_109, CKV2_AZURE_32 | Key Vault | Public endpoint, no default-deny ACL, no private endpoint: the operator writes secrets from outside the VNet; Entra RBAC on every request. Follow-up: private endpoint + operator IP rule |
 | CKV_AZURE_160 | NSG rule | Port 80 open: Let's Encrypt HTTP-01 (plan decision 5); NGINX redirects to HTTPS |
+| CKV2_AZURE_57 | Postgres | "Private endpoint" check: the server uses the other private mode, VNet integration (delegated subnet, private DNS zone, public access off); a VNet-integrated server cannot have a private endpoint |
+| CKV_AZURE_136 | Postgres | No geo-redundant backup: second-region backup storage for a demo database; local backups with point-in-time restore stay |
+| CKV_AZURE_228 | Event Hubs namespace | "Zone redundant": not a setting in azurerm 4.x (`zone_redundant` removed, absent from the 4.81.0 schema); Azure enables it itself in regions with availability zones |
+| CKV_AZURE_41 | Key Vault secrets `db-password`, `redis-key`, `kafka-jaas` | No expiration date: an expiry only means something with a rotation process behind it, and the demo has none; rotation is a manual operator step (new value, then `kubectl rollout restart`, ADR 0015) |
 | tflint `azurerm_resources_missing_prevent_destroy` | Key Vault | Disabled: `terraform destroy` is how the demo stops costing money; soft delete + purge protection protect the vault's data |

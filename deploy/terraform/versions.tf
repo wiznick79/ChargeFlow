@@ -1,5 +1,6 @@
 terraform {
-  # Validated with Terraform 1.17.2 and azurerm 4.81.0 / random 3.9.1 (see .terraform.lock.hcl).
+  # Validated with Terraform 1.17.2 and azurerm 4.81.0 / random 3.9.1 / time 0.14.2 (see
+  # .terraform.lock.hcl).
   required_version = "~> 1.17"
 
   required_providers {
@@ -10,6 +11,10 @@ terraform {
     random = {
       source  = "hashicorp/random"
       version = "~> 3.9"
+    }
+    time = {
+      source  = "hashicorp/time"
+      version = "~> 0.14"
     }
   }
 

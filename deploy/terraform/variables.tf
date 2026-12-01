@@ -90,6 +90,50 @@ variable "vnet_address_space" {
   default     = "10.40.0.0/16"
 }
 
+# Cost levers of the data services (Task 9). Prices are not listed here: check the Azure pricing pages.
+
+variable "postgres_sku_name" {
+  description = "PostgreSQL Flexible Server compute SKU. B_Standard_B1ms = Burstable, 1 vCore, 2 GiB."
+  type        = string
+  default     = "B_Standard_B1ms"
+}
+
+variable "postgres_storage_mb" {
+  description = "PostgreSQL storage in MiB (32768 = smallest; auto-grow is on, shrinking is impossible)."
+  type        = number
+  default     = 32768
+}
+
+variable "postgres_backup_retention_days" {
+  description = "PostgreSQL point-in-time restore window, 7-35 days."
+  type        = number
+  default     = 7
+}
+
+variable "redis_sku_name" {
+  description = "Azure Managed Redis SKU. Balanced_B0 is the smallest; the NoCluster policy needs 25 GB or less."
+  type        = string
+  default     = "Balanced_B0"
+}
+
+variable "redis_high_availability_enabled" {
+  description = "Managed Redis replication. Required for persistence; false forces a new instance and needs redis_persistence = \"none\" (dev/test only)."
+  type        = bool
+  default     = true
+}
+
+variable "redis_persistence" {
+  description = "Managed Redis persistence: aof (closest to the kind StatefulSet's AOF), rdb (hourly snapshot) or none."
+  type        = string
+  default     = "aof"
+}
+
+variable "eventhubs_capacity" {
+  description = "Event Hubs Standard throughput units (1-40; auto-inflate off)."
+  type        = number
+  default     = 1
+}
+
 variable "tags" {
   description = "Tags added to every resource that supports them."
   type        = map(string)
