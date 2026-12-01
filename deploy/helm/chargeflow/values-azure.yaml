@@ -89,6 +89,16 @@ x-secret-env:
     key: api-key
     optional: true
 
+# Hikari pool of the five database services (YAML merge key `<<: *dbPool` below). Postgres B_Standard_B1ms
+# allows 50 connections, 35 of them for users (Azure reserves 15; Terraform postgres_sku_name, ADR 0015):
+# 5 services x 3 x 2 (old + new pod while every Deployment surges at once in a sync) = 30 <= 35.
+# Spring's default (10, all opened eagerly) would need 50-100. Load tests: session-service, the busiest,
+# peaked at 3 active connections (docs/performance.md). Flyway uses the same pool.
+x-db-pool:
+  dbPool: &dbPool
+    SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "3"
+    SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
+
 services:
   ocpp-gateway:
     nodePort: null
@@ -98,6 +108,7 @@ services:
 
   session-service:
     env:
+      <<: *dbPool
       DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=session'
       AUTH_ENABLED: "true"           # /admin/**
       AUTH_TOKENS_0_NAME: operator
@@ -106,12 +117,14 @@ services:
 
   billing-service:
     env:
+      <<: *dbPool
       DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=billing'
     secretEnv: [*kafkaJaas]
 
   api-dashboard:
     nodePort: null
     env:
+      <<: *dbPool
       DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&readOnlyMode=always'
       AUTH_ENABLED: "true"
       AUTH_TOKENS_0_NAME: operator
@@ -120,6 +133,7 @@ services:
 
   ocpi-service:
     env:
+      <<: *dbPool
       DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=ocpi'
       AUTH_ENABLED: "true"           # OCPI "Authorization: Token <base64>" (scheme set in its application.yml)
       AUTH_TOKENS_0_NAME: partner
@@ -130,5 +144,6 @@ services:
 
   anomaly-service:
     env:
+      <<: *dbPool
       DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=anomaly'
     secretEnv: [*kafkaJaas, *anthropic]

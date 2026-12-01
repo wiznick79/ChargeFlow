@@ -219,6 +219,21 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   `db.user`; the password is a `random_password`, written to Key Vault as `db-password`. One database
   `chargeflow`; Flyway creates the per-service schemas as on kind. The services connect as the server
   administrator (one login for all schemas, as on kind); per-service roles are a follow-up.
+- **Connection budget on the cheap SKU.** `B_Standard_B1ms` has `max_connections` 50, of which Azure
+  reserves 15, so **35 user connections** (Microsoft Learn, "Limits in Azure Database for PostgreSQL
+  flexible server", section "Maximum connections", page dated 2026-07-08, fetched 2026-12-01). Five
+  services hold Hikari pools; Spring's default (maximum 10, minimum idle 10, so all opened at start)
+  would need 50 in steady state and up to 100 while every Deployment surges at once in an Argo CD sync
+  (`maxSurge: 1`, one replica each). We keep the SKU and cap the pools in `values-azure.yaml` (anchor
+  `x-db-pool`, merged into the env of session, billing, api-dashboard, ocpi and anomaly; asserted by
+  `scripts/helm-azure-check.ps1`): `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=3`,
+  `SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE=1`. Arithmetic: 5 services x 3 x (1 + surge 1) = **30 <= 35**
+  (15 in steady state). A cap of 4 would give 40 and exceed the 35 user connections in a full rolling
+  sync, which is why it is 3. In the load tests session-service, the busiest database client, peaked
+  at 3 active connections, one per listener thread, up to 600 stations (`docs/performance.md`); Flyway
+  uses the same pool. Environment variables win over
+  `application.yml`; only api-dashboard has a `hikari` block there (`read-only: true`), which is kept.
+  The Task 11 runbook watches `pg_stat_activity` during the first sync (README, "First-apply checks").
 - **Azure Managed Redis via the native `azurerm_managed_redis`** (present in azurerm 4.81.0, so no azapi
   fallback), smallest SKU `Balanced_B0`, TLS only, access keys on, **clustering policy `NoCluster`**:
   the services use a standalone (non-cluster) client and session-service `RENAME`s a temporary hash onto
@@ -239,7 +254,9 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   plus the `.dlt` topic of each consumed topic: `ocpp.station-events`, `session.completed`,
   `billing.cdr-created` with 6 partitions (the partition count of the services' `NewTopic` beans and of
   the infra chart's topic-init Job; the listeners run with concurrency 3) and their `.dlt` topics with 1.
-  Retention 1 day. Partitions cannot be changed on Standard after creation. Kafka consumer groups are
+  Retention 7 days on every hub, the Standard maximum with no separate charge (storage is included per
+  throughput unit): a consumer outage of more than a day must not lose events, and dead letters must
+  outlive a weekend. Partitions cannot be changed on Standard after creation. Kafka consumer groups are
   created implicitly, so Terraform creates none. One namespace-level `listen-send` rule (no manage)
   provides the connection string in `kafka-jaas`; SAS stays enabled because the Kafka clients use SASL
   PLAIN.
@@ -266,6 +283,10 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   and until then every pod hangs in `ContainerCreating`. The Postgres admin login is `chargeflow`
   (`db.user`).
 - No data service is reachable from the internet, so diagnostics against Postgres, Redis or Event Hubs
-  run from inside the cluster.
+  run from inside the cluster. Task 11 checks from a pod: `nslookup` of the three host names (private
+  addresses; for Event Hubs also whether it resolves through `privatelink.servicebus.windows.net` or
+  the partitioned `privatelink.eventhubs.azure.net`) and Postgres connections during the first sync.
+- Each database service has at most 3 connections on Azure; raising the pools means raising
+  `postgres_sku_name` first.
 - The Redis transaction counter is less durable on Managed Redis than on kind's single AOF Redis
   (replica-only AOF, failover can lose the last writes); see "Terraform data services".

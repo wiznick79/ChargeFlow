@@ -14,6 +14,7 @@
                       mounts the Key Vault CSI volume and runs as ServiceAccount chargeflow; the
                       SecretProviderClass syncs Secret chargeflow-backends with its five keys;
                       AUTH_ENABLED is true exactly for api-dashboard, session-service and ocpi-service;
+                      the five database services cap Hikari at 3 connections (minimum idle 1);
                       no NodePort Service and no station-simulator;
       both:           every container of every Deployment has readOnlyRootFilesystem: true;
       fail-fast:      the Azure values without global.imageRegistry, and ingress.enabled without
@@ -171,6 +172,18 @@ foreach ($m in $azureModules) {
     $env = Get-Env $docs $m
     $want = $m -in 'api-dashboard', 'session-service', 'ocpi-service'
     Check (($env.AUTH_ENABLED -eq 'true') -eq $want) "$m AUTH_ENABLED is $(if ($want) { 'true' } else { 'not true' }) (got '$($env.AUTH_ENABLED)')"
+}
+# Postgres B_Standard_B1ms has 35 user connections: every database service caps its Hikari pool
+# (values-azure.yaml x-db-pool, ADR 0015); the gateway has no datasource.
+$dbModules = 'session-service', 'billing-service', 'api-dashboard', 'ocpi-service', 'anomaly-service'
+foreach ($m in $azureModules) {
+    $env = Get-Env $docs $m
+    if ($m -in $dbModules) {
+        Check ($env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE -eq '3' -and $env.SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE -eq '1') "$m caps its Hikari pool at 3, minimum idle 1 (got '$($env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE)'/'$($env.SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE)')"
+        Check ($env.DB_URL -like 'jdbc:postgresql://pg.example.com:5432/chargeflow?sslmode=require*') "$m DB_URL points at azure.postgresHost with sslmode=require"
+    } else {
+        Check ($null -eq $env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE) "$m (no database) has no Hikari setting"
+    }
 }
 Check ((Get-Env $docs 'ocpi-service').OCPI_BASE_URL -eq 'https://chargeflow.example.com') 'ocpi-service OCPI_BASE_URL is https://chargeflow.example.com'
 Check ((Get-Env $docs 'ocpp-gateway').STATION_AUTH_ENABLED -eq 'true') 'ocpp-gateway STATION_AUTH_ENABLED is true'

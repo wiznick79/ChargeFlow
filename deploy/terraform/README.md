@@ -21,7 +21,7 @@ Nothing here has been applied by an agent: CI and agents only run the static che
 | root `data.tf` | `time_sleep.key_vault_rbac` (120 s after the `Key Vault Secrets Officer` assignment; every secret write waits for it, see Order of operations) |
 | `modules/postgres` | PostgreSQL Flexible Server 16 `<prefix>-pg-<suffix>`, `B_Standard_B1ms` (Burstable), 32 GiB with auto-grow, 7 days of backups, no geo-redundant backup, no HA; private access only: VNet-integrated in the `postgres` subnet, A record in the `postgres` private DNS zone, `public_network_access_enabled = false`, no firewall rule; administrator login `chargeflow` (fixed: the chart's `db.user`), password from `random_password` (32 chars); database `chargeflow` (UTF8; the services' Flyway creates the schemas `session`, `billing`, `ocpi`, `anomaly`); `zone` left to Azure and ignored afterwards; Key Vault secret **`db-password`** |
 | `modules/redis` | Azure Managed Redis `<prefix>-redis-<suffix>` (`azurerm_managed_redis`, native in azurerm 4.81.0), `Balanced_B0`, high availability on, AOF persistence (1 s), `public_network_access = "Disabled"`; default database: TLS only (`Encrypted`, port 10000), access-key auth on, clustering policy **`NoCluster`**, eviction `NoEviction`; private endpoint `<name>-pe` (subresource `redisEnterprise`) in `private-endpoints`, DNS zone group on `privatelink.redis.azure.net`; Key Vault secret **`redis-key`** (primary access key) |
-| `modules/eventhubs` | Event Hubs namespace `<prefix>-eh-<suffix>`, Standard (Kafka endpoint on), 1 throughput unit, auto-inflate off, TLS 1.2 minimum, `public_network_access_enabled = false`, SAS on (Kafka SASL PLAIN); event hubs `ocpp.station-events`, `session.completed`, `billing.cdr-created` (6 partitions each) and their `.dlt` topics (1 partition each), retention 1 day; namespace rule `listen-send` (listen + send, no manage); no consumer-group resources (Kafka creates its groups implicitly); private endpoint `<name>-pe` (subresource `namespace`) in `private-endpoints`, DNS zone group on `privatelink.servicebus.windows.net`; Key Vault secret **`kafka-jaas`** |
+| `modules/eventhubs` | Event Hubs namespace `<prefix>-eh-<suffix>`, Standard (Kafka endpoint on), 1 throughput unit, auto-inflate off, TLS 1.2 minimum, `public_network_access_enabled = false`, SAS on (Kafka SASL PLAIN); event hubs `ocpp.station-events`, `session.completed`, `billing.cdr-created` (6 partitions each) and their `.dlt` topics (1 partition each), retention 7 days each; namespace rule `listen-send` (listen + send, no manage); no consumer-group resources (Kafka creates its groups implicitly); private endpoint `<name>-pe` (subresource `namespace`) in `private-endpoints`, DNS zone group on `privatelink.servicebus.windows.net`; Key Vault secret **`kafka-jaas`** |
 
 Why `NoCluster` for Redis: the services use Spring Data Redis as a standalone client
 (`spring.data.redis.host/port`). With the provider default `OSSCluster` a standalone client gets `MOVED`
@@ -34,6 +34,25 @@ cannot be changed without recreating the database.
 The partition counts are the ones of the services' `NewTopic` beans and of the infra chart's topic-init
 Job (the three listeners run with `concurrency: 3`). On Standard the partition count of an event hub
 cannot be changed after creation.
+
+Every event hub keeps events for 7 days, the Standard maximum. Retention costs nothing extra on
+Standard (event storage of 84 GB per throughput unit is included; Microsoft's "Event Hubs quotas and
+limits"), and a consumer outage of more than a day (a weekend) must not lose events; a dead letter must
+also survive until someone looks at it. A shorter retention per hub is a field of `local.event_hubs`.
+
+### Postgres connections
+
+`B_Standard_B1ms` allows `max_connections` 50, of which Azure reserves 15, leaving **35 user
+connections** (Microsoft Learn, "Limits in Azure Database for PostgreSQL flexible server", Maximum
+connections). Five services use the database, and Spring's default Hikari pool (10, all opened at
+start) would need 50, or 100 while every Deployment surges at once during an Argo CD sync
+(`maxSurge: 1`, one replica each). `values-azure.yaml` therefore caps every database service at
+`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "3"` and `SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"`
+(shared anchor `x-db-pool`, asserted by `scripts/helm-azure-check.ps1`):
+5 services x 3 x 2 (old and new pod) = **30 <= 35**, 15 in steady state, which leaves room for a
+`psql` session. In the load tests session-service, the busiest, peaked at 3 active connections
+(`docs/performance.md`); Flyway uses the same pool. A larger `postgres_sku_name` (B2s: 414 user connections) is the lever if the
+pools have to grow.
 
 ### Key Vault secrets
 
@@ -171,6 +190,26 @@ secret write right after `Key Vault Secrets Officer` was granted fails with 403 
 sleep only runs on creation (and when the vault id changes). If a write still gets a 403 (propagation
 took longer), re-run `terraform apply`; nothing else needs repair.
 
+**AKS and the subnet role.** The cluster's control-plane identity gets `Network Contributor` on the AKS
+subnet before the cluster is created, but the same propagation delay applies: if the first apply fails
+on the cluster with `LinkedAuthorizationFailed` (the identity is not yet allowed to join the subnet),
+wait a minute and re-run `terraform apply`.
+
+### First-apply checks (Task 11 runbook)
+
+- **Postgres connections** during the first Argo CD sync and every rollout: from a pod in the cluster,
+  `psql "host=<postgres_fqdn> dbname=chargeflow user=chargeflow sslmode=require" -c "select usename,
+  application_name, state, count(*) from pg_stat_activity group by 1,2,3"`; the total must stay well
+  under 35 (expected about 15 steady, up to 30 while all Deployments roll). `FATAL: sorry, too many
+  clients already` in a service log means the pools or the SKU must change (see Postgres connections).
+- **Event Hubs private DNS:** from a pod, `nslookup <eventhubs_namespace>.servicebus.windows.net` must
+  return a private address from the `private-endpoints` subnet (10.40.5.x by default) through a
+  `privatelink.servicebus.windows.net` CNAME. If it resolves through `privatelink.eventhubs.azure.net`
+  instead (Microsoft's partitioned DNS for newer namespaces), that zone has to be added to
+  `modules/network` and to the private endpoint's DNS zone group.
+- Likewise `nslookup <redis_host>` (`privatelink.redis.azure.net`, private address) and
+  `nslookup <postgres_fqdn>` (the `<prefix>.private.postgres.database.azure.com` zone).
+
 ## Destroy
 
 `terraform destroy` removes everything this root created, but:
@@ -209,12 +248,14 @@ docker run --rm -v "${PWD}:/repo" -w /repo bridgecrew/checkov:3.4.12 -d deploy/t
 pwsh scripts/terraform-policy-check.ps1
 ```
 
-`scripts/terraform-policy-check.ps1` scans `modules/{postgres,redis,eventhubs}` and fails if a module is
-missing, if any resource sets public network access to anything but the literal `false` / `"Disabled"`,
-if the flexible server lacks `delegated_subnet_id` or an explicit `public_network_access_enabled = false`,
-if Managed Redis or the Event Hubs namespace does not disable public access explicitly (their provider
-defaults are public), or if a public IP, firewall rule or `ip_rule` appears. `-ModulesRoot <dir>` checks
-a copy.
+`scripts/terraform-policy-check.ps1` scans `modules/{postgres,redis,eventhubs}` and the root-level
+`.tf` files and fails if a module is missing, if any resource sets public network access to anything but
+the literal `false` / `"Disabled"`, if the flexible server lacks `delegated_subnet_id` (or sets it to
+`null`) or an explicit `public_network_access_enabled = false`, if Managed Redis or the Event Hubs
+namespace does not disable public access explicitly (their provider defaults are public), if an
+`azapi_resource` lacks `publicNetworkAccess = "Disabled"`, or if a public IP, firewall rule or `ip_rule`
+(including `dynamic "ip_rule"`) appears. `-ModulesRoot <dir>` (and `-RootDir`, default its parent)
+checks a copy.
 
 `.terraform.lock.hcl` is committed (azurerm 4.81.0, random 3.9.1, time 0.14.2, hashes for linux_amd64,
 windows_amd64 and darwin_arm64). After changing a provider version, regenerate it with
@@ -246,4 +287,5 @@ concerns; tflint has one rule disabled in `.tflint.hcl`.
 | CKV_AZURE_136 | Postgres | No geo-redundant backup: second-region backup storage for a demo database; local backups with point-in-time restore stay |
 | CKV_AZURE_228 | Event Hubs namespace | "Zone redundant": not a setting in azurerm 4.x (`zone_redundant` removed, absent from the 4.81.0 schema); Azure enables it itself in regions with availability zones |
 | CKV_AZURE_41 | Key Vault secrets `db-password`, `redis-key`, `kafka-jaas` | No expiration date: an expiry only means something with a rotation process behind it, and the demo has none; rotation is a manual operator step (new value, then `kubectl rollout restart`, ADR 0015) |
+| (sizing, no check) | Postgres `B_Standard_B1ms` | 35 user connections (50 minus 15 reserved): the five database services cap Hikari at 3 (min idle 1) in `values-azure.yaml`, 5 x 3 x 2 during a full rolling sync = 30 <= 35; Spring's default would need up to 100. Watch the connections in the first sync (First-apply checks); the lever is `postgres_sku_name` |
 | tflint `azurerm_resources_missing_prevent_destroy` | Key Vault | Disabled: `terraform destroy` is how the demo stops costing money; soft delete + purge protection protect the vault's data |

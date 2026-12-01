@@ -30,23 +30,17 @@ variable "capacity" {
 }
 
 variable "event_hubs" {
-  description = "Event hubs (= Kafka topics) by name, with their partition count. Partitions cannot be changed on Standard after creation."
-  type        = map(object({ partitions = number }))
+  description = "Event hubs (= Kafka topics) by name, with their partition count and retention in days. Partitions cannot be changed on Standard after creation."
+  type        = map(object({ partitions = number, retention_days = number }))
 
   validation {
     condition     = alltrue([for hub in values(var.event_hubs) : hub.partitions >= 1 && hub.partitions <= 32])
     error_message = "Standard event hubs have 1-32 partitions."
   }
-}
-
-variable "message_retention_days" {
-  description = "Retention of every event hub in days (Standard: 1-7)."
-  type        = number
-  default     = 1
 
   validation {
-    condition     = var.message_retention_days >= 1 && var.message_retention_days <= 7
-    error_message = "message_retention_days must be between 1 and 7 on Standard."
+    condition     = alltrue([for hub in values(var.event_hubs) : hub.retention_days >= 1 && hub.retention_days <= 7])
+    error_message = "Standard event hubs keep events 1-7 days."
   }
 }
 

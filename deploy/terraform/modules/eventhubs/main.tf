@@ -28,7 +28,7 @@ resource "azurerm_eventhub" "this" {
   name              = each.key
   namespace_id      = azurerm_eventhub_namespace.this.id
   partition_count   = each.value.partitions
-  message_retention = var.message_retention_days
+  message_retention = each.value.retention_days
 }
 
 # Namespace-level rule: one connection string for every topic, as the services share one Kafka client

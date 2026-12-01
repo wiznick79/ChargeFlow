@@ -10,13 +10,15 @@ locals {
   # Kafka topics = event hubs: every topic of common/.../Topics.java and the `.dlt` topic of each
   # consumed topic, with the partition counts of the services' NewTopic beans and the infra chart's
   # topic-init Job (6 for the three main topics: the listeners run with concurrency 3; 1 per DLT).
+  # Retention 7 days everywhere, the Standard maximum at no extra cost: a consumer outage of more than a
+  # day (a weekend) must not lose events, and a dead letter must survive until someone looks at it.
   event_hubs = {
-    "ocpp.station-events"     = { partitions = 6 }
-    "ocpp.station-events.dlt" = { partitions = 1 }
-    "session.completed"       = { partitions = 6 }
-    "session.completed.dlt"   = { partitions = 1 }
-    "billing.cdr-created"     = { partitions = 6 }
-    "billing.cdr-created.dlt" = { partitions = 1 }
+    "ocpp.station-events"     = { partitions = 6, retention_days = 7 }
+    "ocpp.station-events.dlt" = { partitions = 1, retention_days = 7 }
+    "session.completed"       = { partitions = 6, retention_days = 7 }
+    "session.completed.dlt"   = { partitions = 1, retention_days = 7 }
+    "billing.cdr-created"     = { partitions = 6, retention_days = 7 }
+    "billing.cdr-created.dlt" = { partitions = 1, retention_days = 7 }
   }
 }
 
@@ -70,7 +72,6 @@ module "eventhubs" {
   resource_group_name        = azurerm_resource_group.main.name
   capacity                   = var.eventhubs_capacity
   event_hubs                 = local.event_hubs
-  message_retention_days     = 1
   private_endpoint_subnet_id = module.network.private_endpoints_subnet_id
   private_dns_zone_id        = module.network.private_dns_zone_ids["eventhubs"]
   key_vault_id               = time_sleep.key_vault_rbac.triggers["key_vault_id"]
