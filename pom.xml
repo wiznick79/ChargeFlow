@@ -29,6 +29,7 @@
         <module>billing-service</module>
         <module>api-dashboard</module>
         <module>ocpi-service</module>
+        <module>anomaly-service</module>
         <!-- Keep last: it launches the jars the modules above build (see e2e/README note in the test). -->
         <module>e2e</module>
     </modules>

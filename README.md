@@ -67,10 +67,11 @@ The manual steps behind the script are in [Quick start](#quick-start).
 | `billing-service` | Prices sessions into CDRs | 8083 |
 | `api-dashboard` | REST API + dashboard | 8084 |
 | `ocpi-service` | OCPI 2.2.1 CPO interface: Locations and CDRs for roaming partners | 8085 |
+| `anomaly-service` | Transaction anomaly rules over completed sessions, Postgres | 8086 |
 | `e2e` | End-to-end test: the real jars plus the simulator against Testcontainers | – |
 
 Java package root is `dev.chargeflow.<module>` using the short module name (`simulator`, `gateway`,
-`session`, `billing`, `api`, `ocpi`, `common`).
+`session`, `billing`, `api`, `ocpi`, `anomaly`, `common`).
 
 ## Prerequisites
 
@@ -92,7 +93,7 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    docker compose --profile ui up -d
    ```
 
-   Alternatively run the whole stack in containers (builds the six service images from
+   Alternatively run the whole stack in containers (builds the seven service images from
    `docker/service.Dockerfile` the first time; this replaces steps 2 and 3, and the dashboard is then
    at http://localhost:8084):
 
@@ -224,6 +225,7 @@ ISO-8601 UTC. Errors are `application/problem+json`. See [ADR 0005](docs/adr/000
 | `GET /api/stations/{id}` | One station plus its running sessions; 404 if unknown |
 | `GET /api/sessions?stationId=&from=&to=&page=&size=` | Sessions, newest first; `from` inclusive / `to` exclusive on start time |
 | `GET /api/cdrs?stationId=&from=&to=&page=&size=` | Charge detail records, newest first; time range on session end |
+| `GET /api/anomalies?rule=&from=&to=&page=&size=` | Findings of the anomaly rules, newest first; time range on detection time |
 | `GET /api/stats/summary` | Energy delivered, session counts, revenue per currency, stations online |
 
 Paging: `page` is 0-based, `size` is 1-100 (default 20); responses carry `items`, `page`, `size`,
@@ -303,11 +305,32 @@ With `AUTH_ENABLED=true` every OCPI path (the versions endpoints too) needs
 (`status_code` 2000). On kind the service has no NodePort:
 `kubectl --context kind-chargeflow -n chargeflow port-forward svc/ocpi-service 8085`.
 
+## Transaction anomalies
+
+`anomaly-service` (port 8086) reads `session.completed` in its own consumer group and runs three
+rules over every session. A finding is one row in `anomaly.anomaly`, at most one per session and
+rule, listed by `GET /api/anomalies` on the API. Why rules and not a model, the thresholds and the
+blind spots are in [ADR 0013](docs/adr/0013-anomaly-rules.md).
+
+| Rule | Severity | Fires when | Setting |
+|---|---|---|---|
+| `IMPLAUSIBLE_POWER` | HIGH | average power from start to the end of charging is above the limit (a window under the minimum is ignored) | `chargeflow.anomaly.max-power-kw` (350), `min-charging-seconds` (10) |
+| `OVERLAPPING_CARD_USE` | HIGH | the same card is in use at two different stations at once (touching intervals do not count) | none |
+| `IDLE_ZERO_ENERGY` | MEDIUM | no energy was delivered and the session lasted longer than the threshold | `chargeflow.anomaly.idle-zero-energy-minutes` (30) |
+
+Set a threshold with the matching environment variable, for example `CHARGEFLOW_ANOMALY_MAX_POWER_KW=150`.
+With the stock dev simulator, `OVERLAPPING_CARD_USE` is reported regularly: it draws three shared
+cards at random for all its stations, so one card really is at two stations at once.
+
+```powershell
+curl "http://localhost:8084/api/anomalies?rule=OVERLAPPING_CARD_USE&size=5"
+```
+
 ## Run on Kubernetes (kind)
 
 The same stack on a local Kubernetes cluster, packaged as two Helm charts:
 `deploy/helm/chargeflow-infra` (single-node KRaft Kafka with its topics, Postgres 16 and Redis 7 as
-StatefulSets) and `deploy/helm/chargeflow` (the six services, one template ranged over
+StatefulSets) and `deploy/helm/chargeflow` (the seven services, one template ranged over
 `services` in `values.yaml`). See [ADR 0009](docs/adr/0009-kubernetes-packaging.md).
 
 Prerequisites:
@@ -432,7 +455,7 @@ CPU and memory, Hikari, Kafka listener timings). Exit codes:
 `.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
 `.github/workflows/images.yml` covers the container side, in three jobs:
 
-- **images**: builds the six service images from `docker/service.Dockerfile` (one matrix entry per
+- **images**: builds the seven service images from `docker/service.Dockerfile` (one matrix entry per
   module) and scans each with Trivy. Any fixable `HIGH` or `CRITICAL` vulnerability fails the job.
   On pushes to `main` only, the job then pushes `ghcr.io/<owner>/chargeflow-<module>:<sha>` and
   `:main`; pull requests build and scan but never log in or push. Only this job has `packages: write`.
@@ -482,6 +505,11 @@ command-line/environment overrides):
   (versions, Locations with live EVSE status, CDR paging with `Link`/`X-Total-Count`, date filters,
   status 2001 and 401 envelopes, CDRs without a location left out); `CdrMapperTest` and
   `EvseStatusMapperTest` cover the CDR units and the OCPP-to-OCPI status table.
+  `AnomalyIT` (anomaly-service) feeds `session.completed` into Kafka and checks the `anomaly` rows in
+  Postgres (an implausible session delivered twice gives one row, a poison payload reaches
+  `session.completed.dlt` and the consumer carries on); the three rule tests, and `NormalTrafficTest`
+  (50 dev-scenario sessions, zero findings), run without containers. `ApiIT` also covers
+  `GET /api/anomalies` (paging, rule and time filters).
 - End-to-end test: `PipelineE2EIT` (module `e2e`) starts the real gateway, session, billing and API
   jars and the simulator as separate processes against Kafka, Postgres and Redis containers. After the
   simulator has run 6 sessions it recomputes, independently, what each session should have delivered

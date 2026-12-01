@@ -1,7 +1,7 @@
 # Local infrastructure for ChargeFlow. Application services run from Maven/your IDE, or in containers with the `apps` profile (see README).
 #   docker compose up -d            -> kafka, postgres, redis
 #   docker compose --profile ui up -d -> additionally kafka-ui on http://localhost:8090
-#   docker compose --profile apps up -d --build -> additionally the six services (images built from docker/service.Dockerfile)
+#   docker compose --profile apps up -d --build -> additionally the seven services (images built from docker/service.Dockerfile)
 name: chargeflow
 
 services:
@@ -165,6 +165,20 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       REDIS_HOST: redis
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=ocpi
+      DB_USER: chargeflow
+      DB_PASSWORD: chargeflow   # local development only
+
+  anomaly-service:
+    profiles: ["apps"]
+    image: chargeflow/anomaly-service:dev
+    build: { context: ., dockerfile: docker/service.Dockerfile, args: { MODULE: anomaly-service, PORT: "8086" } }
+    container_name: chargeflow-anomaly-service
+    depends_on: *infra
+    ports: ["8086:8086"]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=anomaly
       DB_USER: chargeflow
       DB_PASSWORD: chargeflow   # local development only
 

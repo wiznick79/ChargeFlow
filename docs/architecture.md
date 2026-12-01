@@ -12,6 +12,8 @@ flowchart LR
     SIM["station-simulator<br/>virtual stations"] -- "OCPP 1.6J<br/>WebSocket" --> GW["ocpp-gateway"]
     GW -- "ocpp.station-events<br/>key: stationId" --> SES["session-service"]
     SES -- "session.completed<br/>key: sessionId" --> BIL["billing-service"]
+    SES -- "session.completed" --> ANO["anomaly-service"]
+    ANO -- "findings,<br/>seen sessions" --> PGA[("Postgres<br/>schema anomaly")]
     BIL -- "billing.cdr-created<br/>via outbox" --> SES
 
     GW <-. "cards, tx ids,<br/>dedupe" .-> R[("Redis")]
@@ -22,11 +24,13 @@ flowchart LR
     API["api-dashboard<br/>REST + static UI"] -- "read" --> R
     API -- "read-only" --> PGS
     API -- "read-only" --> PGB
+    API -- "read-only" --> PGA
     USER(["browser"]) --> API
 
     GW -. "failed records" .-> DLT1[["ocpp.station-events.dlt"]]
     SES -. "failed records" .-> DLT1
     BIL -. "failed records" .-> DLT2[["session.completed.dlt"]]
+    ANO -. "failed records" .-> DLT2
     SES -. "failed CDRs" .-> DLT3[["billing.cdr-created.dlt"]]
 ```
 
@@ -36,7 +40,8 @@ flowchart LR
 | `ocpp-gateway` | WebSocket server; validates OCPP frames, answers stations, publishes normalized events | Redis: cards (read), transaction counter, reply dedupe |
 | `session-service` | Builds sessions from events, keeps live station state, announces finished sessions; owns cards, fleets and monthly spend limits | Postgres `session.*`, Redis station state and card set |
 | `billing-service` | Prices finished sessions into CDRs, announces them through a transactional outbox | Postgres `billing.*` |
-| `api-dashboard` | Read-only REST API, OpenAPI docs, static dashboard | nothing (reads the others) |
+| `anomaly-service` | Runs three rules over finished sessions (implausible power, one card at two stations at once, long session without energy) and records findings (ADR 0013) | Postgres `anomaly.*` |
+| `api-dashboard` | Read-only REST API (stations, sessions, CDRs, anomalies), OpenAPI docs, static dashboard | nothing (reads the others) |
 | `common` | Event records, topic names, JSON config, OCPP frame and payload model, Redis key layout | – |
 
 ## One charging session, end to end
@@ -78,10 +83,10 @@ The station gets its reply only after Kafka has acknowledged its event, so a rep
 | Topic | Key | Value | Partitions | Producer → consumer |
 |---|---|---|---|---|
 | `ocpp.station-events` | stationId | `StationEvent` | 6 | gateway → session-service (group `session-service`) |
-| `session.completed` | sessionId | `SessionCompleted` | 6 | session-service → billing-service (group `billing-service`) |
+| `session.completed` | sessionId | `SessionCompleted` | 6 | session-service → billing-service (group `billing-service`) and anomaly-service (group `anomaly-service`) |
 | `billing.cdr-created` | sessionId | `ChargeDetailRecord` | 6 | billing-service → session-service (group `session-service-spend`, card spend limits) |
 | `ocpp.station-events.dlt` | original key | original record + exception headers | 1 | session-service error handler |
-| `session.completed.dlt` | original key | original record + exception headers | 1 | billing-service error handler |
+| `session.completed.dlt` | original key | original record + exception headers | 1 | billing-service and anomaly-service error handlers |
 | `billing.cdr-created.dlt` | original key | original record + exception headers | 1 | session-service error handler (spend listener) |
 
 Values are JSON strings (written and read with one shared Jackson configuration), so a consumer never
@@ -132,6 +137,9 @@ message always carries the same id.
 | `session.fleet` | Fleets of cards with a shared monthly limit |
 | `session.card_spend` | Spend per card, UTC calendar month and currency |
 | `session.cdr_applied` | Idempotency ledger of counted CDR ids |
+| `anomaly.seen_session` | Sessions the anomaly rules have evaluated (the overlap rule reads it); not pruned yet |
+| `anomaly.anomaly` | One finding per session and rule, `UNIQUE (session_id, rule)`; `detail` is JSONB |
+| `anomaly.processed_event` | Idempotency ledger of consumed event ids |
 | `billing.tariff` | Immutable, versioned price lists (`valid_from`) |
 | `billing.charge_detail_record` | One row per session, `UNIQUE (session_id)`; stores the price breakdown and tariff version |
 | `billing.outbox` | Announcements waiting to be relayed to Kafka |
@@ -226,6 +234,15 @@ at startup) clears last month's limits and rebuilds the Redis set; `PUT /admin/c
 re-evaluates at once. *Trade-off:* limits are soft: they are checked after a session is priced, a running
 session is never stopped, and a fleet can overshoot by one session per card charging at the time.
 
+### Anomaly rules beside billing, not inside it
+anomaly-service is a second consumer of `session.completed` in its own group, so a slow or failing rule
+cannot delay a CDR (ADR 0013). Per session, in one transaction, it records the event id, runs three
+fixed rules (implausible average power, the same card at two stations at once, a long session without
+energy) against the sessions it has seen, stores at most one finding per session and rule, and
+remembers the session. It reports and never blocks: nothing is rejected or held back. *Trade-off:* the
+rules only see what the event carries (no meter-value series, no location), and `seen_session` grows
+until a retention job exists.
+
 ### Read API over the other services' schemas
 The API reads Redis and, over read-only connections, the two schemas. This bends table ownership on
 purpose; the integration test builds the tables from the owners' own migrations so schema drift
@@ -252,6 +269,7 @@ path if more teams start consuming the topics.
 | Postgres | session and billing consumers pause and retry until it is back; events wait in Kafka and nothing is dead-lettered (see above); the API fails |
 | session-service | Events accumulate in Kafka and are processed when it returns; billing sees nothing new |
 | billing-service | `session.completed` accumulates; nothing is lost; CDRs appear after recovery |
+| anomaly-service | `session.completed` accumulates in its own group; billing is unaffected; findings appear after recovery |
 | A station | Its online flag expires after the TTL; sessions stay `ACTIVE` until a stop arrives |
 
 ## Deployment on Kubernetes (kind)

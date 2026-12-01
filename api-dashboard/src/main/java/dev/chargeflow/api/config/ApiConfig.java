@@ -1,5 +1,6 @@
 package dev.chargeflow.api.config;
 
+import dev.chargeflow.api.query.AnomalyQueries;
 import dev.chargeflow.api.query.CdrQueries;
 import dev.chargeflow.api.query.SessionQueries;
 import dev.chargeflow.api.query.StationReader;
@@ -30,6 +31,11 @@ public class ApiConfig {
     @Bean
     CdrQueries cdrQueries(JdbcClient jdbc) {
         return new CdrQueries(jdbc);
+    }
+
+    @Bean
+    AnomalyQueries anomalyQueries(JdbcClient jdbc) {
+        return new AnomalyQueries(jdbc);
     }
 
     @Bean

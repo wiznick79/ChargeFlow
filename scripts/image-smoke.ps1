@@ -16,7 +16,7 @@
 #>
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('ocpp-gateway', 'station-simulator', 'session-service', 'billing-service', 'api-dashboard')]
+    [ValidateSet('ocpp-gateway', 'station-simulator', 'session-service', 'billing-service', 'api-dashboard', 'ocpi-service', 'anomaly-service')]
     [string]$Module,
     [switch]$WithInfra,
     [int]$TimeoutSeconds = 60
@@ -28,9 +28,13 @@ Set-Location $root
 
 $ports = @{
     'ocpp-gateway' = 8080; 'station-simulator' = 8081; 'session-service' = 8082
-    'billing-service' = 8083; 'api-dashboard' = 8084
+    'billing-service' = 8083; 'api-dashboard' = 8084; 'ocpi-service' = 8085; 'anomaly-service' = 8086
 }
-$schemas = @{ 'session-service' = '?currentSchema=session'; 'billing-service' = '?currentSchema=billing'; 'api-dashboard' = '?readOnlyMode=always' }
+$schemas = @{
+    'session-service' = '?currentSchema=session'; 'billing-service' = '?currentSchema=billing'
+    'api-dashboard' = '?readOnlyMode=always'; 'ocpi-service' = '?currentSchema=ocpi'
+    'anomaly-service' = '?currentSchema=anomaly'
+}
 $port = $ports[$Module]
 $image = "chargeflow/${Module}:dev"
 $name = "chargeflow-smoke-$Module"

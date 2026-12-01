@@ -21,6 +21,8 @@ public final class Topics {
     /** session-service's consumer of {@link #CDR_CREATED} (monthly card spend, ADR 0011). */
     public static final String GROUP_SESSION_SERVICE_SPEND = "session-service-spend";
     public static final String GROUP_BILLING_SERVICE = "billing-service";
+    /** anomaly-service's consumer of {@link #SESSION_COMPLETED} (transaction anomaly rules, ADR 0013). */
+    public static final String GROUP_ANOMALY_SERVICE = "anomaly-service";
 
     public static String dlt(String topic) {
         return topic + DLT_SUFFIX;

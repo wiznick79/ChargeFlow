@@ -54,6 +54,25 @@ class ApiAuthIT {
     @Autowired
     MockMvc mvc;
 
+    @org.junit.jupiter.api.BeforeAll
+    static void anomalySchema() {
+        // /api/anomalies reads the table anomaly-service owns; an empty one is enough here
+        var admin = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        org.flywaydb.core.Flyway.configure().dataSource(admin).schemas("anomaly").defaultSchema("anomaly")
+                .createSchemas(true).locations("filesystem:../anomaly-service/src/main/resources/db/migration")
+                .load().migrate();
+    }
+
+    @Test
+    void anomaliesNeedATokenToo() throws Exception {
+        mvc.perform(get("/api/anomalies"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"));
+        mvc.perform(get("/api/anomalies").header("Authorization", "Bearer " + READ_TOKEN))
+                .andExpect(status().isOk());
+    }
+
     @Test
     void apiRequiresAToken() throws Exception {
         mvc.perform(get("/api/stations"))

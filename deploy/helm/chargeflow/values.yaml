@@ -135,3 +135,19 @@ services:
       SPRING_FLYWAY_CONNECT_RETRIES: "60"
       SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 10s
       MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,redis
+
+  # Transaction anomaly rules over session.completed (ADR 0013). Owns the schema `anomaly` (Flyway);
+  # api-dashboard reads it through GET /api/anomalies. Actuator only: no NodePort.
+  anomaly-service:
+    image: chargeflow/anomaly-service:dev
+    port: 8086
+    replicas: 1
+    resources:   # the JVM takes 75 % of the memory limit as heap (MaxRAMPercentage)
+      requests: { cpu: 100m, memory: 320Mi }
+      limits: { cpu: "1", memory: 640Mi }
+    database: true
+    env:
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=anomaly
+      SPRING_FLYWAY_CONNECT_RETRIES: "60"
+      SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 10s
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db

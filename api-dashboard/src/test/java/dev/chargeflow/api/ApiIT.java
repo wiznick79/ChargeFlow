@@ -73,6 +73,7 @@ class ApiIT {
         // The tables belong to session-service and billing-service: create them with their migrations.
         migrate(admin, "session", "../session-service/src/main/resources/db/migration");
         migrate(admin, "billing", "../billing-service/src/main/resources/db/migration");
+        migrate(admin, "anomaly", "../anomaly-service/src/main/resources/db/migration");
 
         var sql = new JdbcTemplate(admin);
         sql.update("""
@@ -107,6 +108,21 @@ class ApiIT {
                 (gen_random_uuid(), '%s', 'CF-401', 'CARD-002', '2026-03-02T10:00:00Z', '2026-03-02T10:30:00Z', 3000, 0, 1.20, 1.00, 0.00, 2.20, 'EUR', 1),
                 (gen_random_uuid(), gen_random_uuid(), 'CF-403', 'CARD-001', '2026-03-05T10:00:00Z', '2026-03-05T10:30:00Z', 1000, 0, 0.50, 0.50, 0.50, 1.50, 'USD', 1)
                 """.formatted(S1, S2));
+
+        // Findings as anomaly-service writes them: 8 IMPLAUSIBLE_POWER (hourly from 2026-05-01T01:00Z), then
+        // 3 OVERLAPPING_CARD_USE and 1 IDLE_ZERO_ENERGY on 2026-05-02
+        sql.update("""
+                INSERT INTO anomaly.anomaly (id, session_id, rule, severity, detail, detected_at)
+                SELECT gen_random_uuid(), gen_random_uuid(), 'IMPLAUSIBLE_POWER', 'HIGH',
+                       jsonb_build_object('averagePowerKw', 400 + g, 'limitKw', 350),
+                       timestamptz '2026-05-01T00:00:00Z' + g * interval '1 hour'
+                FROM generate_series(1, 8) g""");
+        sql.update("""
+                INSERT INTO anomaly.anomaly (id, session_id, rule, severity, detail, detected_at) VALUES
+                (gen_random_uuid(), gen_random_uuid(), 'OVERLAPPING_CARD_USE', 'HIGH', '{"idTag":"CARD-001","otherSessions":[{"stationId":"CF-401"}]}', '2026-05-02T10:00:00Z'),
+                (gen_random_uuid(), gen_random_uuid(), 'OVERLAPPING_CARD_USE', 'HIGH', '{"idTag":"CARD-002"}', '2026-05-02T11:00:00Z'),
+                (gen_random_uuid(), gen_random_uuid(), 'OVERLAPPING_CARD_USE', 'HIGH', '{"idTag":"CARD-003"}', '2026-05-02T12:00:00Z'),
+                (gen_random_uuid(), gen_random_uuid(), 'IDLE_ZERO_ENERGY', 'MEDIUM', '{"durationSeconds":3600}', '2026-05-02T13:00:00Z')""");
 
         // Live state as session-service writes it
         var connection = new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379));
@@ -266,6 +282,63 @@ class ApiIT {
                 .andExpect(jsonPath("$.items.length()").value(1));
     }
 
+    // ---- anomalies -----------------------------------------------------------------------------
+
+    @Test
+    void anomaliesArePagedNewestFirstWithTheirDetail() throws Exception {
+        mvc.perform(get("/api/anomalies"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(12))
+                .andExpect(jsonPath("$.totalPages").value(1))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.items.length()").value(12))
+                .andExpect(jsonPath("$.items[0].rule").value("IDLE_ZERO_ENERGY"))
+                .andExpect(jsonPath("$.items[0].severity").value("MEDIUM"))
+                .andExpect(jsonPath("$.items[0].detail.durationSeconds").value(3600))
+                .andExpect(jsonPath("$.items[0].detectedAt").value("2026-05-02T13:00:00Z"))
+                .andExpect(jsonPath("$.items[0].explanation").doesNotExist())
+                .andExpect(jsonPath("$.items[4].rule").value("IMPLAUSIBLE_POWER"))
+                .andExpect(jsonPath("$.items[4].detail.averagePowerKw").value(408));
+
+        mvc.perform(get("/api/anomalies").param("size", "5").param("page", "2"))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.totalPages").value(3))
+                .andExpect(jsonPath("$.items[1].detail.averagePowerKw").value(401));   // the oldest
+
+        mvc.perform(get("/api/anomalies").param("page", "9"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.totalItems").value(12));
+    }
+
+    @Test
+    void anomaliesCanBeFilteredByRuleAndTime() throws Exception {
+        mvc.perform(get("/api/anomalies").param("rule", "IMPLAUSIBLE_POWER").param("size", "3"))
+                .andExpect(jsonPath("$.totalItems").value(8))
+                .andExpect(jsonPath("$.totalPages").value(3))
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items[0].rule").value("IMPLAUSIBLE_POWER"));
+        mvc.perform(get("/api/anomalies").param("rule", "OVERLAPPING_CARD_USE"))
+                .andExpect(jsonPath("$.totalItems").value(3))
+                .andExpect(jsonPath("$.items[2].detail.otherSessions[0].stationId").value("CF-401"));
+        mvc.perform(get("/api/anomalies").param("rule", "NO_SUCH_RULE"))
+                .andExpect(jsonPath("$.totalItems").value(0));
+
+        // from inclusive, to exclusive: 11:00 and 12:00 on 2026-05-02
+        mvc.perform(get("/api/anomalies").param("from", "2026-05-02T11:00:00Z").param("to", "2026-05-02T13:00:00Z"))
+                .andExpect(jsonPath("$.totalItems").value(2));
+        // detected at 01:00, 02:00 and 03:00 (04:00 excluded)
+        mvc.perform(get("/api/anomalies").param("rule", "IMPLAUSIBLE_POWER").param("to", "2026-05-01T04:00:00Z"))
+                .andExpect(jsonPath("$.totalItems").value(3));
+    }
+
+    @Test
+    void aRuleFilterIsABoundParameterNotSqlText() throws Exception {
+        mvc.perform(get("/api/anomalies").param("rule", "IMPLAUSIBLE_POWER' OR '1'='1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(0));
+    }
+
     // ---- stats ---------------------------------------------------------------------------------
 
     @Test
@@ -298,6 +371,8 @@ class ApiIT {
                 .andExpect(jsonPath("$.paths['/api/stations/{id}']").exists())
                 .andExpect(jsonPath("$.paths['/api/sessions']").exists())
                 .andExpect(jsonPath("$.paths['/api/cdrs']").exists())
+                .andExpect(jsonPath("$.paths['/api/anomalies']").exists())
+                .andExpect(jsonPath("$.paths['/api/anomalies'].get.parameters[?(@.name=='rule')]").exists())
                 .andExpect(jsonPath("$.paths['/api/stats/summary']").exists())
                 .andExpect(jsonPath("$.paths['/api/sessions'].get.parameters[?(@.name=='stationId')]").exists());
     }
@@ -321,6 +396,8 @@ class ApiIT {
     @Test
     void theApiConnectionCannotWrite() {
         assertThatThrownBy(() -> jdbc.sql("DELETE FROM billing.charge_detail_record").update())
+                .hasMessageContaining("read-only");
+        assertThatThrownBy(() -> jdbc.sql("DELETE FROM anomaly.anomaly").update())
                 .hasMessageContaining("read-only");
         assertThat(jdbc.sql("SELECT count(*) FROM billing.charge_detail_record").query(Long.class).single())
                 .isEqualTo(3L);

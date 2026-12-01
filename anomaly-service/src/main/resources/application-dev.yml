@@ -1,0 +1,8 @@
+# Local development defaults; they match docker-compose.yml.
+spring:
+  datasource:
+    password: chargeflow
+
+logging:
+  level:
+    dev.chargeflow: DEBUG

@@ -1,0 +1,70 @@
+spring:
+  application:
+    name: anomaly-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargeflow?currentSchema=anomaly}
+    username: ${DB_USER:chargeflow}
+    password: ${DB_PASSWORD:}
+  flyway:
+    schemas: anomaly
+    default-schema: anomaly
+    create-schemas: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: anomaly-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      concurrency: 3
+      observation-enabled: true   # consumer span continues the traceparent header of the record
+    template:
+      observation-enabled: true   # producer span, injects traceparent into outgoing records
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+
+server:
+  port: ${SERVER_PORT:8086}
+
+chargeflow:
+  anomaly:
+    # Rule thresholds (ADR 0013)
+    max-power-kw: 350              # ImplausiblePower: average power over the charging window above this is HIGH
+    idle-zero-energy-minutes: 30   # IdleZeroEnergy: no energy and longer than this is MEDIUM
+    min-charging-seconds: 10       # ImplausiblePower ignores a charging window shorter than this
+    retry:
+      max-elapsed: 32s             # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
+
+logging:
+  pattern:
+    correlation: "[${spring.application.name:},%X{traceId:-},%X{spanId:-}] "
+
+management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:0.1}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+      export:
+        enabled: ${TRACING_ENABLED:false}   # no collector needed for local runs and tests
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

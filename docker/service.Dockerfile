@@ -15,6 +15,7 @@ COPY session-service/pom.xml session-service/
 COPY billing-service/pom.xml billing-service/
 COPY api-dashboard/pom.xml api-dashboard/
 COPY ocpi-service/pom.xml ocpi-service/
+COPY anomaly-service/pom.xml anomaly-service/
 COPY e2e/pom.xml e2e/
 COPY common/src common/src
 COPY common-web/src common-web/src

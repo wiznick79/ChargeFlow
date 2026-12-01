@@ -1,8 +1,10 @@
 package dev.chargeflow.api.web;
 
+import dev.chargeflow.api.model.AnomalyView;
 import dev.chargeflow.api.model.PageResponse;
 import dev.chargeflow.api.model.SessionView;
 import dev.chargeflow.api.model.StationView;
+import dev.chargeflow.api.query.AnomalyQueries;
 import dev.chargeflow.api.query.CdrQueries;
 import dev.chargeflow.api.query.SessionQueries;
 import dev.chargeflow.api.query.StationReader;
@@ -44,6 +46,8 @@ class ApiControllersTest {
     @MockitoBean
     CdrQueries cdrs;
     @MockitoBean
+    AnomalyQueries anomalies;
+    @MockitoBean
     StatsQueries stats;
 
     private static StationView station(String id) {
@@ -68,6 +72,34 @@ class ApiControllersTest {
                 .andExpect(jsonPath("$.size").value(5))
                 .andExpect(jsonPath("$.totalItems").value(11))
                 .andExpect(jsonPath("$.totalPages").value(3));
+    }
+
+    @Test
+    void anomaliesPassTheRuleFilterAndPagingToTheQuery() throws Exception {
+        var view = new AnomalyView(UUID.randomUUID(), UUID.randomUUID(), "IMPLAUSIBLE_POWER", "HIGH",
+                java.util.Map.of("averagePowerKw", 600.0), Instant.parse("2026-03-01T10:00:00Z"), null);
+        when(anomalies.find(eq("IMPLAUSIBLE_POWER"), eq(Instant.parse("2026-03-01T00:00:00Z")), org.mockito.ArgumentMatchers.isNull(), eq(1), eq(5)))
+                .thenReturn(PageResponse.of(List.of(view), 1, 5, 6));
+
+        mvc.perform(get("/api/anomalies").param("rule", "IMPLAUSIBLE_POWER").param("from", "2026-03-01T00:00:00Z")
+                        .param("page", "1").param("size", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(6))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.items[0].rule").value("IMPLAUSIBLE_POWER"))
+                .andExpect(jsonPath("$.items[0].severity").value("HIGH"))
+                .andExpect(jsonPath("$.items[0].detail.averagePowerKw").value(600.0))
+                .andExpect(jsonPath("$.items[0].explanation").doesNotExist());
+    }
+
+    @Test
+    void anomaliesRejectBadPagingWithoutTouchingTheDatabase() throws Exception {
+        mvc.perform(get("/api/anomalies").param("size", "101")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/anomalies").param("page", "-1")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/anomalies").param("from", "2026-03-02T00:00:00Z").param("to", "2026-03-01T00:00:00Z"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(anomalies);
     }
 
     @Test
