@@ -87,7 +87,10 @@ function Invoke-Helm([string[]]$HelmArgs) {
     } else {
         $out = & docker run --rm -v "${root}:/w:ro" -w /w $helmImage @HelmArgs 2>&1
     }
-    @{ Ok = ($LASTEXITCODE -eq 0); Out = ($out | ForEach-Object { "$_" }) -join "`n" }
+    $result = @{ Ok = ($LASTEXITCODE -eq 0); Out = ($out | ForEach-Object { "$_" }) -join "`n" }
+    # An intentionally failing native call must not leave a non-zero exit code behind (GitHub's pwsh wrapper exits with it).
+    $global:LASTEXITCODE = 0
+    $result
 }
 
 function ConvertFrom-Manifests([string]$Yaml) {
@@ -105,7 +108,10 @@ function Invoke-Kubeconform([string]$Yaml) {
     $ErrorActionPreference = 'Continue'
     $out = $Yaml | docker run --rm -i $kubeconformImage -strict -summary -kubernetes-version 1.33.0 `
         -schema-location default -schema-location $catalog - 2>&1
-    @{ Ok = ($LASTEXITCODE -eq 0); Out = ($out | ForEach-Object { "$_" }) -join "`n" }
+    $result = @{ Ok = ($LASTEXITCODE -eq 0); Out = ($out | ForEach-Object { "$_" }) -join "`n" }
+    # An intentionally failing native call must not leave a non-zero exit code behind (GitHub's pwsh wrapper exits with it).
+    $global:LASTEXITCODE = 0
+    $result
 }
 
 function Get-SetArgs($Map) { foreach ($k in $Map.Keys) { '--set-string'; "$k=$($Map[$k])" } }
@@ -295,6 +301,7 @@ try {
         $null = & pwsh -NoProfile -File scripts/promote-tag.ps1 -Sha $badSha -Path $copy 2>&1
         $same = [Linq.Enumerable]::SequenceEqual([byte[]]$before, [byte[]][IO.File]::ReadAllBytes($copy))
         Check ($LASTEXITCODE -ne 0 -and $same) "rejects '$badSha' and leaves the file untouched"
+        $global:LASTEXITCODE = 0
     }
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -305,3 +312,4 @@ if ($failures.Count -gt 0) {
     exit 1
 }
 Write-Host "`nall Argo CD checks passed"
+exit 0

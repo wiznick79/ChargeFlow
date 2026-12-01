@@ -177,3 +177,5 @@ if ($violations.Count -gt 0) {
     exit 1
 }
 Write-Host "terraform-policy-check: PASS (modules $($modules -join ', ') and $($rootFiles.Count) root .tf files: no public network access, no public IP)"
+
+exit 0

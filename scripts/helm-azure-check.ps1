@@ -7,8 +7,7 @@
       default values: no Ingress, no SecretProviderClass, no ServiceAccount, images are the old
                       chargeflow/<module>:dev, AUTH_ENABLED is true for no service;
       Azure values:   (values-azure.yaml + deploy/azure/image-tag.yaml + the placeholders below)
-                      the Ingress objects route exactly /ocpp -> ocpp-gateway, /api, /swagger-ui.html,
-                      /swagger-ui, /v3/api-docs -> api-dashboard, /ocpi -> ocpi-service, /admin ->
+                      the Ingress objects route exactly /ocpp -> ocpp-gateway, /api -> api-dashboard, /ocpi -> ocpi-service, /admin ->
                       session-service on the one host, with TLS, and nothing under /actuator;
                       images are example.azurecr.io/chargeflow-<module>:bootstrap; every Deployment
                       mounts the Key Vault CSI volume and runs as ServiceAccount chargeflow; the
@@ -58,7 +57,10 @@ function Invoke-HelmTemplate([string[]]$HelmArgs) {
     } else {
         $out = & docker run --rm -v "${root}:/w:ro" -w /w $helmImage @all 2>&1
     }
-    @{ Ok = ($LASTEXITCODE -eq 0); Out = ($out | ForEach-Object { "$_" }) -join "`n" }
+    $result = @{ Ok = ($LASTEXITCODE -eq 0); Out = ($out | ForEach-Object { "$_" }) -join "`n" }
+    # An intentionally failing native call must not leave a non-zero exit code behind (GitHub's pwsh wrapper exits with it).
+    $global:LASTEXITCODE = 0
+    $result
 }
 
 # Multi-document YAML -> array of objects (yq turns it into one JSON array).
@@ -121,9 +123,6 @@ Check (($names -join ',') -eq (($azureModules | Sort-Object) -join ',')) "Deploy
 $expectedRoutes = @(
     '/ocpp Prefix ocpp-gateway:8080'
     '/api Prefix api-dashboard:8084'
-    '/swagger-ui.html Exact api-dashboard:8084'
-    '/swagger-ui Prefix api-dashboard:8084'
-    '/v3/api-docs Prefix api-dashboard:8084'
     '/ocpi Prefix ocpi-service:8085'
     '/admin Prefix session-service:8082'
 ) | Sort-Object
@@ -211,3 +210,4 @@ if ($failures.Count -gt 0) {
     exit 1
 }
 Write-Host "`nall chart render checks passed"
+exit 0

@@ -286,7 +286,7 @@ function Invoke-SelfTest {
     Assert 'first item of a one-item list' ((Get-JsonProperty (@(Get-JsonProperty $one 'items') | Select-Object -First 1) 'sessionId') -eq 's-1')
     $two = ConvertFrom-JsonOrNull '{"items":[{"sessionId":"a"},{"sessionId":"b"}]}'
     Assert 'items of a two-item list' (((@(Get-JsonProperty $two 'items') | ForEach-Object { Get-JsonProperty $_ 'sessionId' }) -join ',') -eq 'a,b')
-    Assert 'nested property read'((Get-JsonProperty (ConvertFrom-JsonOrNull '{"status_code":1000}') 'status_code') -eq 1000)
+    Assert 'nested property read' ((Get-JsonProperty (ConvertFrom-JsonOrNull '{"status_code":1000}') 'status_code') -eq 1000)
 
     Assert 'rose by one' (Test-RoseByOne 4 5)
     Assert 'rose by two is not by one' (-not (Test-RoseByOne 4 6))
