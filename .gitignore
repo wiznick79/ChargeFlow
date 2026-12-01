@@ -9,5 +9,14 @@ target/
 .env
 .claude/settings.local.json
 
+# Terraform: working dirs, state and per-environment variables stay local.
+# .terraform.lock.hcl IS committed (provider pins and checksums).
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+
 # Local project brief (working spec, not published)
 PROJECT_BRIEF.md

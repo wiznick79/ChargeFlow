@@ -1,0 +1,7 @@
+# checkov for deploy/terraform. Skips are inline (#checkov:skip=ID:reason) next to the resource they
+# concern, and listed in README.md "Known deviations"; nothing is skipped globally here.
+framework:
+  - terraform
+compact: true
+quiet: true
+download-external-modules: false

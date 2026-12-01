@@ -165,6 +165,40 @@ before Task 9. Managed Redis listens with TLS on port 10000; the services use ac
 (`SPRING_DATA_REDIS_PASSWORD`). Its persistence differs from the AOF of the kind StatefulSet (plan
 decision 14: fix the Redis transaction counter before Task 11).
 
+### Terraform foundation (Task 8)
+
+`deploy/terraform` (README there) creates the cloud side the chart expects; validated statically only
+(fmt, validate, tflint, checkov in `.github/workflows/terraform.yml`), against azurerm 4.81.0.
+
+- **Network: Azure CNI overlay powered by Cilium.** Nodes take addresses from a /22 subnet, pods from
+  an overlay CIDR (192.168.0.0/16) outside the VNet, so the VNet does not have to be sized for pods
+  and the delegated Postgres subnet and the private-endpoint subnet fit next to the nodes in one /16.
+  Cilium is both data plane and network-policy engine (no separate Calico/NPM install). Task 9's
+  private DNS zones (`<prefix>.private.postgres.database.azure.com`, `privatelink.redis.azure.net`,
+  `privatelink.servicebus.windows.net`) are created and linked here, so Task 9 only adds servers and
+  private endpoints.
+- **AKS Free tier**, two `Standard_D2s_v5` nodes in one system pool, no autoscaler: no uptime SLA and no
+  user pool, accepted for the demo's cost. Public API server with an optional allow-list
+  (`aks_authorized_ip_ranges`), local accounts kept (no kubelogin dependency for kubectl and the addons
+  root).
+- **Key Vault in RBAC mode**, not access policies: access is ordinary Azure role assignments
+  (`Key Vault Secrets User` for the workload identity, `Key Vault Secrets Officer` for whoever runs
+  Terraform), the same model as ACR (`AcrPull` kubelet, `AcrPush` GitHub). Purge protection is on by
+  default; the vault then outlives `terraform destroy` as soft-deleted for 7 days.
+- **Two federated identities, no client secrets**: the workload identity trusts the cluster's OIDC
+  issuer for `system:serviceaccount:chargeflow:chargeflow`; the GitHub identity trusts
+  `token.actions.githubusercontent.com` for `repo:<owner>/<repo>:ref:refs/heads/main` only (pull
+  requests cannot push images).
+- **State** in a storage account outside the cluster's resource group, created by
+  `scripts/azure-bootstrap.ps1`, Entra ID auth only (shared keys disabled).
+- **A separate `addons` root later (Task 10)** for Argo CD and cert-manager: the Helm and Kubernetes
+  providers need the cluster's endpoint and credentials at plan time, which do not exist before the
+  first apply of this root. Configuring them from resources of the same root makes the first plan fail
+  or silently use a stale kubeconfig; two roots applied in order keep each plan honest.
+- Accepted checkov findings are skipped inline with their reason and listed in the README's "Known
+  deviations" (cost-driven: Free tier, ACR Basic without Premium features, no Log Analytics; access:
+  public API server and Key Vault endpoint).
+
 ## Consequences
 
 - One chart for kind and Azure; the default values render byte-identical, guarded in CI by

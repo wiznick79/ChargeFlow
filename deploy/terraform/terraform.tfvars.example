@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and adjust. Every variable has a default; nothing here is secret.
+# location                 = "westeurope"
+# name_prefix              = "chargeflow"
+# node_vm_size             = "Standard_D2s_v5"
+# node_count               = 2
+# github_repository        = "wiznick79/ChargeFlow"
+# aks_authorized_ip_ranges = ["203.0.113.7/32"]   # your public IP, recommended
