@@ -8,6 +8,7 @@ ARG MODULE
 WORKDIR /src
 COPY pom.xml .
 COPY common/pom.xml common/
+COPY common-web/pom.xml common-web/
 COPY station-simulator/pom.xml station-simulator/
 COPY ocpp-gateway/pom.xml ocpp-gateway/
 COPY session-service/pom.xml session-service/
@@ -15,6 +16,7 @@ COPY billing-service/pom.xml billing-service/
 COPY api-dashboard/pom.xml api-dashboard/
 COPY e2e/pom.xml e2e/
 COPY common/src common/src
+COPY common-web/src common-web/src
 COPY ${MODULE}/src ${MODULE}/src
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B -ntp -pl ${MODULE} -am package -DskipTests -DskipITs

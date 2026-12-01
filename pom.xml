@@ -22,6 +22,7 @@
 
     <modules>
         <module>common</module>
+        <module>common-web</module>
         <module>station-simulator</module>
         <module>ocpp-gateway</module>
         <module>session-service</module>
@@ -68,6 +69,11 @@
             <dependency>
                 <groupId>dev.chargeflow</groupId>
                 <artifactId>common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.chargeflow</groupId>
+                <artifactId>common-web</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

@@ -4,14 +4,17 @@ import dev.chargeflow.api.query.CdrQueries;
 import dev.chargeflow.api.query.SessionQueries;
 import dev.chargeflow.api.query.StationReader;
 import dev.chargeflow.api.query.StatsQueries;
+import dev.chargeflow.web.auth.TokenAuthConfig;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 @Configuration
+@Import(TokenAuthConfig.class)
 public class ApiConfig {
 
     @Bean
