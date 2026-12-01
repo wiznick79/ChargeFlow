@@ -1,0 +1,178 @@
+name: Images and cluster
+
+# Container images (build, scan, push), Helm charts and the kind smoke test. The Java build and tests
+# live in ci.yml; the job names here (images, charts, kind-smoke) do not collide with its `build`.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  images:
+    name: image ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Only this job may write packages, and the push steps below run on main only. A pull request
+    # (including one from a fork) builds and scans but never logs in to GHCR or pushes.
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { module: ocpp-gateway, port: 8080 }
+          - { module: station-simulator, port: 8081 }
+          - { module: session-service, port: 8082 }
+          - { module: billing-service, port: 8083 }
+          - { module: api-dashboard, port: 8084 }
+    env:
+      LOCAL_IMAGE: chargeflow/${{ matrix.module }}:ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/service.Dockerfile
+          build-args: |
+            MODULE=${{ matrix.module }}
+            PORT=${{ matrix.port }}
+          load: true
+          tags: ${{ env.LOCAL_IMAGE }}
+          cache-from: type=gha,scope=${{ matrix.module }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.module }}
+
+      # Fails the job on any fixable HIGH or CRITICAL vulnerability in the image (OS packages and the
+      # Java dependencies in the jar layers). Vulnerabilities without a fix yet are ignored.
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Compute GHCR image name
+        if: github.ref == 'refs/heads/main'
+        run: echo "GHCR_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/chargeflow-${{ matrix.module }}" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same build again: every layer comes from the cache, so this only tags and pushes.
+      - name: Push image to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/service.Dockerfile
+          build-args: |
+            MODULE=${{ matrix.module }}
+            PORT=${{ matrix.port }}
+          push: true
+          tags: |
+            ${{ env.GHCR_IMAGE }}:${{ github.sha }}
+            ${{ env.GHCR_IMAGE }}:main
+          cache-from: type=gha,scope=${{ matrix.module }}
+
+  charts:
+    name: helm charts and SLO rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # helm is preinstalled on ubuntu-latest runners. `observability` is what
+      # scripts/kind-up.ps1 -WithObservability passes to the app chart.
+      - name: Lint charts
+        run: |
+          observability=(--set metrics.serviceMonitor.enabled=true --set tracing.enabled=true
+            --set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json)
+          helm lint deploy/helm/chargeflow-infra
+          helm lint deploy/helm/chargeflow
+          helm lint deploy/helm/chargeflow "${observability[@]}"
+
+      # The CRD schemas (ServiceMonitor, PrometheusRule) come from the datree CRDs catalog.
+      - name: Validate rendered manifests with kubeconform
+        run: |
+          observability=(--set metrics.serviceMonitor.enabled=true --set tracing.enabled=true
+            --set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json)
+          kubeconform() {
+            docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary -kubernetes-version 1.33.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          }
+          helm template chargeflow-infra deploy/helm/chargeflow-infra | kubeconform
+          helm template chargeflow deploy/helm/chargeflow | kubeconform
+          helm template chargeflow deploy/helm/chargeflow "${observability[@]}" | kubeconform
+
+      - name: Check and unit-test the SLO rules with promtool
+        run: |
+          promtool() {
+            docker run --rm -v "$PWD/deploy/helm/chargeflow/files:/r" --entrypoint promtool prom/prometheus:v3.16.0 "$@"
+          }
+          promtool check rules /r/slo-rules.yaml
+          promtool test rules /r/slo-rules.test.yaml
+
+  kind-smoke:
+    name: kind smoke test
+    needs: [images, charts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      # Creates the one cluster this job uses. kind-up.ps1 finds `chargeflow` and reuses it instead of
+      # creating a second one.
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: chargeflow
+          config: deploy/kind/kind-config.yaml
+
+      # Builds chargeflow/<module>:dev for the five services on the runner, loads them into the cluster
+      # (no registry pull) and installs both charts with helm --wait.
+      - name: Build images and deploy
+        shell: pwsh
+        run: ./scripts/kind-up.ps1
+
+      - name: Smoke test
+        shell: pwsh
+        run: ./scripts/kind-smoke.ps1
+
+      - name: Collect cluster logs
+        if: failure()
+        run: |
+          mkdir -p kind-logs
+          kubectl -n chargeflow get all,events -o wide > kind-logs/overview.txt 2>&1 || true
+          kubectl -n chargeflow describe pods > kind-logs/describe-pods.txt 2>&1 || true
+          for pod in $(kubectl -n chargeflow get pods -o name); do
+            kubectl -n chargeflow logs "$pod" --all-containers --tail=-1 > "kind-logs/${pod#pod/}.log" 2>&1 || true
+            kubectl -n chargeflow logs "$pod" --all-containers --previous --tail=-1 > "kind-logs/${pod#pod/}.previous.log" 2>&1 || true
+          done
+
+      - name: Upload cluster logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kind-logs
+          path: kind-logs/
+          if-no-files-found: ignore
+          retention-days: 7

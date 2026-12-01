@@ -1,6 +1,7 @@
 # ChargeFlow
 
 [![CI](https://github.com/wiznick79/ChargeFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/wiznick79/ChargeFlow/actions/workflows/ci.yml)
+[![Images and cluster](https://github.com/wiznick79/ChargeFlow/actions/workflows/images.yml/badge.svg)](https://github.com/wiznick79/ChargeFlow/actions/workflows/images.yml)
 
 An event-driven backend for an EV charging network. Simulated stations speak a subset of the public
 **OCPP 1.6J** protocol; the backend turns messages into charging sessions and priced charge detail
@@ -308,6 +309,22 @@ The rules have promtool unit tests:
 ```powershell
 docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool prom/prometheus:v3.16.0 test rules /r/slo-rules.test.yaml
 ```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
+`.github/workflows/images.yml` covers the container side, in three jobs:
+
+- **images**: builds the five service images from `docker/service.Dockerfile` (one matrix entry per
+  module) and scans each with Trivy. Any fixable `HIGH` or `CRITICAL` vulnerability fails the job.
+  On pushes to `main` only, the job then pushes `ghcr.io/<owner>/chargeflow-<module>:<sha>` and
+  `:main`; pull requests build and scan but never log in or push. Only this job has `packages: write`.
+- **charts**: `helm lint` and `helm template | kubeconform` for both charts (the app chart also with
+  the observability flags of `kind-up.ps1 -WithObservability`), then `promtool check rules` and
+  `promtool test rules` on the SLO rules.
+- **kind smoke test**: after the two jobs above, creates the kind cluster, builds and loads the images
+  with `scripts/kind-up.ps1` and runs `scripts/kind-smoke.ps1`. The pod logs are uploaded as the
+  `kind-logs` artifact when it fails.
 
 ## Simulator configuration
 
