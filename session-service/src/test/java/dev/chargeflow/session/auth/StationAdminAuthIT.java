@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -91,6 +92,21 @@ class StationAdminAuthIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.stationId").value("CF-403"))
                 .andExpect(jsonPath("$.secret", not(emptyString())));
+    }
+
+    @Test
+    void cardPutWithoutTokenIs401AndWithReadTokenIs403() throws Exception {
+        String body = "{\"status\":\"ACCEPTED\",\"monthlyLimit\":10.00,\"currency\":\"EUR\"}";
+        mvc.perform(put("/admin/cards/CARD-AUTH").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(put("/admin/cards/CARD-AUTH").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("Authorization", "Bearer " + READ_TOKEN))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/admin/cards").header("Authorization", "Bearer " + READ_TOKEN))
+                .andExpect(status().isOk());
+        mvc.perform(put("/admin/cards/CARD-AUTH").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("Authorization", "Bearer " + ADMIN_TOKEN))
+                .andExpect(status().isOk());
     }
 
     @Test

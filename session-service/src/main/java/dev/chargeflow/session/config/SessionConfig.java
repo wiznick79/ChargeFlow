@@ -2,6 +2,11 @@ package dev.chargeflow.session.config;
 
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.session.CardSync;
+import dev.chargeflow.session.cards.CardLimits;
+import dev.chargeflow.session.cards.CardReconciler;
+import dev.chargeflow.session.cards.CardRepository;
+import dev.chargeflow.session.cards.CdrSpendListener;
+import dev.chargeflow.session.cards.SpendRepository;
 import dev.chargeflow.session.auth.StationCredentialService;
 import dev.chargeflow.session.auth.StationCredentialSync;
 import dev.chargeflow.session.live.LiveStationState;
@@ -24,11 +29,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 
 @Configuration
+@EnableScheduling   // CardReconciler
 @Import(TokenAuthConfig.class)
 @EnableConfigurationProperties(SessionProperties.class)
 public class SessionConfig {
@@ -48,6 +55,18 @@ public class SessionConfig {
     @Bean
     NewTopic sessionCompletedTopic() {
         return TopicBuilder.name(Topics.SESSION_COMPLETED).partitions(Topics.STATION_EVENTS_PARTITIONS).build();
+    }
+
+    // Owned by billing-service; declared here too (same partitions) so the spend listener does not
+    // depend on billing having started first. Creating an existing topic is a no-op.
+    @Bean
+    NewTopic cdrCreatedTopic() {
+        return TopicBuilder.name(Topics.CDR_CREATED).partitions(Topics.STATION_EVENTS_PARTITIONS).build();
+    }
+
+    @Bean
+    NewTopic cdrCreatedDltTopic() {
+        return TopicBuilder.name(Topics.dlt(Topics.CDR_CREATED)).partitions(1).build();
     }
 
     // ---- error handling: wait out outages, dead-letter what cannot succeed ----------------------
@@ -110,8 +129,36 @@ public class SessionConfig {
     }
 
     @Bean
-    CardSync cardSync(JdbcClient jdbc, StringRedisTemplate redis) {
-        return new CardSync(jdbc, redis);
+    CardSync cardSync(CardRepository cards, StringRedisTemplate redis) {
+        return new CardSync(cards, redis);
+    }
+
+    // ---- cards and monthly spend limits (ADR 0011) ---------------------------------------------
+
+    @Bean
+    CardRepository cardRepository(JdbcClient jdbc) {
+        return new CardRepository(jdbc);
+    }
+
+    @Bean
+    SpendRepository spendRepository(JdbcClient jdbc) {
+        return new SpendRepository(jdbc);
+    }
+
+    @Bean
+    CardLimits cardLimits(TransactionTemplate tx, CardRepository cards, SpendRepository spend,
+                          StringRedisTemplate redis, Clock clock) {
+        return new CardLimits(tx, cards, spend, redis, clock);
+    }
+
+    @Bean
+    CdrSpendListener cdrSpendListener(CardLimits limits) {
+        return new CdrSpendListener(limits);
+    }
+
+    @Bean
+    CardReconciler cardReconciler(CardRepository cards, CardLimits limits, CardSync cardSync) {
+        return new CardReconciler(cards, limits, cardSync);
     }
 
     @Bean

@@ -12,7 +12,7 @@ flowchart LR
     SIM["station-simulator<br/>virtual stations"] -- "OCPP 1.6J<br/>WebSocket" --> GW["ocpp-gateway"]
     GW -- "ocpp.station-events<br/>key: stationId" --> SES["session-service"]
     SES -- "session.completed<br/>key: sessionId" --> BIL["billing-service"]
-    BIL -- "billing.cdr-created<br/>via outbox" --> OUT(("consumers<br/>(none yet)"))
+    BIL -- "billing.cdr-created<br/>via outbox" --> SES
 
     GW <-. "cards, tx ids,<br/>dedupe" .-> R[("Redis")]
     SES -- "live station state<br/>online flag (TTL)" --> R
@@ -27,13 +27,14 @@ flowchart LR
     GW -. "failed records" .-> DLT1[["ocpp.station-events.dlt"]]
     SES -. "failed records" .-> DLT1
     BIL -. "failed records" .-> DLT2[["session.completed.dlt"]]
+    SES -. "failed CDRs" .-> DLT3[["billing.cdr-created.dlt"]]
 ```
 
 | Service | Responsibility | Owns |
 |---|---|---|
 | `station-simulator` | Fake stations: boot, authorize, charge, stop; optional failure injection | – |
 | `ocpp-gateway` | WebSocket server; validates OCPP frames, answers stations, publishes normalized events | Redis: cards (read), transaction counter, reply dedupe |
-| `session-service` | Builds sessions from events, keeps live station state, announces finished sessions | Postgres `session.*`, Redis station state |
+| `session-service` | Builds sessions from events, keeps live station state, announces finished sessions; owns cards, fleets and monthly spend limits | Postgres `session.*`, Redis station state and card set |
 | `billing-service` | Prices finished sessions into CDRs, announces them through a transactional outbox | Postgres `billing.*` |
 | `api-dashboard` | Read-only REST API, OpenAPI docs, static dashboard | nothing (reads the others) |
 | `common` | Event records, topic names, JSON config, OCPP frame and payload model, Redis key layout | – |
@@ -78,9 +79,10 @@ The station gets its reply only after Kafka has acknowledged its event, so a rep
 |---|---|---|---|---|
 | `ocpp.station-events` | stationId | `StationEvent` | 6 | gateway → session-service (group `session-service`) |
 | `session.completed` | sessionId | `SessionCompleted` | 6 | session-service → billing-service (group `billing-service`) |
-| `billing.cdr-created` | sessionId | `ChargeDetailRecord` | 6 | billing-service → (no consumer yet) |
+| `billing.cdr-created` | sessionId | `ChargeDetailRecord` | 6 | billing-service → session-service (group `session-service-spend`, card spend limits) |
 | `ocpp.station-events.dlt` | original key | original record + exception headers | 1 | session-service error handler |
 | `session.completed.dlt` | original key | original record + exception headers | 1 | billing-service error handler |
+| `billing.cdr-created.dlt` | original key | original record + exception headers | 1 | session-service error handler (spend listener) |
 
 Values are JSON strings (written and read with one shared Jackson configuration), so a consumer never
 depends on a Java class name carried in a header.
@@ -126,7 +128,10 @@ message always carries the same id.
 |---|---|
 | `session.charging_session` | One row per transaction, natural key `(station_id, transaction_id)`; status `ACTIVE` / `COMPLETED` / `INCOMPLETE` |
 | `session.processed_event` | Idempotency ledger of consumed event ids |
-| `session.auth_card` | Source of truth for RFID cards (synced to Redis at startup) |
+| `session.auth_card` | Source of truth for RFID cards: status (`ACCEPTED`, `BLOCKED`, `LIMIT_REACHED`), owner, fleet, monthly limit; eligible cards are synced to Redis |
+| `session.fleet` | Fleets of cards with a shared monthly limit |
+| `session.card_spend` | Spend per card, UTC calendar month and currency |
+| `session.cdr_applied` | Idempotency ledger of counted CDR ids |
 | `billing.tariff` | Immutable, versioned price lists (`valid_from`) |
 | `billing.charge_detail_record` | One row per session, `UNIQUE (session_id)`; stores the price breakdown and tariff version |
 | `billing.outbox` | Announcements waiting to be relayed to Kafka |
@@ -135,7 +140,7 @@ message always carries the same id.
 
 | Key | Content |
 |---|---|
-| `chargeflow:cards` | Set of accepted RFID tags |
+| `chargeflow:cards` | Set of accepted RFID tags (neither blocked nor over a spend limit) |
 | `chargeflow:transaction-id` | Counter for network-wide transaction ids |
 | `chargeflow:stations` | Set of station ids ever seen |
 | `chargeflow:station:{id}` | Hash: status, last heartbeat, active session id, latest power and energy, per-connector status/session/power |
@@ -209,6 +214,17 @@ Session and billing classify every listener failure (ADR 0008):
 *Trade-off:* a permanent failure that is misclassified as transient stalls the whole service, because
 the pause is container-wide, until someone intervenes. That is why the transient list is short and
 explicit and unknown exceptions stay bounded.
+
+### Card spend limits
+A card, or all cards of a fleet together, can have a monthly limit (ADR 0011). session-service consumes
+`billing.cdr-created`, finds the card through `charging_session`, and in one transaction, under a
+Postgres advisory lock on the fleet (or the card), records the CDR id (`cdr_applied`, so a replay counts
+once), adds the amount to `card_spend` for the CDR's UTC month and currency, and sets every card of the
+group to `LIMIT_REACHED` or back to `ACCEPTED`. After the commit the changed cards are removed from or
+added to `chargeflow:cards`, so the gateway rejects them like a blocked card. An hourly reconciler (also
+at startup) clears last month's limits and rebuilds the Redis set; `PUT /admin/cards/{idTag}`
+re-evaluates at once. *Trade-off:* limits are soft: they are checked after a session is priced, a running
+session is never stopped, and a fleet can overshoot by one session per card charging at the time.
 
 ### Read API over the other services' schemas
 The API reads Redis and, over read-only connections, the two schemas. This bends table ownership on

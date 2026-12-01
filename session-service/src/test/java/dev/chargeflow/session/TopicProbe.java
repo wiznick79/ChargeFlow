@@ -12,12 +12,12 @@ import java.util.Map;
 import java.util.function.Predicate;
 
 /** Test helper: reads a topic from the beginning and accumulates everything it has seen. */
-final class TopicProbe implements AutoCloseable {
+public final class TopicProbe implements AutoCloseable {
 
     private final KafkaConsumer<String, String> consumer;
     private final List<ConsumerRecord<String, String>> seen = new ArrayList<>();
 
-    TopicProbe(String bootstrapServers, String topic) {
+    public TopicProbe(String bootstrapServers, String topic) {
         consumer = new KafkaConsumer<>(Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers,
                 ConsumerConfig.GROUP_ID_CONFIG, "probe-" + topic + "-" + System.nanoTime(),
@@ -28,7 +28,7 @@ final class TopicProbe implements AutoCloseable {
     }
 
     /** Polls once and returns all records seen so far that match. */
-    synchronized List<ConsumerRecord<String, String>> matching(Predicate<ConsumerRecord<String, String>> filter) {
+    public synchronized List<ConsumerRecord<String, String>> matching(Predicate<ConsumerRecord<String, String>> filter) {
         consumer.poll(Duration.ofMillis(200)).forEach(seen::add);
         return seen.stream().filter(filter).toList();
     }

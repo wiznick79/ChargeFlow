@@ -18,6 +18,8 @@ public final class Topics {
     public static final int STATION_EVENTS_PARTITIONS = 6;
 
     public static final String GROUP_SESSION_SERVICE = "session-service";
+    /** session-service's consumer of {@link #CDR_CREATED} (monthly card spend, ADR 0011). */
+    public static final String GROUP_SESSION_SERVICE_SPEND = "session-service-spend";
     public static final String GROUP_BILLING_SERVICE = "billing-service";
 
     public static String dlt(String topic) {

@@ -50,6 +50,7 @@ services:
         $$T --bootstrap-server $$B --create --if-not-exists --topic session.completed --partitions 6 --replication-factor 1
         $$T --bootstrap-server $$B --create --if-not-exists --topic session.completed.dlt --partitions 1 --replication-factor 1
         $$T --bootstrap-server $$B --create --if-not-exists --topic billing.cdr-created --partitions 6 --replication-factor 1
+        $$T --bootstrap-server $$B --create --if-not-exists --topic billing.cdr-created.dlt --partitions 1 --replication-factor 1
         $$T --bootstrap-server $$B --list
 
   postgres:

@@ -164,8 +164,8 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    docker exec chargeflow-postgres psql -U chargeflow -c "select station_id, energy_wh, idle_minutes, energy_amount, start_fee, idle_fee, amount, currency, tariff_version from billing.charge_detail_record order by created_at desc limit 10"
    ```
 
-   Records that could not be processed end up on `ocpp.station-events.dlt` (session service) or
-   `session.completed.dlt` (billing).
+   Records that could not be processed end up on `ocpp.station-events.dlt` and `billing.cdr-created.dlt`
+   (session service) or `session.completed.dlt` (billing).
 
 ### Station authentication (optional)
 
@@ -183,6 +183,34 @@ curl -X PUT http://localhost:8082/admin/stations/CF-001/credential
 Start the simulator with `STATION_PASSWORD=<secret>` (property `chargeflow.simulator.station-password`;
 all simulated stations send that one password and each secret is random, so run one station, e.g. `--chargeflow.simulator.stations=1`).
 With `AUTH_ENABLED=true` on the session service the `/admin` call needs a token with role `admin`.
+
+### Cards, fleets and monthly spend limits
+
+The session service owns the RFID cards. A card, or all cards of a fleet together, can have a monthly
+limit; once the spend of the current calendar month (UTC) reaches it, the card goes to `LIMIT_REACHED`
+and the gateway rejects it until the next month or until the limit is raised. Limits are soft: they are
+checked when billing has priced a finished session, and a running session is never stopped. Only CDRs
+in the limit's currency count. See [ADR 0011](docs/adr/0011-card-spend-limits.md).
+
+```powershell
+$h = "Authorization: Bearer $env:CHARGEFLOW_ADMIN_TOKEN"   # only needed with AUTH_ENABLED=true
+
+# a fleet with a shared limit of 500.00 EUR per month
+curl -X POST http://localhost:8082/admin/fleets -H $h -H "Content-Type: application/json" `
+  -d '{"name":"Acme Logistics","monthlyLimit":500.00,"currency":"EUR"}'
+# {"id":"<fleet id>","name":"Acme Logistics","monthlyLimit":500.00,"currency":"EUR"}
+
+# create or replace a card: status ACCEPTED or BLOCKED; owner, fleet and own limit are optional
+curl -X PUT http://localhost:8082/admin/cards/CARD-001 -H $h -H "Content-Type: application/json" `
+  -d '{"status":"ACCEPTED","ownerName":"Dana Driver","fleetId":"<fleet id>","monthlyLimit":150.00,"currency":"EUR"}'
+
+# all cards with their status and this month's spend per currency (role read is enough)
+curl http://localhost:8082/admin/cards -H $h
+```
+
+A `PUT` re-evaluates the card at once, so raising a limit puts a `LIMIT_REACHED` card back into service
+immediately. Negative limits, more than two decimals, or a limit without a currency are rejected with
+`400` (`application/problem+json`); a duplicate fleet name is `409`.
 
 ## REST API
 

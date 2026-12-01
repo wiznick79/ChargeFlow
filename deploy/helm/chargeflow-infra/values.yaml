@@ -45,3 +45,4 @@ kafka:
     - { name: session.completed, partitions: 6 }
     - { name: session.completed.dlt, partitions: 1 }
     - { name: billing.cdr-created, partitions: 6 }
+    - { name: billing.cdr-created.dlt, partitions: 1 }

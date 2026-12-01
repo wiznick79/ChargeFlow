@@ -37,6 +37,9 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+  mvc:
+    problemdetails:
+      enabled: true   # admin API errors are application/problem+json
 
 server:
   port: ${SERVER_PORT:8082}
@@ -47,6 +50,8 @@ chargeflow:
     kafka-send-timeout: 5s
     retry:
       max-elapsed: 32s       # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
+    cards:
+      reconcile-interval: PT1H   # re-evaluates spend limits (new month) and rebuilds the Redis card set; also at startup
   auth:
     # Static tokens for /admin/**, see ADR 0010. Off by default for local runs; the cluster turns it on.
     # Env style: AUTH_ENABLED=true AUTH_TOKENS_0_NAME=ops AUTH_TOKENS_0_SHA256=<sha256 hex> AUTH_TOKENS_0_ROLES=admin
