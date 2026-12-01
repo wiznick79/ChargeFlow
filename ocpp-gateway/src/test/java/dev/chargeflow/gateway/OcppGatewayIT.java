@@ -1,5 +1,6 @@
 package dev.chargeflow.gateway;
 
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.MeterValuesReceived;
@@ -41,6 +42,7 @@ import static org.awaitility.Awaitility.await;
 
 /** gateway → Kafka: a real WebSocket station against the real app with Kafka and Redis containers. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureObservability
 @Testcontainers
 class OcppGatewayIT {
 
@@ -107,6 +109,15 @@ class OcppGatewayIT {
 
     private static JsonNode json(String frame) throws Exception {
         return ChargeFlowJson.mapper().readTree(frame);
+    }
+
+    @Test
+    void prometheusEndpointExposesGatewayMetrics() throws Exception {
+        var response = java.net.http.HttpClient.newHttpClient().send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + "/actuator/prometheus")).build(),
+                java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("chargeflow_gateway_stations_connected");
     }
 
     @Test

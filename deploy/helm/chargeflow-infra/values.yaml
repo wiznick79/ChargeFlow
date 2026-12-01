@@ -1,0 +1,47 @@
+# Infrastructure for ChargeFlow on a development cluster (kind). Mirrors docker-compose.yml.
+# The Services are named kafka, postgres and redis so the application chart uses the same host
+# names as compose. Install this chart into the same namespace as the "chargeflow" chart.
+
+# Secret holding the Postgres password under the key `password`. It is shared with the application
+# chart (db.existingSecret) and created outside both charts (scripts/kind-up.ps1 creates it with the
+# documented local-development password).
+db:
+  existingSecret: chargeflow-db
+  secretKey: password
+  name: chargeflow
+  user: chargeflow
+
+storageClassName: ""   # empty = the cluster default (kind: "standard", local-path)
+
+postgres:
+  image: postgres:16-alpine
+  storage: 1Gi
+  # Empty schemas; the tables come from each service's Flyway migrations.
+  schemas: [session, billing]
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+redis:
+  image: redis:7-alpine
+  storage: 256Mi
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+kafka:
+  image: apache/kafka:3.9.1
+  storage: 2Gi
+  port: 19092   # the INTERNAL listener of docker-compose.yml; clients use kafka:19092
+  heapOpts: "-Xms256m -Xmx512m"
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  # Created by a post-install/post-upgrade Job. Partitions as in docker-compose.yml: events are keyed
+  # by stationId, so the partition count bounds consumer parallelism.
+  topics:
+    - { name: ocpp.station-events, partitions: 6 }
+    - { name: ocpp.station-events.dlt, partitions: 1 }
+    - { name: session.completed, partitions: 6 }
+    - { name: session.completed.dlt, partitions: 1 }
+    - { name: billing.cdr-created, partitions: 6 }

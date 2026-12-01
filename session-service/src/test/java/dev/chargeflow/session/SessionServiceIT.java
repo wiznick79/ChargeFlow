@@ -23,7 +23,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -47,6 +51,8 @@ import static org.awaitility.Awaitility.await;
 
 /** Kafka → session-service → Postgres/Redis (+ session.completed, DLT) against real containers. */
 @SpringBootTest
+@AutoConfigureMockMvc
+@AutoConfigureObservability
 @Testcontainers
 class SessionServiceIT {
 
@@ -59,13 +65,19 @@ class SessionServiceIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=session");
+        // socketTimeout (seconds): a query against an unreachable database fails instead of hanging
+        registry.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=session&socketTimeout=1");
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("chargeflow.session.online-ttl", () -> "5s");
+        // Short retry window for non-transient failures, and a database that fails fast when it is
+        // unreachable (instead of blocking the consumer), for outageLongerThanRetryWindowDoesNotDeadLetter.
+        registry.add("chargeflow.session.retry.max-elapsed", () -> "2s");
+        registry.add("spring.datasource.hikari.connection-timeout", () -> "1000");
+        registry.add("spring.datasource.hikari.validation-timeout", () -> "500");
     }
 
     @Autowired
@@ -74,6 +86,10 @@ class SessionServiceIT {
     StringRedisTemplate redis;
     @Autowired
     CardSync cardSync;
+    @Autowired
+    MeterRegistry meters;
+    @Autowired
+    MockMvc mvc;
 
     private static final Instant T0 = Instant.parse("2026-03-01T10:00:00Z");
     private static KafkaProducer<String, String> producer;
@@ -360,5 +376,55 @@ class SessionServiceIT {
 
         assertThat(redis.opsForSet().isMember(RedisKeys.CARDS, "IT-OK")).isTrue();
         assertThat(redis.opsForSet().isMember(RedisKeys.CARDS, "IT-BLOCKED")).isFalse();
+    }
+
+    @Test
+    void latencyIsRecordedOnceForNewEventsAndNotForDuplicates() throws Exception {
+        String st = "CF-230";
+        long before = meters.get("chargeflow.session.event.latency").timer().count();
+        var hb = heartbeat(st);
+        send(hb);
+        awaitProcessed(hb);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(meters.get("chargeflow.session.event.latency").timer().count()).isEqualTo(before + 1));
+
+        send(hb);                                  // same event id again: duplicate, not measured
+        var sentinel = status(st, 0, ConnectorStatus.AVAILABLE);
+        send(sentinel);
+        awaitProcessed(sentinel);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(meters.get("chargeflow.session.event.latency").timer().count()).isEqualTo(before + 2));
+    }
+
+    @Test
+    void outageLongerThanRetryWindowDoesNotDeadLetter() throws Exception {
+        String st = "CF-209";
+        long tx = 2009;
+        var start = start(st, tx, 100);
+
+        var docker = POSTGRES.getDockerClient();
+        docker.pauseContainerCmd(POSTGRES.getContainerId()).exec();
+        try {
+            send(start);
+            // Well past the 2 s window: a bounded policy has given up by now (0.5 + 1 + 2 s of back-off
+            // plus ~1 s per failed attempt), so only an outage-aware policy still has the record.
+            Thread.sleep(10_000);
+        } finally {
+            docker.unpauseContainerCmd(POSTGRES.getContainerId()).exec();
+        }
+
+        await().atMost(Duration.ofSeconds(60)).until(() -> session(st, tx).isPresent());
+        assertThat(session(st, tx).orElseThrow()).containsEntry("status", "ACTIVE");
+        assertThat(dltTopic.matching(r -> r.value().contains(start.eventId().toString()))).isEmpty();
+    }
+
+    @Test
+    void prometheusEndpointExposesLatencyBuckets() throws Exception {
+        String body = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/actuator/prometheus"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("chargeflow_session_event_latency_seconds_bucket")
+                .contains("chargeflow_session_event_latency_seconds_bucket{application=\"session-service\",le=\"2.0\"}");
     }
 }

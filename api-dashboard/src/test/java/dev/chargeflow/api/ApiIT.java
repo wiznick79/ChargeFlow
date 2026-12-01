@@ -1,5 +1,6 @@
 package dev.chargeflow.api;
 
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import dev.chargeflow.common.RedisKeys;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -39,6 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers
 @SpringBootTest(properties = "spring.flyway.enabled=false")
 @AutoConfigureMockMvc
+@AutoConfigureObservability
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ApiIT {
 
@@ -127,6 +129,13 @@ class ApiIT {
     private static void migrate(DriverManagerDataSource dataSource, String schema, String location) {
         Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).createSchemas(true)
                 .locations("filesystem:" + location).load().migrate();
+    }
+
+    @Test
+    void prometheusEndpointIsExposed() throws Exception {
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("jvm_memory_used_bytes")));
     }
 
     // ---- stations ------------------------------------------------------------------------------

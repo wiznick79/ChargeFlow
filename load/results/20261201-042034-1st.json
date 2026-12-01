@@ -1,0 +1,143 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "websocket connected": {
+                "passes": 1,
+                "fails": 0,
+                "name": "websocket connected",
+                "path": "::websocket connected",
+                "id": "b42476f5215121addbda6bdc3b2e1bf5"
+            },
+            "BootNotification accepted": {
+                "name": "BootNotification accepted",
+                "path": "::BootNotification accepted",
+                "id": "c03f8eb9b6cf2e8eb71c6bb4b3125714",
+                "passes": 1,
+                "fails": 0
+            },
+            "Authorize accepted": {
+                "name": "Authorize accepted",
+                "path": "::Authorize accepted",
+                "id": "277a32b01ad6212570b0ccaadc942b23",
+                "passes": 2,
+                "fails": 0
+            },
+            "StartTransaction accepted": {
+                "id": "e67cda5be6b7f8b2872a4fffe6697cb1",
+                "passes": 2,
+                "fails": 0,
+                "name": "StartTransaction accepted",
+                "path": "::StartTransaction accepted"
+            },
+            "MeterValues accepted": {
+                "fails": 0,
+                "name": "MeterValues accepted",
+                "path": "::MeterValues accepted",
+                "id": "9f4b2b45876585bd5442fc690e8448bb",
+                "passes": 12
+            },
+            "StopTransaction accepted": {
+                "name": "StopTransaction accepted",
+                "path": "::StopTransaction accepted",
+                "id": "906092f1de3b586c605e5ea6c420d5b5",
+                "passes": 2,
+                "fails": 0
+            }
+        }
+    },
+    "metrics": {
+        "iteration_duration": {
+            "p(99)": 11998.129173500001,
+            "max": 12038.898934,
+            "count": 2,
+            "avg": 10000.410909,
+            "min": 7961.922884,
+            "med": 10000.410909,
+            "p(90)": 11631.201329000001,
+            "p(95)": 11835.0501315
+        },
+        "vus_max": {
+            "max": 1,
+            "value": 1,
+            "min": 1
+        },
+        "ws_sessions": {
+            "count": 1,
+            "rate": 0.0399971832271692
+        },
+        "ws_msgs_received": {
+            "count": 19,
+            "rate": 0.7599464813162148
+        },
+        "iterations": {
+            "count": 2,
+            "rate": 0.0799943664543384
+        },
+        "checks": {
+            "passes": 20,
+            "fails": 0,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "ocpp_call_rtt_ms": {
+            "med": 1,
+            "p(90)": 2,
+            "p(95)": 2,
+            "p(99)": 2,
+            "max": 2,
+            "count": 19,
+            "avg": 1.3157894736842106,
+            "min": 1,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "vus": {
+            "value": 1,
+            "min": 0,
+            "max": 1
+        },
+        "sessions_completed": {
+            "count": 2,
+            "rate": 0.0799943664543384
+        },
+        "data_sent": {
+            "count": 4160,
+            "rate": 166.38828222502386
+        },
+        "data_received": {
+            "rate": 41.95704520530049,
+            "count": 1049
+        },
+        "ws_connecting": {
+            "max": 1.685829,
+            "count": 1,
+            "avg": 1.685829,
+            "min": 1.685829,
+            "med": 1.685829,
+            "p(90)": 1.685829,
+            "p(95)": 1.685829,
+            "p(99)": 1.685829
+        },
+        "ws_msgs_sent": {
+            "count": 20,
+            "rate": 0.799943664543384
+        },
+        "ws_session_duration": {
+            "count": 1,
+            "avg": 12038.640514,
+            "min": 12038.640514,
+            "med": 12038.640514,
+            "p(90)": 12038.640514,
+            "p(95)": 12038.640514,
+            "p(99)": 12038.640514,
+            "max": 12038.640514
+        }
+    }
+}

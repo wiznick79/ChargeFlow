@@ -1,0 +1,143 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "websocket connected": {
+                "name": "websocket connected",
+                "path": "::websocket connected",
+                "id": "b42476f5215121addbda6bdc3b2e1bf5",
+                "passes": 300,
+                "fails": 0
+            },
+            "BootNotification accepted": {
+                "name": "BootNotification accepted",
+                "path": "::BootNotification accepted",
+                "id": "c03f8eb9b6cf2e8eb71c6bb4b3125714",
+                "passes": 300,
+                "fails": 0
+            },
+            "Authorize accepted": {
+                "name": "Authorize accepted",
+                "path": "::Authorize accepted",
+                "id": "277a32b01ad6212570b0ccaadc942b23",
+                "passes": 16071,
+                "fails": 0
+            },
+            "StartTransaction accepted": {
+                "id": "e67cda5be6b7f8b2872a4fffe6697cb1",
+                "passes": 16071,
+                "fails": 0,
+                "name": "StartTransaction accepted",
+                "path": "::StartTransaction accepted"
+            },
+            "MeterValues accepted": {
+                "name": "MeterValues accepted",
+                "path": "::MeterValues accepted",
+                "id": "9f4b2b45876585bd5442fc690e8448bb",
+                "passes": 96426,
+                "fails": 0
+            },
+            "StopTransaction accepted": {
+                "name": "StopTransaction accepted",
+                "path": "::StopTransaction accepted",
+                "id": "906092f1de3b586c605e5ea6c420d5b5",
+                "passes": 16071,
+                "fails": 0
+            }
+        }
+    },
+    "metrics": {
+        "data_received": {
+            "count": 6620676,
+            "rate": 18339.76260557607
+        },
+        "ws_connecting": {
+            "p(90)": 1.5567463000000001,
+            "p(95)": 1.6968701,
+            "p(99)": 2.8615362199998153,
+            "max": 43.376586,
+            "count": 300,
+            "avg": 1.6602561999999994,
+            "min": 1.011123,
+            "med": 1.291582
+        },
+        "ws_msgs_received": {
+            "count": 144939,
+            "rate": 401.49175889132624
+        },
+        "iterations": {
+            "count": 758,
+            "rate": 2.0997161098091284
+        },
+        "ocpp_call_rtt_ms": {
+            "med": 2,
+            "p(90)": 3,
+            "p(95)": 6,
+            "p(99)": 28,
+            "max": 124,
+            "count": 144939,
+            "avg": 2.5569308467700207,
+            "min": 0,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "ws_sessions": {
+            "count": 300,
+            "rate": 0.8310222070484677
+        },
+        "ws_msgs_sent": {
+            "rate": 402.3227810983747,
+            "count": 145239
+        },
+        "vus": {
+            "value": 158,
+            "min": 4,
+            "max": 300
+        },
+        "sessions_completed": {
+            "rate": 44.51785963158642,
+            "count": 16071
+        },
+        "data_sent": {
+            "count": 30891158,
+            "rate": 85570.79433147644
+        },
+        "checks": {
+            "passes": 145239,
+            "fails": 0,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "ws_session_duration": {
+            "p(95)": 349520.70837535,
+            "p(99)": 349698.19653825,
+            "max": 355529.398518,
+            "count": 300,
+            "avg": 322822.90873540676,
+            "min": 295119.451131,
+            "med": 325272.80161049997,
+            "p(90)": 349351.872281
+        },
+        "iteration_duration": {
+            "p(99)": 349617.68122503,
+            "max": 355529.624649,
+            "count": 758,
+            "avg": 130775.6384920409,
+            "min": 1000.478313,
+            "med": 8504.213523999999,
+            "p(90)": 337478.8557714,
+            "p(95)": 343571.04805040004
+        },
+        "vus_max": {
+            "value": 300,
+            "min": 300,
+            "max": 300
+        }
+    }
+}

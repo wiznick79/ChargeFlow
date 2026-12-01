@@ -192,12 +192,23 @@ its own and the total is the sum, enforced by a database check. Currency is stor
 revenue is never summed across currencies. No `double` in the money path.
 
 ### Failure policy and the dead-letter topics
-Transient failures are retried with exponential backoff (about 30 seconds). Records that can never
-succeed (unparsable, contradictory, no applicable tariff) skip the retries. After that the record goes
-to a dead-letter topic together with the exception, so a bad record cannot block its partition.
-*Trade-off:* a database outage longer than the retry window dead-letters events that were fine; they
-must be replayed by hand. Pausing the consumers instead of dead-lettering is the better policy for a
-production deployment (Phase 2).
+Session and billing classify every listener failure (ADR 0008):
+
+- **Transient** (database unreachable, Kafka send not acknowledged; found anywhere in the cause chain):
+  retried without a deadline, exponential back-off from 0.5 s capped at 30 s, and the whole listener
+  container (every partition of the service) is paused while it backs off, because the dependency is
+  down for all of them. An outage never dead-letters a good event; events wait in Kafka and are
+  processed when the dependency is back.
+- **Poison** (unparsable, contradictory, no applicable tariff): no retry, straight to the dead-letter
+  topic together with the exception.
+- **Anything else** (an unexpected exception, usually a bug): retried for
+  `chargeflow.<session|billing>.retry.max-elapsed` (default 32 s), then dead-lettered, so a bad record
+  cannot block its partition forever. The back-off only sleeps the failing consumer thread; the other
+  consumers of the service keep going.
+
+*Trade-off:* a permanent failure that is misclassified as transient stalls the whole service, because
+the pause is container-wide, until someone intervenes. That is why the transient list is short and
+explicit and unknown exceptions stay bounded.
 
 ### Read API over the other services' schemas
 The API reads Redis and, over read-only connections, the two schemas. This bends table ownership on
@@ -207,7 +218,9 @@ breaks the build (ADR 0005).
 ### Virtual threads
 Services run on virtual threads (`spring.threads.virtual.enabled`) and the simulator runs one virtual
 thread per station. This lets the gateway block on the Kafka acknowledgement inside the WebSocket
-handler without tying up platform threads, which keeps the code sequential and readable.
+handler without tying up platform threads, which keeps the code sequential and readable. The
+exception is the Kafka listener threads of session and billing: the classic Kafka consumer pins and
+blocks its carrier, which stalled a pod with a 1-CPU limit, so they are platform threads (ADR 0009).
 
 ### JSON without a schema registry
 JSON keeps the events inspectable with a console consumer. The compatibility rules above are a
@@ -220,16 +233,103 @@ path if more teams start consuming the topics.
 |---|---|
 | Kafka | Gateway answers CALLs with `InternalError` and stations retry; session and billing consumers pause; billing keeps accumulating outbox rows and publishes them on recovery |
 | Redis | Gateway cannot authorize or deduplicate (answers `InternalError`); session-service keeps processing events (live state is skipped and heals later); API station endpoints fail |
-| Postgres | session and billing retry with backoff, then dead-letter (see above); the API fails |
+| Postgres | session and billing consumers pause and retry until it is back; events wait in Kafka and nothing is dead-lettered (see above); the API fails |
 | session-service | Events accumulate in Kafka and are processed when it returns; billing sees nothing new |
 | billing-service | `session.completed` accumulates; nothing is lost; CDRs appear after recovery |
 | A station | Its online flag expires after the TTL; sessions stay `ACTIVE` until a stop arrives |
 
-## Known limits and where Phase 2 picks up
+## Deployment on Kubernetes (kind)
 
-- No authentication or authorization anywhere (stations are identified by URL path only).
+Phase 2 packages every service as a hardened container image (ADR 0006) and deploys them with two
+Helm charts (ADR 0009) onto a single-node kind cluster; `scripts/kind-up.ps1 -WithObservability` adds
+the observability stack (ADR 0007).
+
+```mermaid
+flowchart LR
+    subgraph host["Host (Docker Desktop)"]
+        ST(["stations / k6"])
+        BR(["browser"])
+    end
+    subgraph kind["kind node chargeflow-control-plane"]
+        subgraph ns1["namespace chargeflow"]
+            GW["ocpp-gateway<br/>NodePort 30080"]
+            SIM["station-simulator"]
+            SES["session-service"]
+            BIL["billing-service"]
+            API["api-dashboard<br/>NodePort 30084"]
+            K[("kafka<br/>StatefulSet")]
+            PG[("postgres<br/>StatefulSet")]
+            RD[("redis<br/>StatefulSet, AOF")]
+        end
+        subgraph ns2["namespace observability"]
+            PROM["Prometheus<br/>(kube-prometheus-stack)"]
+            AM["Alertmanager"]
+            GRAF["Grafana<br/>NodePort 30300"]
+            TEMPO["Tempo"]
+        end
+    end
+    ST -- "ws :8080 (host) / :30080 (kind network, k6)" --> GW
+    BR -- ":8084" --> API
+    BR -- ":3000" --> GRAF
+    SIM --> GW
+    GW --> K --> SES --> K --> BIL
+    GW --- RD
+    SES --- PG
+    SES --- RD
+    BIL --- PG
+    API --- PG
+    API --- RD
+    PROM -- "ServiceMonitor<br/>/actuator/prometheus" --> ns1
+    PROM -- "SLO rules" --> AM
+    ns1 -- "OTLP/HTTP traces" --> TEMPO
+    GRAF --> PROM
+    GRAF --> TEMPO
+```
+
+Host ports are bound to 127.0.0.1 through `deploy/kind/kind-config.yaml`. Each service is one
+Deployment with liveness, readiness and startup probes on Actuator, a read-only root filesystem and
+uid 10001; Kafka, Postgres and Redis are single-replica StatefulSets from `chargeflow-infra`.
+
+## Service level objective
+
+**SLO:** 99 % of station events are applied by session-service within 2 s of the gateway receiving
+them, over a rolling 28 days.
+
+- **SLI:** session-service records the timer `chargeflow.session.event.latency` (Prometheus
+  `chargeflow_session_event_latency_seconds_*`, label `application`) from the event's `receivedAt`
+  (gateway clock) to the moment it is applied. The recording rules
+  `chargeflow:session_event_latency:good_ratio_5m`, `_1h` and `_28d` are the share of events in the
+  `le="2.0"` bucket (`deploy/helm/chargeflow/files/slo-rules.yaml`, unit-tested with promtool).
+- **Alert:** `EventLatencySLOFastBurn` (severity `page`) fires when the 5 m and the 1 h error ratio
+  both exceed 14.4 x the 1 % budget for 2 minutes.
+- **Measured** ([performance.md](performance.md), k6 on kind, decimals truncated): SLI 1 at 100
+  stations. At 300 stations it was at the edge: 0.9952, 0.8688 and 1 in three runs. At 600 stations
+  it was 0.0908.
+  - At 600, saturation of session-service's three serial Kafka listener threads is proven. Each
+    thread spends 4.70 to 6.16 ms per event, mostly in a database transaction; CPU was not the
+    limit.
+  - At 300, measured demand used roughly 62 to 73 % of that bound. One run was tipped by a transient
+    stall that was not diagnosed.
+  - Postgres commit latency and listener concurrency are equal suspects for the per-event cost.
+
+## Known limits
+
+- No authentication or authorization anywhere (stations are identified by URL path only; Grafana is
+  anonymous read-only on 127.0.0.1).
+- Alert `severity: page` has no Alertmanager receiver configured (the null receiver), so alerts
+  fire but nobody is paged.
 - `processed_event` and published `outbox` rows have no retention job.
-- Transaction ids come from a Redis counter; losing it would collide with stored sessions.
-- No metrics pipeline yet: services expose Micrometer metrics through Actuator, ready for
-  Prometheus, Grafana and tracing in Phase 2, as are health probes for Kubernetes.
-- Single-node infrastructure in Docker Compose; no deployment descriptors yet.
+- Transaction ids come from a Redis counter. Redis runs with AOF in `chargeflow-infra`, which makes
+  losing it unlikely, not impossible; losing it would collide with stored sessions.
+- Single node, single replica: one Kafka broker, one Postgres, one Redis and one pod per service on a
+  one-node kind cluster; the infra chart has no backups, TLS or authentication and Kafka runs with
+  replication factor 1 (ADR 0009). The gateway keeps each station's WebSocket in memory
+  (`ConnectionRegistry`), so more gateway replicas spread stations but do not share them.
+- Event throughput is bounded by session-service's three serial listener threads
+  (`spring.kafka.listener.concurrency: 3`) times the per-event cost, which is mostly one database
+  transaction.
+  - On the test machine that bound was saturated at 600 stations. At 300 stations one of three runs
+    broke after an undiagnosed stall ([performance.md](performance.md)).
+  - Whether concurrency or Postgres commit latency dominates is not yet separated. The next step is
+    a run with concurrency 6, or with Postgres WAL and commit timings.
+  - These numbers are for one machine, not a production sizing.

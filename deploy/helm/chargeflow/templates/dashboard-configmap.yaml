@@ -1,0 +1,17 @@
+{{- /*
+The ChargeFlow SLO dashboard for Grafana. The Grafana sidecar of kube-prometheus-stack loads every
+ConfigMap labelled grafana_dashboard: "1" from all namespaces. The JSON is passed in with
+--set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json.
+*/ -}}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chargeflow-dashboard
+  labels:
+    {{- include "chargeflow.monitoringLabels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  chargeflow-slo.json: |-
+    {{- required "metrics.dashboard is required when metrics.serviceMonitor.enabled is true: --set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json" .Values.metrics.dashboard | nindent 4 }}
+{{- end }}

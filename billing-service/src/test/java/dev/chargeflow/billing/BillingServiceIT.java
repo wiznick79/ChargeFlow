@@ -1,5 +1,11 @@
 package dev.chargeflow.billing;
 
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.chargeflow.billing.messaging.KafkaOutboxPublisher;
 import dev.chargeflow.billing.messaging.OutboxPublisher;
@@ -55,6 +61,8 @@ import static org.awaitility.Awaitility.await;
 // hitting a stopped database and delays JVM exit. @DirtiesContext closes the context right away.
 @Testcontainers
 @SpringBootTest
+@AutoConfigureMockMvc
+@AutoConfigureObservability
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import(BillingServiceIT.FlakyPublisherConfig.class)
 class BillingServiceIT {
@@ -79,6 +87,13 @@ class BillingServiceIT {
         }
     }
 
+    @Test
+    void prometheusEndpointIsExposed() throws Exception {
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("jvm_memory_used_bytes")));
+    }
+
     @TestConfiguration
     static class FlakyPublisherConfig {
         @Bean
@@ -95,15 +110,23 @@ class BillingServiceIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=billing");
+        // socketTimeout (seconds): a query against an unreachable database fails instead of hanging
+        registry.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=billing&socketTimeout=1");
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("chargeflow.billing.outbox.poll-interval", () -> "200ms");
+        // Short retry window for non-transient failures, and a database that fails fast when it is
+        // unreachable (instead of blocking the consumer), for outageLongerThanRetryWindowDoesNotDeadLetter.
+        registry.add("chargeflow.billing.retry.max-elapsed", () -> "2s");
+        registry.add("spring.datasource.hikari.connection-timeout", () -> "1000");
+        registry.add("spring.datasource.hikari.validation-timeout", () -> "500");
     }
 
     @Autowired
     JdbcClient jdbc;
+    @Autowired
+    MockMvc mvc;
     @Autowired
     CdrRepository cdrs;
     @Autowired
@@ -346,6 +369,26 @@ class BillingServiceIT {
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(announced(id)).hasSize(1));
         assertThat(count("SELECT count(*) FROM outbox WHERE msg_key = :p AND published_at IS NOT NULL", id.toString()))
                 .isEqualTo(1);
+    }
+
+    @Test
+    void outageLongerThanRetryWindowDoesNotDeadLetter() throws Exception {
+        UUID id = UUID.randomUUID();
+
+        var docker = POSTGRES.getDockerClient();
+        docker.pauseContainerCmd(POSTGRES.getContainerId()).exec();
+        try {
+            send(session(id, "CF-311", START, START, START.plusSeconds(600), 3_000));
+            // Well past the 2 s window: a bounded policy has given up by now (0.5 + 1 + 2 s of back-off
+            // plus ~1 s per failed attempt), so only an outage-aware policy still has the record.
+            Thread.sleep(10_000);
+        } finally {
+            docker.unpauseContainerCmd(POSTGRES.getContainerId()).exec();
+        }
+
+        await().atMost(Duration.ofSeconds(60)).until(() -> cdr(id) != null);
+        assertThat(count("SELECT count(*) FROM charge_detail_record WHERE session_id = :p", id)).isEqualTo(1);
+        assertThat(dlt.matching(r -> id.toString().equals(r.key()))).isEmpty();
     }
 
     @Test

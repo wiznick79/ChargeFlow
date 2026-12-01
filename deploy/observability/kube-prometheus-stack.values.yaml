@@ -1,0 +1,91 @@
+# kube-prometheus-stack for the local kind cluster (ADR 0007), installed by
+# `scripts/kind-up.ps1 -WithObservability` into namespace "observability" (chart version pinned there).
+# Prometheus, Alertmanager, Grafana, kube-state-metrics and the operator, sized for a laptop.
+# Not a production configuration: no persistence, anonymous read-only Grafana on 127.0.0.1:3000.
+
+fullnameOverride: kps   # Services kps-prometheus, kps-alertmanager, kps-operator
+
+# The control-plane components of kind are not reachable for scraping (bound to localhost in the node),
+# so their ServiceMonitors and rules would only produce "target down" noise.
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+# node-exporter would describe the Docker VM that hosts the kind node; off to keep the stack small.
+# Per-pod CPU and memory still come from the kubelet's cAdvisor metrics.
+nodeExporter: { enabled: false }
+
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 20m, memory: 48Mi }
+    limits: { memory: 192Mi }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 20m, memory: 48Mi }
+      limits: { memory: 128Mi }
+
+prometheus:
+  prometheusSpec:
+    # Select ServiceMonitors and PrometheusRules from every namespace and release, not only the ones
+    # labelled release=<this release>: the chargeflow chart is a separate release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+    # Long enough for the 28-day SLO window; the size cap keeps a long-running laptop cluster bounded.
+    retention: 30d
+    retentionSize: 2GB
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { memory: 1536Mi }
+
+grafana:
+  fullnameOverride: grafana
+  # The admin password is left to the Grafana chart, which generates a random one into the Secret
+  # "grafana" (key admin-password); see README. Viewing needs no login (anonymous Viewer below).
+  service:
+    type: NodePort
+    nodePort: 30300   # host 127.0.0.1:3000 through deploy/kind/kind-config.yaml
+  grafana.ini:
+    auth.anonymous:
+      enabled: true
+      org_role: Viewer
+    users:
+      viewers_can_edit: true   # lets the anonymous viewer use Explore (Tempo trace search); cannot save
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+  sidecar:
+    dashboards:
+      searchNamespace: ALL   # the chargeflow chart ships its dashboard ConfigMap in its own namespace
+  additionalDataSources:
+    - name: Tempo
+      type: tempo
+      uid: tempo
+      access: proxy
+      url: http://tempo.observability:3200
+      editable: false
+      jsonData:
+        serviceMap:
+          datasourceUid: prometheus
+        nodeGraph:
+          enabled: true
+  resources:
+    requests: { cpu: 50m, memory: 160Mi }
+    limits: { memory: 384Mi }

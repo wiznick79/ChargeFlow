@@ -1,0 +1,21 @@
+# kind cluster for ChargeFlow (scripts/kind-up.ps1). One node; the NodePort Services that must be
+# reachable from the host are mapped to the same host ports the compose setup uses, plus Grafana on
+# 3000 (only served when the cluster was brought up with -WithObservability).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: chargeflow
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080   # ocpp-gateway NodePort: OCPP WebSocket ws://localhost:8080/ocpp
+        hostPort: 8080
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30084   # api-dashboard NodePort: http://localhost:8084
+        hostPort: 8084
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30300   # Grafana NodePort (kind-up.ps1 -WithObservability): http://localhost:3000
+        hostPort: 3000
+        listenAddress: 127.0.0.1
+        protocol: TCP

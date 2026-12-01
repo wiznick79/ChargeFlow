@@ -52,16 +52,19 @@ public class StationEventProcessor {
     private final SessionCompletedPublisher publisher;
     private final LiveStationState liveState;
     private final MeterRegistry metrics;
+    private final EventLatency latency;
 
     public StationEventProcessor(TransactionTemplate tx, ProcessedEventRepository processed,
                                  SessionRepository sessions, SessionCompletedPublisher publisher,
-                                 LiveStationState liveState, MeterRegistry metrics) {
+                                 LiveStationState liveState, MeterRegistry metrics,
+                                 EventLatency latency) {
         this.tx = tx;
         this.processed = processed;
         this.sessions = sessions;
         this.publisher = publisher;
         this.liveState = liveState;
         this.metrics = metrics;
+        this.latency = latency;
     }
 
     public void handle(StationEvent event) {
@@ -73,6 +76,7 @@ public class StationEventProcessor {
             return;
         }
         count(event, "applied");
+        latency.record(event);
         try {
             liveState.apply(event, result.session());
         } catch (RuntimeException e) {

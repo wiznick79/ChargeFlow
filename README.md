@@ -1,6 +1,7 @@
 # ChargeFlow
 
 [![CI](https://github.com/wiznick79/ChargeFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/wiznick79/ChargeFlow/actions/workflows/ci.yml)
+[![Images and cluster](https://github.com/wiznick79/ChargeFlow/actions/workflows/images.yml/badge.svg)](https://github.com/wiznick79/ChargeFlow/actions/workflows/images.yml)
 
 An event-driven backend for an EV charging network. Simulated stations speak a subset of the public
 **OCPP 1.6J** protocol; the backend turns messages into charging sessions and priced charge detail
@@ -10,12 +11,15 @@ Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Tes
 
 ![The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue](docs/img/dashboard.jpg)
 
-> **Status:** Phase 1 is complete. Stations connect and charge; the session service turns events into
-> sessions and live station state; billing prices each completed session into a charge detail record;
-> the API and a small dashboard show it all live. Phase 2 (containers, Kubernetes, observability) is next.
+> **Status:** Phases 1 and 2 are complete. Stations connect and charge; the session service turns
+> events into sessions and live station state; billing prices each completed session into a charge
+> detail record; the API and a small dashboard show it all live. Phase 2 adds hardened container
+> images, Helm charts on kind, Prometheus, Grafana and Tempo with an event-latency SLO, CI image
+> builds and scans, and a k6 load test: the SLO held at 100 stations and broke at 300 in one of three
+> runs on one desktop ([numbers](docs/performance.md)).
 
 **Where to read more:** [Architecture and design trade-offs](docs/architecture.md) ·
-[Architecture decision records](docs/adr) · [REST API](#rest-api)
+[Architecture decision records](docs/adr) · [Performance](docs/performance.md) · [REST API](#rest-api)
 
 ```mermaid
 flowchart LR
@@ -86,6 +90,16 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    ```powershell
    docker compose --profile ui up -d
    ```
+
+   Alternatively run the whole stack in containers (builds the five service images from
+   `docker/service.Dockerfile` the first time; this replaces steps 2 and 3, and the dashboard is then
+   at http://localhost:8084):
+
+   ```powershell
+   docker compose --profile apps up -d --build
+   ```
+
+   `scripts/image-smoke.ps1 -Module <name> -WithInfra` builds and health-checks a single image.
 
 2. Build and test everything (integration tests start their own containers, so Docker must be running):
 
@@ -204,6 +218,150 @@ Tear down (add `-v` to also delete the database volume):
 docker compose down
 ```
 
+## Run on Kubernetes (kind)
+
+The same stack on a local Kubernetes cluster, packaged as two Helm charts:
+`deploy/helm/chargeflow-infra` (single-node KRaft Kafka with its topics, Postgres 16 and Redis 7 as
+StatefulSets) and `deploy/helm/chargeflow` (the five services, one template ranged over
+`services` in `values.yaml`). See [ADR 0009](docs/adr/0009-kubernetes-packaging.md).
+
+Prerequisites:
+
+- Docker Desktop (running) and `kubectl` (Docker Desktop ships it)
+- kind: `winget install Kubernetes.kind`
+- Helm (optional): `winget install Helm.Helm`. Without it, the script runs the `alpine/helm` image.
+- Ports 8080, 8084 and 3000 free: stop `scripts/demo.ps1` or the compose `apps` profile first
+  (3000 is mapped for Grafana, see [Observability](#observability-on-kind)).
+
+```powershell
+./scripts/kind-up.ps1      # create cluster "chargeflow", build and load the images, install both charts
+./scripts/kind-smoke.ps1   # end-to-end check, including a rolling restart (prints PASS/FAIL)
+./scripts/kind-down.ps1    # delete the cluster and its data
+```
+
+`kind-up.ps1` takes a few minutes the first time (image builds); `-SkipBuild` reuses the images.
+The dashboard is then at http://localhost:8084 and the gateway accepts stations at
+`ws://localhost:8080/ocpp/<stationId>` (NodePorts 30084 and 30080, mapped in
+`deploy/kind/kind-config.yaml`). Everything runs in namespace `chargeflow` on context
+`kind-chargeflow`:
+
+```powershell
+kubectl --context kind-chargeflow -n chargeflow get pods
+kubectl --context kind-chargeflow -n chargeflow logs deploy/session-service
+```
+
+`kind-smoke.ps1` waits for the rollouts and for three completed sessions, checks that every service
+runs as uid 10001 with a read-only root filesystem, restarts session-service and ocpp-gateway while
+the simulator runs, then stops the simulator (it is left scaled to 0) and asserts that every completed
+session has exactly one CDR.
+
+The services run with the `dev` profile (`global.springProfiles`), so the demo cards and tariffs are
+seeded. The database password comes from the Secret `chargeflow-db`, which `kind-up.ps1` creates with
+the local-development password `chargeflow`; on a real cluster, provide that Secret yourself and set
+`global.springProfiles` to a profile without seed data. Setting `db.existingSecret=""` makes the chart
+create the Secret from `db.password` (demo only). The pods start in any order: services
+that need Postgres (session, billing, api) wait for it in Flyway (60 retries, 10 s apart) and stay not
+ready; the startup probe allows 650 s (`global.startupFailureThreshold`, 130 x 5 s) so they are not
+killed meanwhile, and they become ready once the infrastructure is installed. If it is still missing
+after that, Kubernetes restarts the pod.
+
+### Observability on kind
+
+Metrics, traces and the event-latency SLO ([ADR 0007](docs/adr/0007-observability-stack.md)):
+
+```powershell
+./scripts/kind-up.ps1 -WithObservability   # adds Prometheus, Alertmanager, Grafana and Tempo
+```
+
+This installs two pinned third-party charts into namespace `observability` before the apps:
+`kube-prometheus-stack` 94.3.0 (values: `deploy/observability/kube-prometheus-stack.values.yaml`) and
+Tempo single binary from `grafana-community/tempo` 3.2.1 (`deploy/observability/tempo.values.yaml`;
+the old `grafana/tempo` chart is deprecated). The application chart is then installed with
+`metrics.serviceMonitor.enabled=true` (a ServiceMonitor scraping `/actuator/prometheus` of every
+service, the SLO `PrometheusRule` from `deploy/helm/chargeflow/files/slo-rules.yaml` and the Grafana
+dashboard `deploy/observability/dashboards/chargeflow-slo.json` as a ConfigMap) and
+`tracing.enabled=true` (every service exports OTLP/HTTP to `http://tempo.observability:4318/v1/traces`,
+10 % of traces sampled, `tracing.sampling`). A cluster created before port 3000 was added to
+`deploy/kind/kind-config.yaml` must be recreated (`kind-down.ps1`) to reach Grafana.
+
+- **Grafana:** http://localhost:3000, no login needed (anonymous read-only Viewer, which may also use
+  Explore). Dashboard *ChargeFlow: event-latency SLO*: SLI over 28 days, error budget remaining, SLI
+  over 5 m and 1 h, p50/p95/p99 latency, Kafka consumer lag, connected stations and messages by
+  outcome. Traces: Explore, data source *Tempo*, e.g. TraceQL `{resource.service.name="ocpp-gateway"}`.
+  The admin password is generated by the Grafana chart (nothing is stored in this repository):
+  `kubectl --context kind-chargeflow -n observability get secret grafana -o jsonpath="{.data.admin-password}"`
+  (base64).
+- **Prometheus:** `kubectl --context kind-chargeflow -n observability port-forward svc/kps-prometheus 9090`,
+  then http://localhost:9090 (Status, Targets: the `serviceMonitor/chargeflow/chargeflow/0` pool).
+
+The SLO: 99 % of station events applied by session-service within 2 s of the gateway receiving
+them, over 28 days. Recording rules `chargeflow:session_event_latency:good_ratio_5m`, `_1h` and `_28d`
+hold the SLI; alert `EventLatencySLOFastBurn` (severity `page`) fires when more than 14.4 x the 1 %
+budget is being spent on both the 5 m and 1 h windows for 2 minutes. Alertmanager has no receiver
+configured for `severity: page` (only the null receiver), so the alert fires but nobody is paged.
+Query the SLI:
+
+```powershell
+curl.exe -s "http://localhost:9090/api/v1/query?query=chargeflow:session_event_latency:good_ratio_5m"
+```
+
+![Grafana SLO dashboard on kind](docs/images/grafana-slo-dashboard.png)
+
+A sampled trace follows one event from the gateway through Kafka to session-service and on to
+billing-service:
+
+![Tempo trace: ocpp-gateway, session-service, billing-service](docs/images/tempo-trace-gateway-session-billing.png)
+
+The rules have promtool unit tests:
+
+```powershell
+docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool prom/prometheus:v3.16.0 test rules /r/slo-rules.test.yaml
+```
+
+### Load test
+
+A k6 script drives the gateway with virtual OCPP stations; results and the hardware they were measured
+on are in [docs/performance.md](docs/performance.md).
+
+```powershell
+./scripts/kind-up.ps1 -WithObservability
+./scripts/load-test.ps1 -Stations 1 -Duration 20s -Ramp 5s   # smoke
+./scripts/load-test.ps1 -Stations 300 -Duration 5m            # ramp 1 min, hold 5 min
+```
+
+`load-test.ps1` scales the simulator to 0 for the run (and restores it), runs `grafana/k6:2.4.0` in
+Docker on the `kind` network against the gateway NodePort, waits until the consumers' committed
+Kafka lag is 0, port-forwards Prometheus for the test window, and writes
+`load/results/<timestamp>-<n>st.json` (k6 summary) and `.cluster.json` (SLI, consumer lag, per-pod
+CPU and memory, Hikari, Kafka listener timings). Exit codes:
+
+- k6's own code when a k6 threshold fails (99; the thresholds are p95 call round trip < 500 ms and
+  checks > 99 %)
+- 97 when the consumers did not drain within `-DrainMinutes`
+- 98 when the window SLI is below `-SloTarget` (default 0.99)
+- 0 otherwise
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
+`.github/workflows/images.yml` covers the container side, in three jobs:
+
+- **images**: builds the five service images from `docker/service.Dockerfile` (one matrix entry per
+  module) and scans each with Trivy. Any fixable `HIGH` or `CRITICAL` vulnerability fails the job.
+  On pushes to `main` only, the job then pushes `ghcr.io/<owner>/chargeflow-<module>:<sha>` and
+  `:main`; pull requests build and scan but never log in or push. Only this job has `packages: write`.
+  The pushed image is the scanned one (re-tagged, not rebuilt). Fixable findings in the Spring Boot BOM
+  are patched by version overrides in the root `pom.xml` (Jackson, Netty, Tomcat, PostgreSQL driver,
+  lz4, snappy); the few findings with no fix on the supported line are listed in `.trivyignore`, each
+  with its reason and a review-by date.
+- **charts**: `helm lint` and `helm template | kubeconform` for both charts (the app chart also with
+  the observability flags of `kind-up.ps1 -WithObservability`), then `promtool check rules` and
+  `promtool test rules` on the SLO rules.
+- **kind smoke test**: runs after the `charts` job and is deliberately not gated on the image scan
+  (`needs: [charts]`); it creates the kind cluster, builds and loads the images
+  with `scripts/kind-up.ps1` and runs `scripts/kind-smoke.ps1`. The pod logs are uploaded as the
+  `kind-logs` artifact when it fails.
+
 ## Simulator configuration
 
 Set under `chargeflow.simulator` in `station-simulator/src/main/resources/application.yml` (or as
@@ -249,13 +407,26 @@ command-line/environment overrides):
 
 CI (`.github/workflows/ci.yml`) runs `mvn -B verify` on every push and pull request.
 
-## Phase 1 status and what comes next
+## Status and what comes next
 
 Phase 1 delivers the full event-driven path from OCPP station to priced charge detail record, with
-tests at every level. Not in scope yet, by design: Kubernetes, Helm, cloud deployment, OpenTelemetry
-and Grafana dashboards, authentication, OCPI roaming, driver and fleet cards. The services are
-stateless, configured through environment variables and expose Actuator health probes, so Phase 2
-(Dockerfiles, Helm, kind/k3s, metrics and an event-to-session latency SLO, load testing) can build
-directly on this. [docs/architecture.md](docs/architecture.md) lists the known limits.
+tests at every level.
+
+Phase 2 makes the services run on Kubernetes and makes them observable:
+
+- container images ([ADR 0006](docs/adr/0006-container-images.md))
+- Prometheus, Grafana and Tempo with the event-latency SLO ([ADR 0007](docs/adr/0007-observability-stack.md))
+- a consumer failure policy that pauses on outages instead of dead-lettering ([ADR 0008](docs/adr/0008-consumer-failure-policy.md))
+- Helm charts and kind ([ADR 0009](docs/adr/0009-kubernetes-packaging.md))
+- CI image builds with Trivy scans and a kind smoke test
+- a k6 load test with published, measured numbers ([docs/performance.md](docs/performance.md))
+
+Not in scope yet: authentication, OCPI roaming, driver and fleet cards, cloud deployment.
+[docs/architecture.md](docs/architecture.md) lists the known limits. The load test saturated
+session-service's three serial Kafka listener threads at 600 stations, at 4.70 to 6.16 ms per event (by
+run), mostly database transaction time. It has not yet separated listener concurrency from Postgres commit
+latency.
 
 M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E ✅
+
+P2: Container images ✅ · Metrics and tracing ✅ · Consumer failure policy ✅ · Helm on kind ✅ · Observability and SLO ✅ · CI images and scans ✅ · Load test ✅

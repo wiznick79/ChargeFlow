@@ -1,0 +1,22 @@
+# Grafana Tempo, single binary (ADR 0007), installed by `scripts/kind-up.ps1 -WithObservability` into
+# namespace "observability" as release "tempo" (chart grafana-community/tempo, version pinned there).
+# The services export OTLP/HTTP straight to http://tempo.observability:4318/v1/traces; Grafana queries
+# http://tempo.observability:3200. Local disk only (emptyDir), traces kept 24 h.
+
+fullnameOverride: tempo
+
+tempo:
+  reportingEnabled: false
+  retention: 24h
+  # Receivers: the chart default (OTLP gRPC 4317 and HTTP 4318, plus Jaeger, which the chart's
+  # templates require to be present). The services use OTLP/HTTP only.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 768Mi }
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+
+persistence:
+  enabled: false

@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** OCPP-J client over the JDK WebSocket: correlates CALLRESULT/CALLERROR frames with their CALL. */
 public final class OcppClient implements StationLink {
@@ -32,7 +33,7 @@ public final class OcppClient implements StationLink {
     private final HttpClient http = HttpClient.newHttpClient();
     private final Map<String, CompletableFuture<OcppFrame>> pending = new ConcurrentHashMap<>();
     private final AtomicLong idCounter = new AtomicLong();
-    private final Object sendLock = new Object();
+    private final ReentrantLock sendLock = new ReentrantLock();
     private volatile WebSocket socket;
     private volatile boolean connected;
 
@@ -98,9 +99,14 @@ public final class OcppClient implements StationLink {
     }
 
     private void sendText(String frame) throws ExecutionException, InterruptedException, TimeoutException {
-        synchronized (sendLock) { // the JDK WebSocket forbids overlapping sends
+        // A ReentrantLock instead of synchronized so virtual threads do not pin their carrier while
+        // waiting; the JDK WebSocket forbids overlapping sends.
+        sendLock.lock();
+        try {
             log.debug("{} -> {}", stationId, frame);
             socket.sendText(frame, true).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } finally {
+            sendLock.unlock();
         }
     }
 

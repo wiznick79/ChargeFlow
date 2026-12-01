@@ -1,0 +1,120 @@
+# ChargeFlow application services. Every entry of `services` becomes a Deployment, a Service and a
+# ConfigMap (templates/_service.tpl). Service names equal the keys, so the services find each other
+# under the same host names as in docker-compose.yml (ocpp-gateway, kafka, postgres, redis).
+
+global:
+  # Spring profiles of every service. "dev" loads the demo seed data: cards CARD-001..003 (gateway),
+  # tariffs (billing), the local-development DB password and the fast simulator scenario.
+  springProfiles: dev
+  # startupProbe failureThreshold (period 5 s): 130 x 5 s = 650 s, longer than Flyway's 60 x 10 s retries.
+  startupFailureThreshold: 130
+  imagePullPolicy: IfNotPresent  # images are loaded into kind with `kind load docker-image`
+  # Environment shared by every service; a service's own `env` wins on conflicts.
+  env:
+    KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    SERVER_SHUTDOWN: graceful                          # finish in-flight requests on SIGTERM
+    SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s   # < terminationGracePeriodSeconds
+  terminationGracePeriodSeconds: 45
+
+# Database credentials. DB_PASSWORD is read from the Secret `existingSecret` (key `secretKey`); the
+# Postgres StatefulSet of chargeflow-infra reads the same Secret. scripts/kind-up.ps1 creates it.
+# Set existingSecret to "" to let this chart create the Secret `chargeflow-db` from `password`:
+# demo only, the value below is the documented local-development password, not a secret.
+db:
+  existingSecret: chargeflow-db
+  secretKey: password
+  user: chargeflow
+  password: chargeflow   # DEMO ONLY: used only when existingSecret is ""
+
+simulator:
+  enabled: true   # false = no station-simulator Deployment (connect real or external stations)
+
+# Monitoring with the Prometheus Operator (kube-prometheus-stack, ADR 0007). Off by default, so the
+# chart installs on a cluster without the operator CRDs. When on, it renders a ServiceMonitor for all
+# services (/actuator/prometheus), a PrometheusRule with the event-latency SLO rules
+# (files/slo-rules.yaml) and a ConfigMap with the Grafana dashboard (label grafana_dashboard: "1").
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    # Extra labels on the ServiceMonitor and PrometheusRule, e.g. {release: <kube-prometheus-stack
+    # release>} for a Prometheus that only selects its own release. The kind setup selects all.
+    additionalLabels: {}
+  # Grafana dashboard JSON. It lives outside the chart, in deploy/observability/dashboards, and is
+  # passed in with --set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json
+  # (scripts/kind-up.ps1 does). Required when serviceMonitor.enabled is true.
+  dashboard: ""
+
+# Trace export over OTLP/HTTP straight to Tempo (ADR 0007). Rendered into every service's
+# TRACING_ENABLED, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT and TRACING_SAMPLING.
+tracing:
+  enabled: false
+  endpoint: http://tempo.observability:4318/v1/traces
+  sampling: "0.1"   # share of new traces kept; downstream services follow the gateway's decision
+
+services:
+  ocpp-gateway:
+    image: chargeflow/ocpp-gateway:dev
+    port: 8080
+    replicas: 1
+    resources:   # the JVM takes 75 % of the memory limit as heap (MaxRAMPercentage)
+      requests: { cpu: 100m, memory: 320Mi }
+      limits: { cpu: "1", memory: 640Mi }
+    nodePort: 30080          # host port 8080 through deploy/kind/kind-config.yaml (WebSocket /ocpp)
+    preStopSleepSeconds: 5   # let the endpoint removal propagate before Tomcat stops accepting
+    env:
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,redis
+
+  station-simulator:
+    image: chargeflow/station-simulator:dev
+    port: 8081
+    replicas: 1
+    resources:
+      requests: { cpu: 50m, memory: 256Mi }
+      limits: { cpu: 500m, memory: 384Mi }
+    env:
+      GATEWAY_URL: ws://ocpp-gateway:8080/ocpp
+
+  session-service:
+    image: chargeflow/session-service:dev
+    port: 8082
+    replicas: 1
+    resources:   # the JVM takes 75 % of the memory limit as heap (MaxRAMPercentage)
+      requests: { cpu: 100m, memory: 320Mi }
+      limits: { cpu: "1", memory: 640Mi }
+    database: true   # gets DB_USER and DB_PASSWORD
+    env:
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=session
+      # Wait for Postgres at startup instead of crashing when the infrastructure comes up later.
+      SPRING_FLYWAY_CONNECT_RETRIES: "60"
+      SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 10s
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,redis
+
+  billing-service:
+    image: chargeflow/billing-service:dev
+    port: 8083
+    replicas: 1
+    resources:   # the JVM takes 75 % of the memory limit as heap (MaxRAMPercentage)
+      requests: { cpu: 100m, memory: 320Mi }
+      limits: { cpu: "1", memory: 640Mi }
+    database: true
+    env:
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=billing
+      SPRING_FLYWAY_CONNECT_RETRIES: "60"
+      SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 10s
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+
+  api-dashboard:
+    image: chargeflow/api-dashboard:dev
+    port: 8084
+    replicas: 1
+    resources:   # the JVM takes 75 % of the memory limit as heap (MaxRAMPercentage)
+      requests: { cpu: 100m, memory: 320Mi }
+      limits: { cpu: "1", memory: 640Mi }
+    nodePort: 30084          # host port 8084 through deploy/kind/kind-config.yaml
+    database: true
+    env:
+      DB_URL: jdbc:postgresql://postgres:5432/chargeflow?readOnlyMode=always
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,redis

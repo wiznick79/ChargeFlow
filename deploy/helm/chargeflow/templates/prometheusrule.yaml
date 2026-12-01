@@ -1,0 +1,14 @@
+{{- /*
+Event-latency SLO recording rules and fast-burn alert (ADR 0007). The rules live in
+files/slo-rules.yaml so promtool can unit-test them unchanged (files/slo-rules.test.yaml).
+*/ -}}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chargeflow-slo
+  labels:
+    {{- include "chargeflow.monitoringLabels" . | nindent 4 }}
+spec:
+  {{- .Files.Get "files/slo-rules.yaml" | nindent 2 }}
+{{- end }}
