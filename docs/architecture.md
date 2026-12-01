@@ -218,7 +218,9 @@ breaks the build (ADR 0005).
 ### Virtual threads
 Services run on virtual threads (`spring.threads.virtual.enabled`) and the simulator runs one virtual
 thread per station. This lets the gateway block on the Kafka acknowledgement inside the WebSocket
-handler without tying up platform threads, which keeps the code sequential and readable.
+handler without tying up platform threads, which keeps the code sequential and readable. The
+exception is the Kafka listener threads of session and billing: the classic Kafka consumer pins and
+blocks its carrier, which stalled a pod with a 1-CPU limit, so they are platform threads (ADR 0009).
 
 ### JSON without a schema registry
 JSON keeps the events inspectable with a console consumer. The compatibility rules above are a

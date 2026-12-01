@@ -88,3 +88,30 @@ locked down.
 - Negative: a startup probe of 5 minutes also delays detection of a pod that hangs during startup.
 - Neutral: Helm runs from PATH when installed and otherwise from the `alpine/helm` image on the
   `kind` docker network; the choice is made in one function of `kind-up.ps1`.
+
+## Operational finding: Kafka consumers must not run on virtual threads under a 1-CPU limit
+
+Symptom: after `kubectl rollout restart` with the simulator running, the new session-service pod
+became Ready and within seconds stopped answering HTTP and stopped polling Kafka; liveness killed
+it about 40 s after start (exit 143). It happened on 4 of 10 restarts in a measured loop.
+
+Cause (from thread dumps of hung pods): the CPU limit of 1 makes the JVM see one processor, so the
+virtual-thread scheduler has parallelism 1. With `spring.threads.virtual.enabled`, Spring Boot also
+runs the three Kafka listener poll loops on virtual threads. During the rebalance that the old pod's
+shutdown triggers, those threads held the carriers: one was pinned inside the consumer
+coordinator's `synchronized` code, parked on the logback appender lock, and another sat in the
+Kafka client's NIO `select` on its carrier. The third listener, next in line for the logback lock,
+and all of Tomcat's request threads were never scheduled again, although idle carrier threads
+existed (the scheduler does not run more workers than its parallelism plus compensation for some
+blocking calls; a pinned park gets none). The probes timed out.
+Not the database pool, memory or GC: no thread waited on Hikari, and the heap held about 50 MB of
+its 480 MB maximum.
+
+Fix: session-service and billing-service run their listener containers on platform threads
+(`KafkaListenerThreads`, a `ContainerCustomizer`); Tomcat stays on virtual threads. The classic Kafka
+consumer is one long-lived blocking thread per consumer, so virtual threads gave it nothing. With
+the fix, 12 restarts in a row under the same load had no failed probe. Raising
+`-XX:ActiveProcessorCount` or `jdk.virtualThreadScheduler.parallelism` only makes the stall less
+likely (it needs as many stuck carriers as the parallelism), and on JDK 24+ (JEP 491) the
+`synchronized` pinning goes away but the blocking selector remains, so neither replaces the fix. The
+liveness probe is unchanged: a hang of this kind is exactly what it should catch.
