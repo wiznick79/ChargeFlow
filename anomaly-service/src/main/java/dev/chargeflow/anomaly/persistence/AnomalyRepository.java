@@ -2,6 +2,7 @@ package dev.chargeflow.anomaly.persistence;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import dev.chargeflow.anomaly.domain.Finding;
+import dev.chargeflow.anomaly.explain.ExplanationStore;
 import dev.chargeflow.common.json.ChargeFlowJson;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -11,7 +12,7 @@ import java.time.ZoneOffset;
 import java.util.UUID;
 
 /** {@code anomaly} and the {@code processed_event} ledger. */
-public class AnomalyRepository {
+public class AnomalyRepository implements ExplanationStore {
 
     private final JdbcClient jdbc;
 
@@ -48,6 +49,15 @@ public class AnomalyRepository {
                 .param("detail", detail)
                 .param("detectedAt", detectedAt.atOffset(ZoneOffset.UTC))
                 .update() == 1;
+    }
+
+    /** Fills {@code explanation} once; an existing one is never overwritten. */
+    @Override
+    public void store(Finding finding, String explanation) {
+        jdbc.sql("UPDATE anomaly SET explanation = :explanation WHERE id = :id AND explanation IS NULL")
+                .param("explanation", explanation)
+                .param("id", id(finding))
+                .update();
     }
 
     /** Deterministic, so a replay maps to the same id. */

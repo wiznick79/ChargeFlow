@@ -111,13 +111,23 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ $name }}-config
-          {{- if $svc.database }}
+          {{- if or $svc.database $svc.secretEnv }}
           env:
+            {{- if $svc.database }}
             - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "chargeflow.dbSecretName" $root }}
                   key: {{ $root.Values.db.secretKey }}
+            {{- end }}
+            {{- range $svc.secretEnv }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secretName }}
+                  key: {{ .key }}
+                  optional: {{ .optional | default false }}
+            {{- end }}
           {{- end }}
           # Generous: a cold JVM on a busy laptop node, or Flyway waiting for Postgres, takes a while.
           # Liveness and readiness only start once this has succeeded. The window (threshold x 5 s) must

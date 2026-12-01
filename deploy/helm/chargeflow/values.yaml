@@ -151,3 +151,11 @@ services:
       SPRING_FLYWAY_CONNECT_RETRIES: "60"
       SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 10s
       MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+      # Optional LLM explanations (ADR 0014): off. Turning it on sends numeric session facts to a third
+      # party; it needs the operator's decision and the Secret below.
+      CHARGEFLOW_ANOMALY_EXPLAINER_ENABLED: "false"
+    secretEnv:   # kubectl create secret generic anthropic --from-literal=api-key=...  (absent: the pod still starts)
+      - name: ANTHROPIC_API_KEY
+        secretName: anthropic
+        key: api-key
+        optional: true

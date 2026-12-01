@@ -329,6 +329,25 @@ warning, because shared cards can then overlap.
 curl "http://localhost:8084/api/anomalies?rule=OVERLAPPING_CARD_USE&size=5"
 ```
 
+### Optional: LLM explanations (off by default)
+
+A new anomaly can get a two-sentence plain-language hint in `anomaly.explanation`, written by a Claude
+model. It is advisory text only: no rule reads it, and a failed call just leaves it empty. Enabling it
+sends rule name, severity and numbers (kWh, minutes, kW; no card, session or station ids) to Anthropic,
+so decide that first: [ADR 0014](docs/adr/0014-llm-explanations.md).
+
+```powershell
+$env:CHARGEFLOW_ANOMALY_EXPLAINER_ENABLED = "true"
+$env:ANTHROPIC_API_KEY = "<your key>"      # required when enabled, startup fails without it
+mvn -pl anomaly-service spring-boot:run
+```
+
+`chargeflow.anomaly.explainer.model` (`claude-haiku-5-5`), `.timeout` (10s) and `.base-url` tune it; the
+counters `anomaly_explainer_requests_total` and `anomaly_explainer_failures_total` show usage. On
+Kubernetes put the key in a Secret (`kubectl create secret generic anthropic --from-literal=api-key=...`)
+and set `CHARGEFLOW_ANOMALY_EXPLAINER_ENABLED` for `anomaly-service`; the chart reads the key as an optional
+Secret reference, so without the Secret the pod still starts.
+
 ## Run on Kubernetes (kind)
 
 The same stack on a local Kubernetes cluster, packaged as two Helm charts:

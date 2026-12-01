@@ -4,6 +4,7 @@ import dev.chargeflow.anomaly.domain.AnomalyRule;
 import dev.chargeflow.anomaly.domain.IdleZeroEnergy;
 import dev.chargeflow.anomaly.domain.ImplausiblePower;
 import dev.chargeflow.anomaly.domain.OverlappingCardUse;
+import dev.chargeflow.anomaly.explain.ExplanationDispatcher;
 import dev.chargeflow.anomaly.messaging.SessionCompletedListener;
 import dev.chargeflow.anomaly.persistence.AnomalyRepository;
 import dev.chargeflow.anomaly.persistence.SeenSessionRepository;
@@ -79,8 +80,9 @@ public class AnomalyConfig {
 
     @Bean
     AnomalyService anomalyService(TransactionTemplate tx, SeenSessionRepository seen, AnomalyRepository anomalies,
-                                  List<AnomalyRule> rules, Clock clock, MeterRegistry metrics) {
-        return new AnomalyService(tx, seen, anomalies, rules, clock, metrics);
+                                  List<AnomalyRule> rules, Clock clock, MeterRegistry metrics,
+                                  ExplanationDispatcher explanations) {
+        return new AnomalyService(tx, seen, anomalies, rules, clock, metrics, explanations);
     }
 
     @Bean

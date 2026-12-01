@@ -44,6 +44,13 @@ chargeflow:
     overlap-lookback: 48h          # OverlappingCardUse compares only sessions that started at most this long before (bounds the query)
     retry:
       max-elapsed: 32s             # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
+    # Optional LLM explanation of new anomalies (ADR 0014). Off: no HTTP call, no thread, nothing leaves the system.
+    explainer:
+      enabled: ${CHARGEFLOW_ANOMALY_EXPLAINER_ENABLED:false}
+      api-key: ${ANTHROPIC_API_KEY:}   # required when enabled; never logged
+      base-url: https://api.anthropic.com
+      model: claude-haiku-5-5
+      timeout: 10s
 
 logging:
   pattern:
