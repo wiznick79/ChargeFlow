@@ -20,8 +20,18 @@ final class OcppTestClient implements AutoCloseable {
     }
 
     static OcppTestClient connect(int port, String stationId) {
+        return connect(port, stationId, null);
+    }
+
+    /** Connects with HTTP Basic credentials (user = station id) when {@code password} is not null. */
+    static OcppTestClient connect(int port, String stationId, String password) {
         var listener = new Listener();
-        WebSocket socket = HttpClient.newHttpClient().newWebSocketBuilder()
+        var builder = HttpClient.newHttpClient().newWebSocketBuilder();
+        if (password != null) {
+            builder.header("Authorization", "Basic " + java.util.Base64.getEncoder()
+                    .encodeToString((stationId + ":" + password).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        }
+        WebSocket socket = builder
                 .subprotocols("ocpp1.6")
                 .connectTimeout(Duration.ofSeconds(5))
                 .buildAsync(URI.create("ws://localhost:" + port + "/ocpp/" + stationId), listener)

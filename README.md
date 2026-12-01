@@ -167,6 +167,23 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    Records that could not be processed end up on `ocpp.station-events.dlt` (session service) or
    `session.completed.dlt` (billing).
 
+### Station authentication (optional)
+
+By default any station id that matches the pattern may connect. To require HTTP Basic credentials
+(OCPP security profile 1; username = station id, password = a per-station secret; TLS is the ingress'
+job, see [ADR 0010](docs/adr/0010-authentication.md)), start the gateway with
+`STATION_AUTH_ENABLED=true` (property `chargeflow.gateway.station-auth.enabled`). Then create a secret
+for each station with the session service; the secret is returned once and a second call rotates it:
+
+```powershell
+curl -X PUT http://localhost:8082/admin/stations/CF-001/credential
+# {"stationId":"CF-001","secret":"<43 characters>"}
+```
+
+Start the simulator with `STATION_PASSWORD=<secret>` (property `chargeflow.simulator.station-password`;
+all simulated stations send that one password and each secret is random, so run one station, e.g. `--chargeflow.simulator.stations=1`).
+With `AUTH_ENABLED=true` on the session service the `/admin` call needs a token with role `admin`.
+
 ## REST API
 
 Read-only; interactive docs at `/swagger-ui.html`, machine-readable at `/v3/api-docs`. Timestamps are
@@ -375,6 +392,7 @@ command-line/environment overrides):
 | `meter-values-per-session` | 12 | Length of a session |
 | `sessions-per-station` | 0 | 0 = run forever |
 | `seed` | unset | Set for a deterministic run |
+| `station-password` | empty | Send HTTP Basic credentials (user = station id) when set |
 | `failure.disconnect-probability` / `fault-probability` / `duplicate-probability` | 0 | Per-tick failure injection |
 
 ## Tests

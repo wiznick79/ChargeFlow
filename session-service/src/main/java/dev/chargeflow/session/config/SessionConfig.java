@@ -2,6 +2,8 @@ package dev.chargeflow.session.config;
 
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.session.CardSync;
+import dev.chargeflow.session.auth.StationCredentialService;
+import dev.chargeflow.session.auth.StationCredentialSync;
 import dev.chargeflow.session.live.LiveStationState;
 import dev.chargeflow.session.messaging.KafkaSessionCompletedPublisher;
 import dev.chargeflow.session.messaging.SessionCompletedPublisher;
@@ -10,11 +12,13 @@ import dev.chargeflow.session.persistence.ProcessedEventRepository;
 import dev.chargeflow.session.persistence.SessionRepository;
 import dev.chargeflow.session.processing.EventLatency;
 import dev.chargeflow.session.processing.StationEventProcessor;
+import dev.chargeflow.web.auth.TokenAuthConfig;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.TopicBuilder;
@@ -25,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 
 @Configuration
+@Import(TokenAuthConfig.class)
 @EnableConfigurationProperties(SessionProperties.class)
 public class SessionConfig {
 
@@ -107,5 +112,15 @@ public class SessionConfig {
     @Bean
     CardSync cardSync(JdbcClient jdbc, StringRedisTemplate redis) {
         return new CardSync(jdbc, redis);
+    }
+
+    @Bean
+    StationCredentialService stationCredentialService(JdbcClient jdbc, StringRedisTemplate redis) {
+        return new StationCredentialService(jdbc, redis);
+    }
+
+    @Bean
+    StationCredentialSync stationCredentialSync(JdbcClient jdbc, StringRedisTemplate redis) {
+        return new StationCredentialSync(jdbc, redis);
     }
 }

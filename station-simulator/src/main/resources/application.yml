@@ -20,6 +20,7 @@ chargeflow:
     sessions-per-station: 0     # 0 = run forever
     max-idle-minutes: 10        # car stays plugged in 0..N simulated minutes after charging
     # seed: 42                  # set for a deterministic run
+    station-password: ${STATION_PASSWORD:}   # set to send HTTP Basic credentials (station auth on the gateway)
     id-tags: [CARD-001, CARD-002, CARD-003]
     failure:
       disconnect-probability: 0 # per MeterValues tick, 0.0 - 1.0

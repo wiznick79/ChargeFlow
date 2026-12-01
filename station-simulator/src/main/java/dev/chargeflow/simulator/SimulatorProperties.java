@@ -16,6 +16,10 @@ import java.util.List;
  * <p>After charging, a car stays plugged in for a random 0..{@code maxIdleMinutes} simulated minutes
  * before the transaction is stopped (this idle time can be billed).
  *
+ * <p>When {@code stationPassword} is set, every station connects with HTTP Basic credentials (username =
+ * its station id, password = this value), as the gateway requires with station authentication on. All
+ * simulated stations share this one password, so use it with {@code stations=1} (see the README).
+ *
  * <p>Set {@code seed} for deterministic runs: same seed, same stations, same choices and failures.
  */
 @ConfigurationProperties("chargeflow.simulator")
@@ -34,7 +38,8 @@ public record SimulatorProperties(
         @DefaultValue("10") int maxIdleMinutes,
         Long seed,
         @DefaultValue({"CARD-001", "CARD-002", "CARD-003"}) List<String> idTags,
-        @DefaultValue Failure failure) {
+        @DefaultValue Failure failure,
+        @DefaultValue("") String stationPassword) {
 
     /** Per-tick probabilities (0.0 – 1.0) of injected failures. */
     public record Failure(

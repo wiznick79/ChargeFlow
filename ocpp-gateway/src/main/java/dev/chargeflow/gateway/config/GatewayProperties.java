@@ -12,5 +12,10 @@ public record GatewayProperties(
         @DefaultValue("60") int heartbeatIntervalSeconds,
         @DefaultValue("10m") Duration dedupeTtl,
         @DefaultValue("5s") Duration kafkaSendTimeout,
-        @DefaultValue List<String> seedCards) {
+        @DefaultValue List<String> seedCards,
+        @DefaultValue StationAuth stationAuth) {
+
+    /** @param enabled require HTTP Basic credentials (OCPP security profile 1) on the WebSocket handshake */
+    public record StationAuth(@DefaultValue("false") boolean enabled) {
+    }
 }

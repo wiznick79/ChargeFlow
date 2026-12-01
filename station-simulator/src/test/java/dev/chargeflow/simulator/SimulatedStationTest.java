@@ -82,7 +82,7 @@ class SimulatedStationTest {
 
     private static SimulatorProperties props(int meterValues, SimulatorProperties.Failure failure) {
         return new SimulatorProperties(true, "ws://unused", 1, "CF-", 2, Duration.ofSeconds(5), meterValues,
-                Duration.ofSeconds(1), 1, 60, Duration.ofSeconds(1), 10, 42L, List.of("CARD-001"), failure);
+                Duration.ofSeconds(1), 1, 60, Duration.ofSeconds(1), 10, 42L, List.of("CARD-001"), failure, "");
     }
 
     private static final SimulatorProperties.Failure NO_FAILURES = new SimulatorProperties.Failure(0, 0, 0);

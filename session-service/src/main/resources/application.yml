@@ -47,6 +47,18 @@ chargeflow:
     kafka-send-timeout: 5s
     retry:
       max-elapsed: 32s       # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
+  auth:
+    # Static tokens for /admin/**, see ADR 0010. Off by default for local runs; the cluster turns it on.
+    # Env style: AUTH_ENABLED=true AUTH_TOKENS_0_NAME=ops AUTH_TOKENS_0_SHA256=<sha256 hex> AUTH_TOKENS_0_ROLES=admin
+    enabled: ${AUTH_ENABLED:false}
+    # Two slots (index 0 and 1); a slot whose variables are all unset is ignored.
+    tokens:
+      - name: ${AUTH_TOKENS_0_NAME:}
+        sha256: ${AUTH_TOKENS_0_SHA256:}
+        roles: ${AUTH_TOKENS_0_ROLES:}
+      - name: ${AUTH_TOKENS_1_NAME:}
+        sha256: ${AUTH_TOKENS_1_SHA256:}
+        roles: ${AUTH_TOKENS_1_ROLES:}
 
 logging:
   pattern:

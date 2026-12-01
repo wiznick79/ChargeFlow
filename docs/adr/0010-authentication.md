@@ -44,3 +44,35 @@ demonstration backend: there are no end users, only operators, dashboards and ro
   exposure list in each service's configuration stays the control for that.
 - OIDC (tokens issued and verified by an identity provider, e.g. Microsoft Entra ID) is the next step
   if per-user identity or rotation becomes necessary; the filter would be replaced, not extended.
+
+## Station authentication (OCPP security profile 1)
+
+Charging stations are not HTTP clients with bearer tokens; the OCPP-J standard for them is HTTP Basic on
+the WebSocket upgrade (security profile 1: username = station id, password = a station secret).
+
+1. **Profile 1 only.** Profiles 2 and 3 (TLS with server and client certificates) are not implemented.
+   TLS terminates at the ingress, so the Basic credentials never cross a network in clear text outside
+   the cluster; inside the cluster traffic is plain, like the rest of the platform.
+2. **Where the secrets live.** session-service owns the table `station_credential`
+   (`station_id`, `secret_sha256`, `created_at`) and publishes the hashes to the Redis hash
+   `chargeflow:station-secrets` (field = station id) on every change and at startup (an empty table
+   leaves Redis untouched, as with the card set). The gateway only reads Redis.
+3. **Issuing.** `PUT /admin/stations/{stationId}/credential` (role `admin`) generates 32 bytes from
+   `SecureRandom`, encodes them base64url without padding, stores the SHA-256 and returns the plain
+   secret once. A second call rotates: the old secret stops working immediately. The plain secret is
+   never stored or logged.
+4. **Unsalted SHA-256.** The secrets are 256-bit random values, not passwords chosen by people, so
+   there is nothing to guess or precompute and a salt or a slow hash adds nothing; the same argument as
+   for the API tokens above.
+5. **Gateway check** (`chargeflow.gateway.station-auth.enabled`, default `false`). After the existing
+   id (404) and subprotocol (400) checks, the handshake needs `Authorization: Basic ...` whose username
+   equals the station id in the URL path and whose password hashes to the stored value (compared with
+   `MessageDigest.isEqual`). Everything else, including a missing or malformed header and a station
+   without a secret, is `401` with `WWW-Authenticate: Basic realm="ocpp"`; a station without a secret
+   is deliberately not 404.
+
+Consequences: there is no rotation history or per-secret expiry (one current secret per station),
+a rotated secret takes effect on the next handshake while open connections stay up until they drop,
+and credentials are not revocable without a rotate (rotate to lock a station out; there is no delete).
+Writing the table and Redis are two steps: if Redis is down the call fails after the row was written, and
+repeating it (or restarting session-service) repairs Redis.

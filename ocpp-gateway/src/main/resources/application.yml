@@ -29,6 +29,9 @@ chargeflow:
     heartbeat-interval-seconds: 60
     dedupe-ttl: 10m
     kafka-send-timeout: 5s
+    # OCPP security profile 1 (HTTP Basic, user = station id), see ADR 0010. Off by default for local runs.
+    station-auth:
+      enabled: ${STATION_AUTH_ENABLED:false}
 
 logging:
   pattern:

@@ -11,7 +11,9 @@ import org.slf4j.LoggerFactory;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -30,6 +32,7 @@ public final class OcppClient implements StationLink {
     private final String stationId;
     private final URI uri;
     private final Duration timeout;
+    private final String authorization; // HTTP Basic header value, or null when no password is configured
     private final HttpClient http = HttpClient.newHttpClient();
     private final Map<String, CompletableFuture<OcppFrame>> pending = new ConcurrentHashMap<>();
     private final AtomicLong idCounter = new AtomicLong();
@@ -37,10 +40,13 @@ public final class OcppClient implements StationLink {
     private volatile WebSocket socket;
     private volatile boolean connected;
 
-    public OcppClient(String stationId, String gatewayUrl, Duration timeout) {
+    /** @param password the station's secret; blank means no Authorization header (no station auth) */
+    public OcppClient(String stationId, String gatewayUrl, Duration timeout, String password) {
         this.stationId = stationId;
         this.uri = URI.create(gatewayUrl.endsWith("/") ? gatewayUrl + stationId : gatewayUrl + "/" + stationId);
         this.timeout = timeout;
+        this.authorization = password == null || password.isBlank() ? null : "Basic " + Base64.getEncoder()
+                .encodeToString((stationId + ":" + password).getBytes(StandardCharsets.UTF_8));
     }
 
     @Override
@@ -51,10 +57,11 @@ public final class OcppClient implements StationLink {
     @Override
     public void connect() {
         try {
-            socket = http.newWebSocketBuilder()
-                    .subprotocols("ocpp1.6")
-                    .connectTimeout(timeout)
-                    .buildAsync(uri, new Listener())
+            var builder = http.newWebSocketBuilder().subprotocols("ocpp1.6").connectTimeout(timeout);
+            if (authorization != null) {
+                builder.header("Authorization", authorization);
+            }
+            socket = builder.buildAsync(uri, new Listener())
                     .get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             connected = true;
             log.info("{} connected to {}", stationId, uri);

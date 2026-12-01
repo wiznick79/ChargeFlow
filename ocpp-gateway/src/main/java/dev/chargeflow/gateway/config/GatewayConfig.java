@@ -5,10 +5,12 @@ import dev.chargeflow.gateway.kafka.EventPublisher;
 import dev.chargeflow.gateway.kafka.KafkaEventPublisher;
 import dev.chargeflow.gateway.ocpp.CardRegistry;
 import dev.chargeflow.gateway.ocpp.OcppRequestHandler;
+import dev.chargeflow.gateway.ocpp.StationSecretStore;
 import dev.chargeflow.gateway.ocpp.TransactionIdGenerator;
 import dev.chargeflow.gateway.redis.CardSeeder;
 import dev.chargeflow.gateway.redis.DedupeStore;
 import dev.chargeflow.gateway.redis.RedisCardRegistry;
+import dev.chargeflow.gateway.redis.RedisStationSecretStore;
 import dev.chargeflow.gateway.redis.RedisTransactionIdGenerator;
 import dev.chargeflow.gateway.ws.ConnectionRegistry;
 import dev.chargeflow.gateway.ws.GatewayMetrics;
@@ -48,6 +50,11 @@ public class GatewayConfig {
     @Bean
     CardRegistry cardRegistry(StringRedisTemplate redis) {
         return new RedisCardRegistry(redis);
+    }
+
+    @Bean
+    StationSecretStore stationSecretStore(StringRedisTemplate redis) {
+        return new RedisStationSecretStore(redis);
     }
 
     @Bean

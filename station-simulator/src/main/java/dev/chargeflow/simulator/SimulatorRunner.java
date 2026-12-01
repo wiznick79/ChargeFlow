@@ -35,7 +35,7 @@ public class SimulatorRunner implements SmartLifecycle {
         executor = Executors.newVirtualThreadPerTaskExecutor();
         for (int i = 1; i <= props.stations(); i++) {
             String id = props.stationId(i);
-            var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout());
+            var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.stationPassword());
             var station = new SimulatedStation(id, props, link, clock, baseSeed + i);
             stations.add(station);
             executor.submit(station);

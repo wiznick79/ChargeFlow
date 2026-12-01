@@ -31,7 +31,8 @@ class CardSeederTest {
     }
 
     private CardSeeder seeder(List<String> cards) {
-        var props = new GatewayProperties("CF-[0-9]{3,}", 60, Duration.ofMinutes(10), Duration.ofSeconds(5), cards);
+        var props = new GatewayProperties("CF-[0-9]{3,}", 60, Duration.ofMinutes(10), Duration.ofSeconds(5), cards,
+                new GatewayProperties.StationAuth(false));
         return new CardSeeder(redis, props, pauses::add);
     }
 
