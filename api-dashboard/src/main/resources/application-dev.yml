@@ -1,7 +1,7 @@
 # Local development defaults; they match docker-compose.yml.
 spring:
   datasource:
-    password: chargeflow
+    password: ${DB_PASSWORD:chargeflow}   # the cluster injects DB_PASSWORD (Azure: Key Vault db-password)
 
 logging:
   level:

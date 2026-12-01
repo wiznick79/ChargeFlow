@@ -1,7 +1,7 @@
 # Local development defaults; they match docker-compose.yml.
 spring:
   datasource:
-    password: chargeflow
+    password: ${DB_PASSWORD:chargeflow}   # the cluster injects DB_PASSWORD (Azure: Key Vault db-password)
   flyway:
     # db/dev seeds fictional locations for the simulator's stations CF-001..CF-003.
     locations: classpath:db/migration,classpath:db/dev

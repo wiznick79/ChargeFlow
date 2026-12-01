@@ -45,7 +45,8 @@ global:
     REDIS_PORT: "10000"
     SPRING_DATA_REDIS_SSL_ENABLED: "true"
 
-# DB_PASSWORD of every database service from the synced Secret.
+# DB_PASSWORD of every database service from the synced Secret. `chargeflow-backends` here and in the
+# x-secret-env anchors below must equal secrets.keyVault.syncedSecretName (values.yaml default).
 db:
   existingSecret: chargeflow-backends
   secretKey: db-password

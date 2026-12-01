@@ -56,6 +56,8 @@ All new values are off by default, and the default render is byte-identical to t
   annotation). The route list is fixed in the template: no catch-all `/`, no default backend, so
   `/actuator/**` (open by design, ADR 0010), Grafana and Argo CD are not reachable from outside.
   `/swagger-ui` is in the list because `/swagger-ui.html` redirects to `/swagger-ui/index.html`.
+  api-dashboard's static dashboard page is not exposed: behind the token auth it would not work (its
+  `fetch` calls send no token); use `kubectl port-forward` for it.
   Only `chargeflow` carries `cert-manager.io/cluster-issuer: letsencrypt`, so exactly one Certificate
   owns the shared Secret.
 - **Key Vault sync:** with `secrets.keyVault.enabled` the chart renders a `SecretProviderClass`
@@ -84,12 +86,25 @@ Key Vault secrets (written by Terraform / the operator)
 | `api-token-sha256` | SHA-256 hex of the operator token (roles `admin,read`) | `AUTH_TOKENS_0_SHA256` | session, api-dashboard |
 | `ocpi-token-sha256` | SHA-256 hex of the OCPI partner token (role `read`) | `AUTH_TOKENS_0_SHA256` | ocpi |
 
+`DB_PASSWORD` only works because the dev profile does not pin the password: the five database
+services' `application-dev.yml` read `spring.datasource.password: ${DB_PASSWORD:chargeflow}` (a literal
+`chargeflow` there would beat the base file's `${DB_PASSWORD:}` and silently ignore `db-password`, since
+`DB_PASSWORD` is a placeholder name, not a property name). `DevProfileDbPasswordTest` in session-service
+guards all five files. Variables named after the property (`SPRING_*`) always beat config files, so they
+cannot be pinned this way; the other placeholder names (`DB_URL`, `DB_USER`, `REDIS_HOST`, `REDIS_PORT`,
+`KAFKA_BOOTSTRAP_SERVERS`, `AUTH_*`, `STATION_AUTH_ENABLED`, `OCPI_BASE_URL`) are not set literally in any
+profile file.
+
 The Anthropic key of the optional explainer (ADR 0014) is not part of it: anomaly-service keeps reading
 the optional Secret `anthropic`, key `api-key`. The Secret `chargeflow-backends` exists only while a pod
 mounts the CSI volume; on the first rollout a container may show `CreateContainerConfigError` for a few
 seconds until the first mount has created it, then the kubelet starts it. Env variables are read at
 container start, so a rotated Key Vault secret needs a rollout restart (the `checksum/config`
-annotation covers the ConfigMap only).
+annotation covers the ConfigMap only). If the workload identity or its Key Vault access is wrong
+(client id, federation subject, missing `Key Vault Secrets User`, wrong vault or secret name), every pod
+hangs in `ContainerCreating` with `FailedMount` events: `kubectl -n chargeflow describe pod <pod>` shows
+the CSI driver's error. The synced Secret also disappears when no pod mounts the volume (for example
+everything scaled to 0), and comes back with the first pod that mounts it.
 
 ### Environment names (non-secret, `values-azure.yaml`)
 
