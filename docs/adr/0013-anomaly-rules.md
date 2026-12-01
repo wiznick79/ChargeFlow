@@ -25,7 +25,7 @@ the `SessionCompleted` event (`eventId`, `sessionId`, `stationId`, `connectorId`
    | Rule | Severity | Fires when | Threshold (default) |
    |---|---|---|---|
    | `IMPLAUSIBLE_POWER` | HIGH | `energyWh` over `startedAt..chargingEndedAt` averages above the limit | `max-power-kw` 350; `min-charging-seconds` 10 |
-   | `OVERLAPPING_CARD_USE` | HIGH | same `idTag`, different station, `[startedAt, stoppedAt]` intersects one already seen | none |
+   | `OVERLAPPING_CARD_USE` | HIGH | same `idTag`, different station, `[startedAt, stoppedAt]` intersects one already seen | `overlap-lookback` 48h |
    | `IDLE_ZERO_ENERGY` | MEDIUM | `energyWh = 0` and `startedAt..stoppedAt` longer than the threshold | `idle-zero-energy-minutes` 30 |
 
    - **`IMPLAUSIBLE_POWER`.** 350 kW is the top of what a DC fast charger delivers today; the
@@ -41,9 +41,12 @@ the `SessionCompleted` event (`eventId`, `sessionId`, `stationId`, `connectorId`
      - *When:* evaluated when a session arrives, against the `seen_session` rows of the same `idTag`
        at a different station whose interval intersects. Arrival order does not matter; the **arriving**
        session carries the finding, so the first of two overlapping sessions has none (it was clean when
-       it arrived). For symmetry the finding's `detail.otherSessions` lists every session it overlaps
-       (id, station, interval), so a reader of either row finds both. There is one finding per session
-       because of the unique key, hence a list.
+       it arrived). For symmetry the finding's `detail.otherSessions` lists the sessions it overlaps
+       (id, station, interval), earliest first, so a reader of either row finds the other side. There is
+       one finding per session because of the unique key, hence a list; it is capped at the first 10 and
+       `detail.otherSessionCount` carries the total, so a card in use everywhere cannot make a row huge.
+     - *Lookback:* only sessions that started at most `overlap-lookback` (48 h) before the arriving
+       session are read (see the blind spots).
      - *Intersection:* `a.startedAt < b.stoppedAt and b.startedAt < a.stoppedAt`. Intervals that only
        touch (one stops at the instant the other starts) do not count: a driver can swap stations
        back to back and the clocks of two stations agree to the second at best.
@@ -114,24 +117,33 @@ the `SessionCompleted` event (`eventId`, `sessionId`, `stationId`, `connectorId`
   earlier session of the pair has none (the detail on the later one names it).
 - **The card is one string.** A card shared on purpose by a fleet (several drivers, one tag) looks
   like a clone; the rule has no notion of fleets or of an allowed concurrency.
-- **The dev simulator trips the overlap rule.** `station-simulator` draws each session's card at
-  random from three cards shared by all its stations, and its simulated sessions last 8 to 18
-  minutes while a new session starts every ~11 real seconds, so the same card is regularly "at two
-  stations at once". The rule is right about the data, the data is unrealistic. The unit test
-  `NormalTrafficTest` therefore gives each station its own card for its zero-findings assertion (and
-  has a second test showing the shared-card case does fire); the dev stack will show
-  `OVERLAPPING_CARD_USE` findings until the simulator gets per-station cards.
+- **A replay under a new `eventId` re-runs the overlap check against a grown history.** It passes the
+  `processed_event` guard and meets `UNIQUE (session_id, rule)` only when it has a finding to insert, so
+  it can flag the *first* session of a pair, if the second one has been seen since. The pair then has a
+  finding on each side. This is harmless and rare (replays normally keep their `eventId`).
+- **Sessions longer than the lookback are not compared.** `OverlappingCardUse` reads only sessions
+  that started at most `chargeflow.anomaly.overlap-lookback` (default 48 h, must be positive) before the
+  arriving one, to bound the history query by the `(id_tag, started_at, stopped_at)` index. A session that
+  lasted longer than that and overlaps a later one at another station is not found. Raise the setting if
+  such sessions are plausible; the cost is a longer index range per arriving session.
+- **Normal dev traffic is clean because of how the simulator assigns cards.** Each simulated station
+  uses one fixed card for its lifetime (`id-tags[stationIndex % id-tags.size()]`), so three stations with
+  three cards never share one. Had the simulator drawn a card at random per session, the same card would
+  regularly be "at two stations at once" (sessions last 8 to 18 simulated minutes while a station starts
+  a new one every ~11 real seconds) and the rule would fire on every run. With more stations than
+  cards the simulator logs a warning and the rule can fire. `NormalTrafficTest` mirrors the assignment.
 - **Thresholds are one size for all stations.** 350 kW is right for a DC network and far too loose
   for a station that can only deliver 22 kW; there is no per-station or per-connector limit.
 
 ## Retention (out of scope)
 
-`seen_session` and `anomaly` only grow. The overlap rule needs a session only as long as another
-session of the same card can still overlap it, which in practice is days, not months, so a cleanup
-that deletes `seen_session` rows older than a few days (and, separately, `processed_event` rows older
-than the topic's retention) is safe and cheap with the existing indexes. **No job exists in this
-change**; before the service runs for long on real traffic one is needed (a scheduled
-`DELETE ... WHERE stopped_at < now() - interval '7 days'` or a partition drop). Findings are kept.
+`seen_session`, `processed_event` and `anomaly` only grow. The overlap rule only reads sessions that
+started within `overlap-lookback` (48 h) of the arriving one, so `seen_session` rows older than a few
+days are dead weight and can be deleted; `processed_event` rows are needed only as long as Kafka can
+still redeliver the event. **No job exists in this change**, and none of the existing indexes leads on
+`stopped_at` or `processed_at`, so a cleanup must be written with its own index (or by partitioning on
+time and dropping partitions), or it will scan the table; do that before the service runs for long on
+real traffic. Findings are kept.
 
 ## Consequences
 

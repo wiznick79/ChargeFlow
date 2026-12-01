@@ -196,4 +196,40 @@ class SimulatedStationTest {
         assertThat(link.of("StopTransaction")).hasSize(1);
         assertThat(link.of("MeterValues")).hasSize(2);
     }
+
+    /** Three cards, three sessions per station, so a station's card can be seen to stay the same. */
+    private static SimulatorProperties propsWithCards(int sessions, String... cards) {
+        return new SimulatorProperties(true, "ws://unused", 3, "CF-", 2, Duration.ofSeconds(5), 1,
+                Duration.ofSeconds(1), sessions, 60, Duration.ofSeconds(1), 10, 42L, List.of(cards), NO_FAILURES, "");
+    }
+
+    private static FakeLink runStation(SimulatorProperties props, int stationIndex, long seed) {
+        var link = new FakeLink("Accepted");
+        new SimulatedStation("CF-00" + (stationIndex + 1), props, link, CLOCK, seed, stationIndex, d -> { }).run();
+        return link;
+    }
+
+    private static List<String> cardsUsed(FakeLink link) {
+        return link.of("StartTransaction").stream().map(s -> s.payload().get("idTag").asText()).toList();
+    }
+
+    @Test
+    void aStationUsesTheSameCardForEverySessionAndStationsGetDifferentOnes() {
+        var props = propsWithCards(6, "CARD-001", "CARD-002", "CARD-003");
+
+        // whatever the seed: the card depends on the station, not on the random stream
+        for (long seed : new long[]{1, 2, 3}) {
+            assertThat(cardsUsed(runStation(props, 0, seed))).hasSize(6).containsOnly("CARD-001");
+            assertThat(cardsUsed(runStation(props, 1, seed))).hasSize(6).containsOnly("CARD-002");
+            assertThat(cardsUsed(runStation(props, 2, seed))).hasSize(6).containsOnly("CARD-003");
+        }
+    }
+
+    @Test
+    void stationsBeyondTheNumberOfCardsShareThemInTurn() {
+        var props = propsWithCards(2, "CARD-001", "CARD-002");
+
+        assertThat(cardsUsed(runStation(props, 2, 1))).containsOnly("CARD-001");
+        assertThat(cardsUsed(runStation(props, 3, 1))).containsOnly("CARD-002");
+    }
 }

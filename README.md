@@ -315,12 +315,15 @@ blind spots are in [ADR 0013](docs/adr/0013-anomaly-rules.md).
 | Rule | Severity | Fires when | Setting |
 |---|---|---|---|
 | `IMPLAUSIBLE_POWER` | HIGH | average power from start to the end of charging is above the limit (a window under the minimum is ignored) | `chargeflow.anomaly.max-power-kw` (350), `min-charging-seconds` (10) |
-| `OVERLAPPING_CARD_USE` | HIGH | the same card is in use at two different stations at once (touching intervals do not count) | none |
+| `OVERLAPPING_CARD_USE` | HIGH | the same card is in use at two different stations at once (touching intervals do not count) | `chargeflow.anomaly.overlap-lookback` (48h) |
 | `IDLE_ZERO_ENERGY` | MEDIUM | no energy was delivered and the session lasted longer than the threshold | `chargeflow.anomaly.idle-zero-energy-minutes` (30) |
 
 Set a threshold with the matching environment variable, for example `CHARGEFLOW_ANOMALY_MAX_POWER_KW=150`.
-With the stock dev simulator, `OVERLAPPING_CARD_USE` is reported regularly: it draws three shared
-cards at random for all its stations, so one card really is at two stations at once.
+`OVERLAPPING_CARD_USE` only compares sessions that started at most `chargeflow.anomaly.overlap-lookback`
+(48h) before the new one, and lists at most 10 overlapped sessions plus their count in the finding.
+Each simulated station uses one fixed card for its lifetime (`id-tags[stationIndex % id-tags.size()]`), so
+normal simulator traffic raises no findings; with more stations than `id-tags` the simulator logs a
+warning, because shared cards can then overlap.
 
 ```powershell
 curl "http://localhost:8084/api/anomalies?rule=OVERLAPPING_CARD_USE&size=5"
@@ -438,7 +441,8 @@ on are in [docs/performance.md](docs/performance.md).
 ./scripts/load-test.ps1 -Stations 300 -Duration 5m            # ramp 1 min, hold 5 min
 ```
 
-`load-test.ps1` scales the simulator to 0 for the run (and restores it), runs `grafana/k6:2.4.0` in
+`load-test.ps1` scales the simulator and `anomaly-service` (every k6 VU uses one card, so it would only
+report overlaps) to 0 for the run (and restores them), runs `grafana/k6:2.4.0` in
 Docker on the `kind` network against the gateway NodePort, waits until the consumers' committed
 Kafka lag is 0, port-forwards Prometheus for the test window, and writes
 `load/results/<timestamp>-<n>st.json` (k6 summary) and `.cluster.json` (SLI, consumer lag, per-pod

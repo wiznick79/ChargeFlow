@@ -37,10 +37,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * (48 times above); it always delivers energy, so IdleZeroEnergy (zero energy, over 30 min) cannot
  * fire, and its longest stay (18 min) is below 30 min anyway.
  *
- * <p>One deliberate difference: the simulator draws the card of each session at random from the three
- * shared cards, so in the dev stack the same card is regularly in use at two stations at once, which
- * OverlappingCardUse rightly reports ({@link #theStockSimulatorsSharedCardsDoTriggerOverlappingCardUse}).
- * Here every station keeps its own card, the situation of real traffic.
+ * <p>Cards: SimulatedStation gives station number {@code i} (zero-based) the card
+ * {@code id-tags[i % id-tags.size()]} for its whole lifetime, so with 3 stations and 3 cards no card is
+ * ever at two stations. The mapping below is that expression. Had stations shared cards (more stations
+ * than cards), OverlappingCardUse would report them; {@link #oneCardAtSeveralStationsIsFlagged} shows
+ * the rule fires on the same timeline then.
  */
 class NormalTrafficTest {
 
@@ -96,7 +97,7 @@ class NormalTrafficTest {
     }
 
     @Test
-    void theStockSimulatorsSharedCardsDoTriggerOverlappingCardUse() {
+    void oneCardAtSeveralStationsIsFlagged() {
         List<SessionFact> sessions = devSessions(true);
 
         var history = new Facts.InMemoryHistory();
@@ -107,8 +108,8 @@ class NormalTrafficTest {
             history.remember(session);
         }
 
-        // Not a defect of the rule: three stations, three cards drawn at random, sessions that last
-        // 8-18 simulated minutes while a station starts a new one every ~11 real seconds.
+        // Rule-level check on the same timeline: sessions last 8-18 simulated minutes while a station
+        // starts a new one every ~11 real seconds, so with a shared card they overlap across stations.
         assertThat(findings).isPositive();
     }
 
@@ -117,14 +118,15 @@ class NormalTrafficTest {
      * station every {@code REAL_SECONDS_BETWEEN_SESSIONS} of real time; a session's simulated clock
      * starts at the real clock.
      */
-    private static List<SessionFact> devSessions(boolean randomSharedCards) {
+    private static List<SessionFact> devSessions(boolean oneCardForAll) {
         Random random = new Random(SEED);
         List<SessionFact> sessions = new ArrayList<>();
         for (int i = 0; i < SESSIONS; i++) {
             int station = i % STATIONS;
             int round = i / STATIONS;
             Instant startedAt = START.plusSeconds(round * REAL_SECONDS_BETWEEN_SESSIONS + station);
-            String idTag = randomSharedCards ? ID_TAGS.get(random.nextInt(ID_TAGS.size())) : ID_TAGS.get(station);
+            // SimulatedStation: id-tags[stationIndex % id-tags.size()], fixed per station
+            String idTag = ID_TAGS.get(oneCardForAll ? 0 : station % ID_TAGS.size());
 
             int powerW = POWER_LEVELS_W[random.nextInt(POWER_LEVELS_W.length)];
             long energyWh = 0;

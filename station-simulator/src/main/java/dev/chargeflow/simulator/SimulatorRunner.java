@@ -32,11 +32,16 @@ public class SimulatorRunner implements SmartLifecycle {
         long baseSeed = props.seed() != null ? props.seed() : System.nanoTime();
         log.info("Starting {} stations against {} (seed {}{})", props.stations(), props.gatewayUrl(), baseSeed,
                 props.seed() != null ? ", deterministic" : "");
+        if (props.stations() > props.idTags().size()) {
+            log.warn("{} stations but only {} id-tags: stations share cards, so one card can be in use at two "
+                    + "stations at once and the anomaly rule OverlappingCardUse can fire", props.stations(),
+                    props.idTags().size());
+        }
         executor = Executors.newVirtualThreadPerTaskExecutor();
         for (int i = 1; i <= props.stations(); i++) {
             String id = props.stationId(i);
             var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.stationPassword());
-            var station = new SimulatedStation(id, props, link, clock, baseSeed + i);
+            var station = new SimulatedStation(id, props, link, clock, baseSeed + i, i - 1);
             stations.add(station);
             executor.submit(station);
         }

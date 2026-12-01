@@ -68,8 +68,8 @@ public class AnomalyConfig {
     }
 
     @Bean
-    SeenSessionRepository seenSessionRepository(JdbcClient jdbc) {
-        return new SeenSessionRepository(jdbc);
+    SeenSessionRepository seenSessionRepository(JdbcClient jdbc, AnomalyProperties properties) {
+        return new SeenSessionRepository(jdbc, properties.overlapLookback());
     }
 
     @Bean

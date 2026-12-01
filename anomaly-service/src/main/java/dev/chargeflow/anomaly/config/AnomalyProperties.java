@@ -11,12 +11,15 @@ import java.time.Duration;
  * @param maxPowerKw             ImplausiblePower: average power above this is a finding
  * @param idleZeroEnergyMinutes  IdleZeroEnergy: a session without energy longer than this is a finding
  * @param minChargingSeconds     ImplausiblePower: a shorter charging window is not evaluated
+ * @param overlapLookback        OverlappingCardUse: only sessions that started at most this long before the
+ *                               arriving session started are compared (bounds the history query)
  */
 @ConfigurationProperties("chargeflow.anomaly")
 public record AnomalyProperties(
         @DefaultValue("350") double maxPowerKw,
         @DefaultValue("30") long idleZeroEnergyMinutes,
         @DefaultValue("10") long minChargingSeconds,
+        @DefaultValue("48h") Duration overlapLookback,
         @DefaultValue Retry retry) {
 
     /** @param maxElapsed how long a failure that is not transient is retried before it is dead-lettered */
@@ -27,6 +30,9 @@ public record AnomalyProperties(
         if (maxPowerKw <= 0 || idleZeroEnergyMinutes < 0 || minChargingSeconds < 0) {
             throw new IllegalArgumentException(
                     "max-power-kw must be > 0, idle-zero-energy-minutes and min-charging-seconds >= 0");
+        }
+        if (overlapLookback.isZero() || overlapLookback.isNegative()) {
+            throw new IllegalArgumentException("overlap-lookback must be positive");
         }
     }
 }

@@ -41,6 +41,7 @@ chargeflow:
     max-power-kw: 350              # ImplausiblePower: average power over the charging window above this is HIGH
     idle-zero-energy-minutes: 30   # IdleZeroEnergy: no energy and longer than this is MEDIUM
     min-charging-seconds: 10       # ImplausiblePower ignores a charging window shorter than this
+    overlap-lookback: 48h          # OverlappingCardUse compares only sessions that started at most this long before (bounds the query)
     retry:
       max-elapsed: 32s             # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
 

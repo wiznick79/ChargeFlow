@@ -70,6 +70,15 @@ class ImplausiblePowerTest {
     }
 
     @Test
+    void aNegativeWindowIsNotAFinding() {
+        // charging "ended" before it started: a bad clock, not a power reading; also with a zero minimum
+        var backwards = fact("CF-001", "CARD-001", T0, T0.minusSeconds(600), T0.plusSeconds(60), 100_000);
+
+        assertThat(rule.evaluate(backwards, noHistory)).isEmpty();
+        assertThat(new ImplausiblePower(350, 0).evaluate(backwards, noHistory)).isEmpty();
+    }
+
+    @Test
     void thresholdsAreConfigurable() {
         var strict = new ImplausiblePower(10, 60);
         var session = fact("CF-001", "CARD-001", T0, T0.plusSeconds(3600), T0.plusSeconds(3600), 11_000);

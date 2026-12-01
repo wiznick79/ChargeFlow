@@ -6,7 +6,9 @@
 .DESCRIPTION
     Needs the cluster from `./scripts/kind-up.ps1 -WithObservability` (without observability only the
     k6 numbers are collected). Steps:
-    1. scales the station-simulator Deployment to 0 so only k6 drives the gateway (restored at the end)
+    1. scales the station-simulator Deployment to 0 so only k6 drives the gateway, and anomaly-service
+       too when it exists (k6 uses one card for every VU, so it would only report overlaps and load
+       the shared Postgres); both are restored at the end
     2. starts `kubectl port-forward svc/kps-prometheus` on a free local port (stopped at the end)
     3. runs grafana/k6 in Docker on the "kind" docker network against the gateway NodePort
        (ws://chargeflow-control-plane:30080/ocpp): ramp 0 -> -Stations over -Ramp, hold for -Duration
@@ -105,6 +107,7 @@ $k6Name = "chargeflow-k6-$stamp"
 $statsFile = Join-Path ([IO.Path]::GetTempPath()) "chargeflow-load-$stamp.dockerstats.jsonl"
 
 $simulatorReplicas = $null
+$anomalyReplicas = $null
 $portForward = $null
 $sampler = $null
 $k6Exit = $null
@@ -120,6 +123,19 @@ try {
         # Let the simulator's last events drain and one more 15 s scrape happen, so the window's
         # starting counter values do not include simulator traffic.
         Start-Sleep -Seconds 20
+
+        # anomaly-service reads session.completed too: k6 uses one card (CARD-001) for every VU, so it
+        # would only produce findings (noise) and extra load on the shared Postgres. Older installs
+        # without the Deployment are fine.
+        $anomalyReplicas = (Invoke-Kubectl -n $Namespace get deployment anomaly-service --ignore-not-found -o 'jsonpath={.spec.replicas}') -join ''
+        if ($anomalyReplicas -match '^\d+$') {
+            $anomalyReplicas = [int]$anomalyReplicas
+            Write-Host "==> Scaling anomaly-service from $anomalyReplicas to 0 (restored at the end)"
+            Invoke-Kubectl -n $Namespace scale deployment/anomaly-service --replicas=0 | Out-Null
+            Invoke-Kubectl -n $Namespace wait --for=delete pod -l 'app.kubernetes.io/name=anomaly-service' --timeout=90s 2>$null | Out-Null
+        } else {
+            $anomalyReplicas = $null
+        }
     }
 
     # ---- 2. Prometheus port-forward ----------------------------------------------------------------
@@ -300,6 +316,10 @@ try {
     if ($null -ne $simulatorReplicas) {
         Write-Host "==> Restoring station-simulator to $simulatorReplicas replica(s)"
         & kubectl --context $Context -n $Namespace scale deployment/station-simulator "--replicas=$simulatorReplicas" | Out-Null
+    }
+    if ($null -ne $anomalyReplicas) {
+        Write-Host "==> Restoring anomaly-service to $anomalyReplicas replica(s)"
+        & kubectl --context $Context -n $Namespace scale deployment/anomaly-service "--replicas=$anomalyReplicas" | Out-Null
     }
 }
 if ($null -eq $k6Exit) { exit 1 }

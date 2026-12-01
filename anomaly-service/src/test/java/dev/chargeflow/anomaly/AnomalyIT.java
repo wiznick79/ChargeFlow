@@ -1,6 +1,20 @@
 package dev.chargeflow.anomaly;
 
+import dev.chargeflow.anomaly.domain.AnomalyRule;
+import dev.chargeflow.anomaly.domain.Finding;
+import dev.chargeflow.anomaly.domain.OverlappingCardUse;
+import dev.chargeflow.anomaly.domain.SessionFact;
+import dev.chargeflow.anomaly.domain.SessionHistory;
+import dev.chargeflow.anomaly.persistence.AnomalyRepository;
+import dev.chargeflow.anomaly.persistence.SeenSessionRepository;
+import dev.chargeflow.anomaly.processing.AnomalyService;
 import dev.chargeflow.common.Topics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.time.Clock;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import dev.chargeflow.common.event.SessionCompleted;
 import dev.chargeflow.common.json.ChargeFlowJson;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -56,6 +70,12 @@ class AnomalyIT {
 
     @Autowired
     JdbcClient jdbc;
+    @Autowired
+    TransactionTemplate tx;
+    @Autowired
+    SeenSessionRepository seenSessions;
+    @Autowired
+    AnomalyRepository anomalyRepository;
 
     private static final Instant START = Instant.parse("2026-03-01T10:00:00Z");
     private static KafkaProducer<String, String> producer;
@@ -184,6 +204,69 @@ class AnomalyIT {
         assertThat(row.get("rule")).isEqualTo("OVERLAPPING_CARD_USE");
         assertThat(row.get("severity")).isEqualTo("HIGH");
         assertThat(row.get("detail").toString()).contains(first.toString()).contains("CF-503");
+    }
+
+    @Test
+    void twoOverlappingSessionsInspectedAtTheSameTimeGiveExactlyOneOverlapFinding() throws Exception {
+        // The service under test is built here with a rule that lingers after it has read the history, still
+        // inside the transaction: without the per-card lock both transactions read before either has
+        // written, and neither session would be flagged.
+        AnomalyRule slow = new AnomalyRule() {
+            private final AnomalyRule real = new OverlappingCardUse();
+
+            @Override
+            public String name() {
+                return real.name();
+            }
+
+            @Override
+            public List<Finding> evaluate(SessionFact fact, SessionHistory history) {
+                List<Finding> findings = real.evaluate(fact, history);
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return findings;
+            }
+        };
+        var service = new AnomalyService(tx, seenSessions, anomalyRepository, List.of(slow), Clock.systemUTC(),
+                new SimpleMeterRegistry());
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        var first = session(a, "CF-507", "CARD-507", START, START.plusSeconds(1800), START.plusSeconds(1800), 3_700);
+        var second = session(b, "CF-508", "CARD-507", START.plusSeconds(600), START.plusSeconds(2400),
+                START.plusSeconds(2400), 3_700);
+
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var futures = List.of(
+                    pool.submit(() -> { start.await(); service.inspect(first); return null; }),
+                    pool.submit(() -> { start.await(); service.inspect(second); return null; }));
+            start.countDown();
+            for (var future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+        }
+
+        assertThat(count("SELECT count(*) FROM anomaly WHERE rule = 'OVERLAPPING_CARD_USE' AND session_id IN (:p, '"
+                + b + "')", a)).isEqualTo(1);
+    }
+
+    @Test
+    void aSessionThatStartedMoreThanTheLookbackEarlierIsNotComparedAKnownBlindSpot() throws Exception {
+        UUID marathon = UUID.randomUUID();
+        UUID later = UUID.randomUUID();
+        Instant long0 = START.minus(Duration.ofDays(10));
+        // 5 days at one station (zero energy, so IDLE_ZERO_ENERGY fires, not the overlap rule)...
+        send(session(marathon, "CF-509", "CARD-509", long0, long0, long0.plus(Duration.ofDays(5)), 0));
+        awaitSeen(marathon);
+        // ...and a session 4 days into it, at another station: overlap, but beyond the 48 h lookback
+        Instant inside = long0.plus(Duration.ofDays(4));
+        send(session(later, "CF-510", "CARD-509", inside, inside.plusSeconds(600), inside.plusSeconds(600), 3_700));
+        awaitSeen(later);
+
+        assertThat(anomalies(later)).isZero();
     }
 
     @Test

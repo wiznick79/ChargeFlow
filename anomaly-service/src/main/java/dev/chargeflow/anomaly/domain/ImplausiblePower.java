@@ -33,7 +33,8 @@ public class ImplausiblePower implements AnomalyRule {
     @Override
     public List<Finding> evaluate(SessionFact fact, SessionHistory history) {
         Duration window = Duration.between(fact.startedAt(), fact.chargingEnd());
-        if (window.compareTo(Duration.ofSeconds(minChargingSeconds)) < 0 || window.isZero()) {
+        // a negative window (charging ended before the start: bad clock) says nothing about power
+        if (window.isNegative() || window.isZero() || window.compareTo(Duration.ofSeconds(minChargingSeconds)) < 0) {
             return List.of();
         }
         long millis = window.toMillis();

@@ -50,7 +50,9 @@ Postgres commit latency and listener concurrency are equal suspects for the per-
   gateway NodePort (`ws://chargeflow-control-plane:30080/ocpp`). It does not go through Docker
   Desktop's host port forwarding.
 - **No other traffic.** `load-test.ps1` scales the `station-simulator` Deployment to 0 before the
-  run, waits 20 s, and restores the previous replica count afterwards.
+  run, waits 20 s, and restores the previous replica count afterwards. It does the same for
+  `anomaly-service` when that Deployment exists: k6 uses one card for every VU, so the service would only
+  report card overlaps and add load on the shared Postgres.
 - **Drain.** After k6 ends, the script waits until both consumer groups (`session-service`,
   `billing-service`) have **committed** lag 0, read with `kafka-consumer-groups.sh --describe`
   inside `kafka-0`. It then waits 30 s for a final scrape.

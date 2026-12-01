@@ -29,6 +29,7 @@ public final class SimulatedStation implements Runnable {
     private static final Logger log = LoggerFactory.getLogger(SimulatedStation.class);
 
     private final String stationId;
+    private final String idTag; // this station's card, chosen once in the constructor
     private final SimulatorProperties props;
     private final StationLink link;
     private final Clock clock;
@@ -45,12 +46,27 @@ public final class SimulatedStation implements Runnable {
     }
 
     public SimulatedStation(String stationId, SimulatorProperties props, StationLink link, Clock clock, long seed) {
-        this(stationId, props, link, clock, seed, Thread::sleep);
+        this(stationId, props, link, clock, seed, 0, Thread::sleep);
+    }
+
+    /** @param stationIndex zero-based position of the station; it selects the station's card */
+    public SimulatedStation(String stationId, SimulatorProperties props, StationLink link, Clock clock, long seed,
+                            int stationIndex) {
+        this(stationId, props, link, clock, seed, stationIndex, Thread::sleep);
     }
 
     SimulatedStation(String stationId, SimulatorProperties props, StationLink link, Clock clock, long seed,
                      Pauser pauser) {
+        this(stationId, props, link, clock, seed, 0, pauser);
+    }
+
+    SimulatedStation(String stationId, SimulatorProperties props, StationLink link, Clock clock, long seed,
+                     int stationIndex, Pauser pauser) {
         this.stationId = stationId;
+        // One card per station, for its whole lifetime. The same card at two stations at once is what the
+        // anomaly rule OverlappingCardUse reports (ADR 0013), so cards are only shared when there are more
+        // stations than cards (SimulatorRunner warns about that).
+        this.idTag = props.idTags().get(stationIndex % props.idTags().size());
         this.props = props;
         this.link = link;
         this.clock = clock;
@@ -60,6 +76,11 @@ public final class SimulatedStation implements Runnable {
         for (int i = 0; i < meterWh.length; i++) {
             meterWh[i] = 1_000 + random.nextInt(50_000);
         }
+    }
+
+    /** The card every session of this station uses. */
+    public String idTag() {
+        return idTag;
     }
 
     public void stop() {
@@ -127,7 +148,6 @@ public final class SimulatedStation implements Runnable {
     // ---- one charging session --------------------------------------------------------------------
 
     private void runSession(int connector) {
-        String idTag = props.idTags().get(random.nextInt(props.idTags().size()));
         int powerW = EnergyModel.pickPowerW(random);
         long stepSeconds = props.messageInterval().toSeconds() * props.timeAcceleration();
         Instant simNow = now();

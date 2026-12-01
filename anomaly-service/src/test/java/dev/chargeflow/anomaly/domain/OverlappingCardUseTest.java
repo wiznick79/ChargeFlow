@@ -28,7 +28,7 @@ class OverlappingCardUseTest {
         assertThat(finding.rule()).isEqualTo("OVERLAPPING_CARD_USE");
         assertThat(finding.severity()).isEqualTo(Severity.HIGH);
         assertThat(finding.sessionId()).isEqualTo(second.sessionId());
-        assertThat(finding.detail()).containsEntry("idTag", "CARD-001");
+        assertThat(finding.detail()).containsEntry("idTag", "CARD-001").containsEntry("otherSessionCount", 1);
         // symmetry: the finding names the other session, so a reader of either row can find both
         assertThat(finding.detail().get("otherSessions")).asList().singleElement().isEqualTo(Map.of(
                 "sessionId", first.sessionId().toString(), "stationId", "CF-001",
@@ -92,6 +92,24 @@ class OverlappingCardUseTest {
 
         assertThat(rule.evaluate(arriving, history)).singleElement()
                 .satisfies(f -> assertThat(f.detail().get("otherSessions")).asList().hasSize(2));
+    }
+
+    @Test
+    void theListedOverlapsAreCappedAtTenAndTheTotalIsCounted() {
+        // 12 sessions at 12 other stations, each overlapping the arriving one; started one minute apart
+        for (int i = 0; i < 12; i++) {
+            history.remember(fact("CF-1" + i, "CARD-001", T0.plusSeconds(60L * i), T0, T0.plusSeconds(7200), 5_000));
+        }
+        var arriving = fact("CF-002", "CARD-001", T0.plusSeconds(1800), T0.plusSeconds(1800), T0.plusSeconds(3600), 5_000);
+
+        Finding finding = rule.evaluate(arriving, history).get(0);
+
+        assertThat(finding.detail()).containsEntry("otherSessionCount", 12);
+        List<?> listed = (List<?>) finding.detail().get("otherSessions");
+        assertThat(listed).hasSize(10);
+        // earliest first: the 10 listed are the stations CF-10 .. CF-19
+        assertThat(((Map<?, ?>) listed.get(0)).get("stationId")).isEqualTo("CF-10");
+        assertThat(((Map<?, ?>) listed.get(9)).get("stationId")).isEqualTo("CF-19");
     }
 
     @Test

@@ -68,7 +68,7 @@ final class ConsumerErrorHandling {
 
     /**
      * True when anything in the cause chain says "a dependency is unavailable right now": a database
-     * outage, or a Kafka send that was not acknowledged in time. {@code KafkaOutboxPublisher} wraps the
+     * outage, or a Kafka send that was not acknowledged in time. A producer failure wraps the
      * producer's {@code ExecutionException}/{@code TimeoutException} in an {@code IllegalStateException},
      * so the chain is what tells a broker outage apart from a bug.
      * An {@link SQLException} with SQLState class {@code 08} (connection exception) also counts: when

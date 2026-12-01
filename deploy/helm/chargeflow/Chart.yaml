@@ -2,7 +2,7 @@ apiVersion: v2
 name: chargeflow
 description: >-
   The seven ChargeFlow services (ocpp-gateway, station-simulator, session-service, billing-service,
-  api-dashboard, ocpi-service, anomaly-service).One Deployment, Service and ConfigMap per entry of .Values.services. Expects the
+  api-dashboard, ocpi-service, anomaly-service). One Deployment, Service and ConfigMap per entry of .Values.services. Expects the
   chargeflow-infra chart (kafka, postgres, redis) in the same namespace.
 type: application
 version: 0.1.0

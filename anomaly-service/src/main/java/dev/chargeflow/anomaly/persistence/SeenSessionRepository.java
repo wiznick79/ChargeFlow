@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -18,9 +19,12 @@ import java.util.UUID;
 public class SeenSessionRepository implements SessionHistory {
 
     private final JdbcClient jdbc;
+    private final Duration lookback;
 
-    public SeenSessionRepository(JdbcClient jdbc) {
+    /** @param lookback how long before the asked-for window a session may have started and still be returned */
+    public SeenSessionRepository(JdbcClient jdbc, Duration lookback) {
         this.jdbc = jdbc;
+        this.lookback = lookback;
     }
 
     /**
@@ -38,8 +42,10 @@ public class SeenSessionRepository implements SessionHistory {
         return jdbc.sql("""
                         SELECT session_id, event_id, station_id, id_tag, started_at, stopped_at, charging_ended_at, energy_wh
                         FROM seen_session
-                        WHERE id_tag = :idTag AND started_at <= :to AND stopped_at >= :from""")
+                        WHERE id_tag = :idTag AND started_at >= :earliestStart AND started_at <= :to
+                          AND stopped_at >= :from""")
                 .param("idTag", idTag)
+                .param("earliestStart", from.minus(lookback).atOffset(ZoneOffset.UTC))
                 .param("from", from.atOffset(ZoneOffset.UTC))
                 .param("to", to.atOffset(ZoneOffset.UTC))
                 .query(SeenSessionRepository::map).list();

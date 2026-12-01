@@ -88,10 +88,10 @@ class ConsumerErrorHandlingTest {
 
     @Test
     void kafkaPublishFailureIsTransient() {
-        // what KafkaOutboxPublisher throws when the broker does not acknowledge in time
-        var ackTimeout = new IllegalStateException("Could not publish to billing.cdr-created",
+        // what a failed Kafka send looks like when the broker does not acknowledge in time
+        var ackTimeout = new IllegalStateException("Could not publish to a topic",
                 new TimeoutException("no ack"));
-        var producerTimeout = new IllegalStateException("Could not publish to billing.cdr-created",
+        var producerTimeout = new IllegalStateException("Could not publish to a topic",
                 new ExecutionException(new org.apache.kafka.common.errors.TimeoutException("metadata")));
 
         assertThat(ConsumerErrorHandling.isTransient(new ListenerExecutionFailedException("x", ackTimeout))).isTrue();
