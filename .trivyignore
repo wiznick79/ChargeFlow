@@ -1,0 +1,9 @@
+# Trivy ignore list for the image scan (CI job "images", trivyignores in images.yml).
+# Only for findings with NO fixed version on the supported line. Fixable findings are patched in the
+# root pom.xml instead. Each entry needs a package, the reason and a review-by date.
+
+# spring-webmvc 6.2.19 (managed by Spring Boot 3.5.16, the latest 3.5.x line): Trivy lists 7.0.9 as the
+# only fixed version, which is Spring Framework 7 and needs Spring Boot 4, a major migration. No 6.2.x
+# release carries the fix. Review by 2027-01-31: bump Spring Boot / Framework or remove if 6.2.x gets a fix.
+CVE-2026-47884
+CVE-2026-47890

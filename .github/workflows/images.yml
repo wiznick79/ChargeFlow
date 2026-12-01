@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: images-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   images:
@@ -63,6 +63,7 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+          trivyignores: .trivyignore
 
       - name: Compute GHCR image name
         if: github.ref == 'refs/heads/main'
@@ -76,21 +77,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Same build again: every layer comes from the cache, so this only tags and pushes.
-      - name: Push image to GHCR
+      # Pushes the very image that was scanned above (re-tagged, not rebuilt).
+      - name: Tag and push the scanned image to GHCR
         if: github.ref == 'refs/heads/main'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/service.Dockerfile
-          build-args: |
-            MODULE=${{ matrix.module }}
-            PORT=${{ matrix.port }}
-          push: true
-          tags: |
-            ${{ env.GHCR_IMAGE }}:${{ github.sha }}
-            ${{ env.GHCR_IMAGE }}:main
-          cache-from: type=gha,scope=${{ matrix.module }}
+        run: |
+          for tag in "${GITHUB_SHA}" main; do
+            docker tag "$LOCAL_IMAGE" "$GHCR_IMAGE:$tag"
+            docker push "$GHCR_IMAGE:$tag"
+          done
 
   charts:
     name: helm charts and SLO rules
@@ -102,6 +96,7 @@ jobs:
       # helm is preinstalled on ubuntu-latest runners. `observability` is what
       # scripts/kind-up.ps1 -WithObservability passes to the app chart.
       - name: Lint charts
+        shell: bash
         run: |
           observability=(--set metrics.serviceMonitor.enabled=true --set tracing.enabled=true
             --set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json)
@@ -111,6 +106,7 @@ jobs:
 
       # The CRD schemas (ServiceMonitor, PrometheusRule) come from the datree CRDs catalog.
       - name: Validate rendered manifests with kubeconform
+        shell: bash
         run: |
           observability=(--set metrics.serviceMonitor.enabled=true --set tracing.enabled=true
             --set-file metrics.dashboard=deploy/observability/dashboards/chargeflow-slo.json)
@@ -124,6 +120,7 @@ jobs:
           helm template chargeflow deploy/helm/chargeflow "${observability[@]}" | kubeconform
 
       - name: Check and unit-test the SLO rules with promtool
+        shell: bash
         run: |
           promtool() {
             docker run --rm -v "$PWD/deploy/helm/chargeflow/files:/r" --entrypoint promtool prom/prometheus:v3.16.0 "$@"
@@ -133,7 +130,9 @@ jobs:
 
   kind-smoke:
     name: kind smoke test
-    needs: [images, charts]
+    # Not gated on `images`: a red vulnerability scan must not hide cluster regressions, and this job
+    # builds its own images with kind-up.ps1 anyway.
+    needs: [charts]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

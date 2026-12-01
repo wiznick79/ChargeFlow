@@ -319,6 +319,10 @@ docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool 
   module) and scans each with Trivy. Any fixable `HIGH` or `CRITICAL` vulnerability fails the job.
   On pushes to `main` only, the job then pushes `ghcr.io/<owner>/chargeflow-<module>:<sha>` and
   `:main`; pull requests build and scan but never log in or push. Only this job has `packages: write`.
+  The pushed image is the scanned one (re-tagged, not rebuilt). Fixable findings in the Spring Boot BOM
+  are patched by version overrides in the root `pom.xml` (Jackson, Netty, Tomcat, PostgreSQL driver,
+  lz4, snappy); the few findings with no fix on the supported line are listed in `.trivyignore`, each
+  with its reason and a review-by date.
 - **charts**: `helm lint` and `helm template | kubeconform` for both charts (the app chart also with
   the observability flags of `kind-up.ps1 -WithObservability`), then `promtool check rules` and
   `promtool test rules` on the SLO rules.
