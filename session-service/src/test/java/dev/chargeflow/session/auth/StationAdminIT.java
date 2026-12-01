@@ -121,6 +121,16 @@ class StationAdminIT {
     }
 
     @Test
+    void emptyTableLeavesAnExistingRedisHashUntouched() throws Exception {
+        jdbc.sql("DELETE FROM station_credential").update();
+        redis.opsForHash().put(RedisKeys.STATION_SECRETS, "CF-399", "a".repeat(64));
+
+        sync.run(new DefaultApplicationArguments());
+
+        assertThat(redis.opsForHash().get(RedisKeys.STATION_SECRETS, "CF-399")).isEqualTo("a".repeat(64));
+    }
+
+    @Test
     void startupSyncRebuildsTheRedisHashFromTheTable() throws Exception {
         String secret = issue("CF-303");
         redis.delete(RedisKeys.STATION_SECRETS);
