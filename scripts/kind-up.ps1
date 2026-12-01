@@ -38,6 +38,15 @@ function Assert-Command([string]$Name, [string]$Hint) {
     if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) { throw "$Name not found. $Hint" }
 }
 
+# True when nothing listens on 127.0.0.1:$Port (the address kind-config.yaml binds). A bind attempt
+# works the same with pwsh on Windows, Linux and macOS.
+function Test-PortFree([int]$Port) {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+    try { $listener.Start(); return $true }
+    catch [Net.Sockets.SocketException] { return $false }
+    finally { $listener.Stop() }
+}
+
 # Runs a native command, failing on a non-zero exit code; stderr is shown, not thrown.
 function Invoke-Native([string]$What, [scriptblock]$Command) {
     $ErrorActionPreference = 'Continue'
@@ -72,8 +81,7 @@ if ($existing -contains $cluster) {
     Write-Host "==> Reusing kind cluster '$cluster'"
 } else {
     foreach ($port in 8080, 8084) {
-        $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
-        if ($busy) { throw "Port $port is in use (compose apps profile or scripts/demo.ps1 still running?)." }
+        if (-not (Test-PortFree $port)) { throw "Port $port is in use (compose apps profile or scripts/demo.ps1 still running?)." }
     }
     Write-Host "==> Creating kind cluster '$cluster'"
     Invoke-Native 'kind create cluster' { kind create cluster --config deploy/kind/kind-config.yaml --wait 120s }
