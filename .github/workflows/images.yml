@@ -166,6 +166,10 @@ jobs:
             if git push origin HEAD:main; then
               exit 0
             fi
+            # No sleep and rebase after the last attempt: nothing would push the result.
+            if [ "$attempt" -eq 3 ]; then
+              break
+            fi
             echo "push attempt $attempt failed, rebasing onto origin/main"
             sleep $((attempt * 5))
             git pull --rebase origin main
