@@ -1,19 +1,31 @@
 name: terraform
 
-# Static checks only (plan decision 1): no Azure credentials, no `terraform plan`, no apply.
-# The same commands run locally through Docker, see deploy/terraform/README.md.
+# Static checks only (plan decision 1): no Azure credentials, no `terraform plan`, no apply, no
+# cluster. Two Terraform roots, deploy/terraform (foundation + data) and deploy/terraform/addons (Argo
+# CD), and the Argo CD app-of-apps in deploy/argocd (ADR 0016). The same commands run locally through
+# Docker, see deploy/terraform/README.md.
 
 on:
   pull_request:
     paths:
       - 'deploy/terraform/**'
+      - 'deploy/argocd/**'
+      - 'deploy/azure/**'
+      - 'deploy/helm/chargeflow/**'
       - 'scripts/terraform-policy-check.ps1'
+      - 'scripts/argocd-check.ps1'
+      - 'scripts/promote-tag.ps1'
       - '.github/workflows/terraform.yml'
   push:
     branches: [main]
     paths:
       - 'deploy/terraform/**'
+      - 'deploy/argocd/**'
+      - 'deploy/azure/**'
+      - 'deploy/helm/chargeflow/**'
       - 'scripts/terraform-policy-check.ps1'
+      - 'scripts/argocd-check.ps1'
+      - 'scripts/promote-tag.ps1'
       - '.github/workflows/terraform.yml'
 
 permissions:
@@ -59,6 +71,16 @@ jobs:
       - name: terraform validate
         run: terraform validate
 
+      # Second root (Argo CD and its root Application), applied after this one. fmt above is recursive
+      # and tflint and checkov below scan deploy/terraform recursively; only init/validate are per root.
+      - name: terraform init (addons)
+        working-directory: deploy/terraform/addons
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: terraform validate (addons)
+        working-directory: deploy/terraform/addons
+        run: terraform validate
+
       - uses: terraform-linters/setup-tflint@v6
         with:
           tflint_version: ${{ env.TFLINT_VERSION }}
@@ -77,3 +99,18 @@ jobs:
           -d deploy/terraform --framework terraform
           --config-file deploy/terraform/.checkov.yaml
           --compact --quiet
+
+  gitops:
+    name: argo cd manifests and promote-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # Root app, apps chart and ClusterIssuer chart: render, sync waves, the chargeflow Application's
+      # exact valueFiles chain rendered against the chart, kubeconform (Argo CD and cert-manager CRD
+      # schemas from the datree catalog), no credentials in deploy/argocd, and the unit checks of
+      # scripts/promote-tag.ps1 (used by the promote job in images.yml). helm and yq are preinstalled.
+      - name: Argo CD checks
+        shell: pwsh
+        run: ./scripts/argocd-check.ps1

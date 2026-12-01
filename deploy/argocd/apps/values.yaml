@@ -1,0 +1,30 @@
+# Values of the app-of-apps chart (ADR 0016). Everything per environment is empty here and the render
+# fails with a message naming it until it is set: deploy/terraform/addons passes them as the root
+# Application's helm.valuesObject, built from the Terraform outputs (never copied into git).
+
+# This repository; the chargeflow chart and the ClusterIssuer chart are read from here.
+repoURL: https://github.com/wiznick79/ChargeFlow.git
+targetRevision: main
+
+# Becomes the eight helm.parameters of the chargeflow Application (values-azure.yaml header).
+environment:
+  imageRegistry: ""        # global.imageRegistry        <- acr_login_server
+  ingressHost: ""          # ingress.host                <- addons: <dns_label>.<location>.cloudapp.azure.com
+  keyVault:
+    name: ""               # secrets.keyVault.name       <- key_vault_name
+    tenantId: ""           # secrets.keyVault.tenantId   <- tenant_id
+    clientId: ""           # secrets.keyVault.clientId   <- workload_identity_client_id
+  postgresHost: ""         # azure.postgresHost          <- postgres_fqdn
+  redisHost: ""            # azure.redisHost             <- redis_host
+  eventHubsNamespace: ""   # azure.eventHubsNamespace    <- eventhubs_namespace
+
+# Let's Encrypt account of the ClusterIssuer `letsencrypt`. email comes from the addons variable
+# acme_email. server: staging (default; untrusted certificates, generous rate limits) or production
+# (trusted; strict rate limits). Switch only after staging issued a certificate (ADR 0016).
+acme:
+  email: ""
+  server: staging
+
+certManager:
+  # https://charts.jetstack.io, checked 2026-12-01 (latest stable cert-manager v1.21.3).
+  version: v1.21.3

@@ -1,0 +1,28 @@
+# Wave -1: ClusterIssuer `letsencrypt` (the chart's Ingress asks for it with
+# cert-manager.io/cluster-issuer). Its CRD comes from wave -2.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-issuer
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: deploy/argocd/charts/cluster-issuer
+    helm:
+      valuesObject:
+        email: {{ required "acme.email is required (deploy/terraform/addons variable acme_email)" .Values.acme.email | quote }}
+        server: {{ .Values.acme.server | quote }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

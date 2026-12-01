@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Nothing here is secret, but the email is personal:
+# keep it out of git.
+# state_storage_account_name = "<account printed by scripts/azure-bootstrap.ps1>"
+# acme_email                 = "<your email for Let's Encrypt notices>"
+# acme_server                = "staging"   # production once staging issued a certificate (ADR 0016)
+# dns_label                  = null        # default chargeflow-<name_suffix>

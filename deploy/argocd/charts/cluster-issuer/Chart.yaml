@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cluster-issuer
+description: ClusterIssuer letsencrypt (ACME HTTP-01 on the AKS web application routing ingress class) for ChargeFlow on AKS (ADR 0016).
+type: application
+version: 0.1.0

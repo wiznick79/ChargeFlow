@@ -1,0 +1,59 @@
+# Wave 0: the ChargeFlow chart on the Azure values (ADR 0015) after cert-manager and the issuer.
+# valueFiles are relative to the chart path: values-azure.yaml, then deploy/azure/image-tag.yaml (the
+# tag the CI promote job commits). The eight per-environment values come in as parameters from the
+# root app's values (Terraform outputs), so none of them is in git.
+{{- $env := .Values.environment }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: chargeflow
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: deploy/helm/chargeflow
+    helm:
+      releaseName: chargeflow
+      valueFiles:
+        - values-azure.yaml
+        - ../../azure/image-tag.yaml
+      parameters:
+        - name: global.imageRegistry
+          value: {{ required "environment.imageRegistry is required (Terraform output acr_login_server)" $env.imageRegistry | quote }}
+          forceString: true
+        - name: ingress.host
+          value: {{ required "environment.ingressHost is required (addons output ingress_host)" $env.ingressHost | quote }}
+          forceString: true
+        - name: secrets.keyVault.name
+          value: {{ required "environment.keyVault.name is required (Terraform output key_vault_name)" $env.keyVault.name | quote }}
+          forceString: true
+        - name: secrets.keyVault.tenantId
+          value: {{ required "environment.keyVault.tenantId is required (Terraform output tenant_id)" $env.keyVault.tenantId | quote }}
+          forceString: true
+        - name: secrets.keyVault.clientId
+          value: {{ required "environment.keyVault.clientId is required (Terraform output workload_identity_client_id)" $env.keyVault.clientId | quote }}
+          forceString: true
+        - name: azure.postgresHost
+          value: {{ required "environment.postgresHost is required (Terraform output postgres_fqdn)" $env.postgresHost | quote }}
+          forceString: true
+        - name: azure.redisHost
+          value: {{ required "environment.redisHost is required (Terraform output redis_host)" $env.redisHost | quote }}
+          forceString: true
+        - name: azure.eventHubsNamespace
+          value: {{ required "environment.eventHubsNamespace is required (Terraform output eventhubs_namespace)" $env.eventHubsNamespace | quote }}
+          forceString: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: chargeflow
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

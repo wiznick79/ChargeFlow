@@ -1,0 +1,23 @@
+{{- $servers := dict "staging" "https://acme-staging-v02.api.letsencrypt.org/directory" "production" "https://acme-v02.api.letsencrypt.org/directory" }}
+{{- $url := get $servers (toString .Values.server) }}
+{{- if not $url }}
+{{- fail (printf "server must be staging or production (got %q)" (toString .Values.server)) }}
+{{- end }}
+# Let's Encrypt over ACME HTTP-01: the solver's temporary Ingress uses the class of the AKS web
+# application routing add-on, which serves the public host on port 80.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: {{ $url }}
+    email: {{ required "email is required (deploy/terraform/addons variable acme_email)" .Values.email | quote }}
+    # One ACME account key per server, so switching staging <-> production registers a fresh account
+    # instead of reusing a key registered with the other directory.
+    privateKeySecretRef:
+      name: letsencrypt-{{ .Values.server }}-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: webapprouting.kubernetes.azure.com

@@ -1,7 +1,7 @@
 # ChargeFlow on Azure: the foundation (Task 8: network, AKS, ACR, Key Vault and the two federated
 # identities) and the data services (Task 9, data.tf: Postgres, Managed Redis, Event Hubs on the
-# subnets and private DNS zones of module.network). Argo CD and cert-manager live in the separate
-# `addons` root (Task 10), applied after this one. See README.md and ADR 0015.
+# subnets and private DNS zones of module.network). Argo CD lives in the separate `addons` root
+# (Task 10), applied after this one; cert-manager is synced by Argo CD. See README.md, ADR 0015 and 0016.
 
 data "azurerm_client_config" "current" {}
 

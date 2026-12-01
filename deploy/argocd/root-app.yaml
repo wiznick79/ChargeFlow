@@ -1,0 +1,28 @@
+# Root of the app-of-apps (ADR 0016). Argo CD renders the Helm chart in deploy/argocd/apps, which
+# yields the Applications cert-manager (wave -2), cluster-issuer (wave -1) and chargeflow (wave 0).
+#
+# This file is NOT applied by hand and carries no environment values. deploy/terraform/addons reads it,
+# adds spec.source.helm.valuesObject (the eight per-environment values from the Terraform outputs of
+# deploy/terraform and the ACME settings of the addons root) and installs it through the argocd-apps
+# chart. Editing it here changes the root app on the next `terraform apply` of the addons root.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: chargeflow-root
+  namespace: argocd
+  # No resources-finalizer: deleting the root app (addons destroy) leaves the child Applications and the
+  # workloads running instead of cascading through cert-manager and the app (ADR 0016, "Destroy").
+spec:
+  project: default
+  source:
+    # Public repository: Argo CD needs no repository credentials (ADR 0016).
+    repoURL: https://github.com/wiznick79/ChargeFlow.git
+    targetRevision: main
+    path: deploy/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

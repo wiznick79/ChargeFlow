@@ -1,0 +1,5 @@
+# Set by the cluster-issuer Application (deploy/argocd/apps) from the root app's acme values, which come
+# from the deploy/terraform/addons variables acme_email and acme_server. No email is committed.
+email: ""
+# staging | production (ADR 0016: start on staging, switch once a staging certificate was issued).
+server: staging

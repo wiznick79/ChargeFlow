@@ -1,11 +1,17 @@
 name: Images and cluster
 
-# Container images (build, scan, push), Helm charts and the kind smoke test. The Java build and tests
-# live in ci.yml; the job names here (images, charts, kind-smoke) do not collide with its `build`.
+# Container images (build, scan, push to GHCR and, once Azure exists, ACR), the image tag promotion
+# for Argo CD (ADR 0016), Helm charts and the kind smoke test. The Java build and tests live in ci.yml;
+# the job names here (images, promote, charts, kind-smoke) do not collide with its `build`.
 
 on:
   push:
     branches: [main]
+    # A push that only changes the promoted tag (the promote job's own commit) builds nothing new.
+    # Second guard next to `[skip ci]` in that commit message and the fact that pushes made with
+    # GITHUB_TOKEN never start workflows (ADR 0016).
+    paths-ignore:
+      - 'deploy/azure/image-tag.yaml'
   pull_request:
 
 permissions:
@@ -20,11 +26,14 @@ jobs:
     name: image ${{ matrix.module }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Only this job may write packages, and the push steps below run on main only. A pull request
-    # (including one from a fork) builds and scans but never logs in to GHCR or pushes.
+    # Only this job may write packages or request an OIDC token, and the push steps below run on main
+    # only. A pull request (including one from a fork) builds and scans but never logs in to GHCR or
+    # Azure or pushes. The Azure identity trusts only refs/heads/main of this repository (Terraform
+    # foundation, modules/identity).
     permissions:
       contents: read
       packages: write
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -87,6 +96,82 @@ jobs:
             docker tag "$LOCAL_IMAGE" "$GHCR_IMAGE:$tag"
             docker push "$GHCR_IMAGE:$tag"
           done
+
+      # ACR (ADR 0016): only once the Azure side exists, i.e. the repository variables are set from the
+      # Terraform outputs (AZURE_CLIENT_ID = github_oidc_client_id, AZURE_TENANT_ID = tenant_id,
+      # AZURE_SUBSCRIPTION_ID = subscription_id, ACR_LOGIN_SERVER = acr_login_server). Variables, not
+      # secrets: none of them is a credential. OIDC, no client secret; the identity has AcrPush only.
+      - name: Log in to Azure (OIDC)
+        if: github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # `az acr login` turns the OIDC session into a docker login for the registry (Entra token, no
+      # admin user). Pushes the very image that was scanned above, tagged with the full commit SHA:
+      # the tag the promote job writes into deploy/azure/image-tag.yaml.
+      - name: Tag and push the scanned image to ACR
+        if: github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
+        env:
+          ACR_LOGIN_SERVER: ${{ vars.ACR_LOGIN_SERVER }}
+        run: |
+          : "${ACR_LOGIN_SERVER:?repository variable ACR_LOGIN_SERVER is not set (Terraform output acr_login_server)}"
+          az acr login --name "${ACR_LOGIN_SERVER%%.*}"
+          acr_image="$ACR_LOGIN_SERVER/chargeflow-${{ matrix.module }}:${GITHUB_SHA}"
+          docker tag "$LOCAL_IMAGE" "$acr_image"
+          docker push "$acr_image"
+
+  # Promotion (ADR 0016): after every image of this commit is in ACR, commit its SHA to
+  # deploy/azure/image-tag.yaml; Argo CD picks the commit up from main and rolls the chart. CI never
+  # talks to the cluster. Skipped until the Azure variables exist, and never on pull requests.
+  promote:
+    name: promote image tag
+    needs: [images]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
+      && !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: promote
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Write the image tag
+        shell: pwsh
+        run: ./scripts/promote-tag.ps1 -Sha $env:GITHUB_SHA
+
+      # `[skip ci]` keeps this commit from starting workflows; GITHUB_TOKEN pushes do not start them
+      # anyway, and images.yml ignores pushes that only touch image-tag.yaml. Retries a push that lost
+      # a race with another push to main by rebasing onto it (3 attempts).
+      - name: Commit and push to main
+        run: |
+          if git diff --quiet -- deploy/azure/image-tag.yaml; then
+            echo "image-tag.yaml already at ${GITHUB_SHA}, nothing to promote"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add deploy/azure/image-tag.yaml
+          git commit -m "chore(deploy): promote ${GITHUB_SHA::7} [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "push attempt $attempt failed, rebasing onto origin/main"
+            sleep $((attempt * 5))
+            git pull --rebase origin main
+          done
+          echo "could not push the promotion after 3 attempts" >&2
+          exit 1
 
   charts:
     name: helm charts and SLO rules

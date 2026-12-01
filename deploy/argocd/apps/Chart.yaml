@@ -1,0 +1,5 @@
+apiVersion: v2
+name: chargeflow-apps
+description: App-of-apps for ChargeFlow on AKS (ADR 0016) - the Argo CD Applications cert-manager, cluster-issuer and chargeflow.
+type: application
+version: 0.1.0

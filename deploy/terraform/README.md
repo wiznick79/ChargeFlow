@@ -3,7 +3,8 @@
 Terraform for ChargeFlow on Azure (plan Phase 3, ADR 0015). This root creates the foundation (Task 8:
 network, AKS, ACR, Key Vault, the two federated identities) and the data services (Task 9, `data.tf`:
 PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the five Key Vault secrets).
-Argo CD and cert-manager live in a separate `addons` root (Task 10) applied after the cluster exists.
+Argo CD lives in a separate root, [`addons/`](#addons-root-argo-cd) (Task 10, ADR 0016), applied after
+this one; Argo CD then syncs cert-manager, the ClusterIssuer and the chart from `deploy/argocd`.
 The full runbook will be `docs/azure.md` (Task 11).
 
 Nothing here has been applied by an agent: CI and agents only run the static checks below.
@@ -121,15 +122,16 @@ SKU and the Event Hubs throughput units; storage and private endpoints are small
 
 None is secret: no output, in the root or in any module, carries a password, key or connection string
 (those go straight into Key Vault inside the modules). The chart's Azure values
-(`deploy/helm/chargeflow/values-azure.yaml`) and the GitHub variables take them as follows:
+(`deploy/helm/chargeflow/values-azure.yaml`) get them through the addons root, which reads them from this
+root's state (nobody copies them); the GitHub repository variables are set by hand from them:
 
 | Output | Used as |
 |---|---|
-| `acr_login_server` | `global.imageRegistry` |
+| `acr_login_server` | `global.imageRegistry`; GitHub variable `ACR_LOGIN_SERVER` |
 | `key_vault_name` | `secrets.keyVault.name` |
 | `tenant_id` | `secrets.keyVault.tenantId`; GitHub variable `AZURE_TENANT_ID` |
 | `workload_identity_client_id` | `secrets.keyVault.clientId` |
-| `github_oidc_client_id` | GitHub variable `AZURE_CLIENT_ID` (Task 10) |
+| `github_oidc_client_id` | GitHub variable `AZURE_CLIENT_ID` (images.yml ACR push and promote) |
 | `subscription_id` | GitHub variable `AZURE_SUBSCRIPTION_ID` |
 | `aks_name`, `resource_group` | `az aks get-credentials -g <resource_group> -n <aks_name>` |
 | `acr_name`, `aks_oidc_issuer_url`, `key_vault_id`, `location`, `name_suffix` | Task 9/10 and diagnostics |
@@ -179,9 +181,17 @@ hashes never enter it (see Operator secrets).
    with its event hubs, then their private endpoints; the Key Vault secrets last, after
    `time_sleep.key_vault_rbac`. Managed Redis alone can take up to ~45 minutes (the provider's create
    timeout).
-4. Set the two operator secrets (`api-token-sha256`, `ocpi-token-sha256`, see Operator secrets).
-5. Task 10 `addons` root, chart values from the outputs. The end-to-end runbook is `docs/azure.md`
-   (Task 11).
+4. Set the two operator secrets (`api-token-sha256`, `ocpi-token-sha256`, see Operator secrets)
+   **before** step 5: Argo CD syncs the chart right after the addons apply, and its pods hang in
+   `ContainerCreating` until both secrets exist.
+5. `addons` root: `terraform init` with the same flags but `key=chargeflow-addons.tfstate`, then
+   `terraform apply` in `deploy/terraform/addons` (see [Addons root](#addons-root-argo-cd)).
+6. GitHub repository **variables** (Settings > Secrets and variables > Actions > Variables; not
+   secrets) from this root's outputs: `AZURE_CLIENT_ID` = `github_oidc_client_id`, `AZURE_TENANT_ID` =
+   `tenant_id`, `AZURE_SUBSCRIPTION_ID` = `subscription_id`, `ACR_LOGIN_SERVER` = `acr_login_server`.
+   The next push to `main` pushes the images to ACR and promotes their tag; until then the chart's pods
+   show `ImagePullBackOff` on the placeholder tag `bootstrap`.
+   The end-to-end runbook is `docs/azure.md` (Task 11).
 
 **Key Vault RBAC propagation.** A role assignment can take several minutes to become effective, and a
 secret write right after `Key Vault Secrets Officer` was granted fails with 403 in the meantime.
@@ -210,9 +220,78 @@ wait a minute and re-run `terraform apply`.
 - Likewise `nslookup <redis_host>` (`privatelink.redis.azure.net`, private address) and
   `nslookup <postgres_fqdn>` (the `<prefix>.private.postgres.database.azure.com` zone).
 
+## Addons root (Argo CD)
+
+`deploy/terraform/addons` (ADR 0016) is applied after this root, against the cluster it created. It
+installs:
+
+| Resource | What |
+|---|---|
+| `helm_release.argocd` | chart `argo-cd` 10.20.2 (Argo CD v3.6.3) in namespace `argocd`, all Services `ClusterIP`, no Dex, no notifications, Application health check restored for the app-of-apps sync waves |
+| `helm_release.root_app` | chart `argocd-apps` 2.0.10: the Application `chargeflow-root` from `deploy/argocd/root-app.yaml` plus the environment values (below) |
+| `kubernetes_manifest.default_ingress_controller` | imported `NginxIngressController` `default` of the web application routing add-on: DNS label annotation on its load balancer IP, so the public host is `<dns_label>.<location>.cloudapp.azure.com` |
+
+Argo CD then syncs, from `deploy/argocd/apps`, cert-manager (wave -2), the ClusterIssuer `letsencrypt`
+(wave -1) and the chart (wave 0).
+
+**Environment values.** The root reads this root's outputs with `terraform_remote_state` (azurerm
+backend, Entra ID auth) and passes `acr_login_server`, `key_vault_name`, `tenant_id`,
+`workload_identity_client_id`, `postgres_fqdn`, `redis_host`, `eventhubs_namespace` and the computed
+`ingress_host` to the root Application as Helm values; they end up as the chargeflow Application's
+parameters. Nothing is copied into git or tfvars by hand.
+
+**Providers.** helm 3.3.0 and kubernetes 3.6.0 are configured from `data.azurerm_kubernetes_cluster`
+(the cluster's own `kube_config`; local accounts, ADR 0015), which is why this is a separate root: the
+cluster must exist when they are configured at plan time. The addons state therefore contains the
+cluster's client certificate and key and lives in the same private state account.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `state_storage_account_name` | (required) | the account printed by `scripts/azure-bootstrap.ps1` |
+| `state_container_name`, `foundation_state_key` | `tfstate`, `chargeflow.tfstate` | where this root's state is |
+| `acme_email` | (required) | Let's Encrypt contact; personal, so only in the git-ignored `terraform.tfvars` or `TF_VAR_acme_email` |
+| `acme_server` | `staging` | `production` only after staging issued a certificate (ADR 0016: rate limits; then delete Secret `chargeflow/chargeflow-tls` to reissue) |
+| `dns_label` | `null` = `chargeflow-<name_suffix>` | public host `<dns_label>.<location>.cloudapp.azure.com` |
+| `argocd_chart_version`, `argocd_apps_chart_version` | `10.20.2`, `2.0.10` | checked 2026-12-01 |
+
+Outputs: `ingress_host` (the public host, also `azure-smoke.ps1 -Host`), `dns_label`, `acme_server`,
+`argocd_namespace`, `argocd_port_forward`. None is secret.
+
+```powershell
+terraform -chdir=deploy/terraform/addons init `
+  '-backend-config=storage_account_name=<account>' '-backend-config=container_name=tfstate' `
+  '-backend-config=key=chargeflow-addons.tfstate' '-backend-config=use_azuread_auth=true' `
+  '-backend-config=tenant_id=<tenant-id>'
+$env:TF_VAR_acme_email = '<your email>'
+terraform -chdir=deploy/terraform/addons apply -var 'state_storage_account_name=<account>'
+```
+
+The web application routing add-on creates the `NginxIngressController` `default` shortly after the
+cluster; if the addons plan fails to import it, wait a minute (`kubectl get nginxingresscontroller`) and
+re-run.
+
+### Argo CD access
+
+Not exposed publicly. `kubectl -n argocd port-forward svc/argocd-server 8080:443`, then
+`https://localhost:8080` (self-signed certificate). User `admin`; the initial password is generated by
+Argo CD into the Secret `argocd/argocd-initial-admin-secret` and never read by Terraform:
+
+```powershell
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}'   # base64
+```
+
+Change it after the first login (`argocd account update-password`) and delete that Secret. The repository
+is public, so Argo CD needs no repository credentials; for a private fork the operator creates a
+repository Secret with `kubectl`/`argocd repo add` (never a Terraform variable or a file in git).
+
 ## Destroy
 
-`terraform destroy` removes everything this root created, but:
+`terraform destroy` of the **addons** root removes the root Application (without cascading: the child
+apps and workloads stay) and Argo CD, and deletes the imported `NginxIngressController` `default` (the
+add-on is expected to recreate it without the DNS label; unverified). Destroy this root to remove the
+cluster with everything on it.
+
+`terraform destroy` of this root removes everything it created, but:
 
 - with `key_vault_purge_protection_enabled = true` (default) the vault is only **soft-deleted** and
   its name stays taken for `key_vault_soft_delete_retention_days` (7). It cannot be purged early.
@@ -241,12 +320,19 @@ $tf = 'hashicorp/terraform:1.17.2'
 docker run --rm -v "${PWD}:/repo" -w /repo/deploy/terraform $tf fmt -check -recursive
 docker run --rm -v "${PWD}:/repo" -w /repo/deploy/terraform $tf init -backend=false -input=false -lockfile=readonly
 docker run --rm -v "${PWD}:/repo" -w /repo/deploy/terraform $tf validate
+docker run --rm -v "${PWD}:/repo" -w /repo/deploy/terraform/addons $tf init -backend=false -input=false -lockfile=readonly
+docker run --rm -v "${PWD}:/repo" -w /repo/deploy/terraform/addons $tf validate
 docker run --rm -v "${PWD}:/repo" -w /repo/deploy/terraform --entrypoint sh ghcr.io/terraform-linters/tflint:v0.66.0 `
   -c 'tflint --init --config "$PWD/.tflint.hcl" && tflint --recursive --config "$PWD/.tflint.hcl"'
 docker run --rm -v "${PWD}:/repo" -w /repo bridgecrew/checkov:3.4.12 -d deploy/terraform --framework terraform `
   --config-file deploy/terraform/.checkov.yaml
 pwsh scripts/terraform-policy-check.ps1
+pwsh scripts/argocd-check.ps1   # deploy/argocd + scripts/promote-tag.ps1 (job `gitops`)
 ```
+
+tflint and checkov scan the addons root too (both run recursively over `deploy/terraform`). checkov has
+no policies for `helm_release`, `kubernetes_manifest` or the data sources there, so it reports nothing
+for it and nothing is skipped.
 
 `scripts/terraform-policy-check.ps1` scans `modules/{postgres,redis,eventhubs}` and the root-level
 `.tf` files and fails if a module is missing, if any resource sets public network access to anything but
@@ -260,6 +346,8 @@ checks a copy.
 `.terraform.lock.hcl` is committed (azurerm 4.81.0, random 3.9.1, time 0.14.2, hashes for linux_amd64,
 windows_amd64 and darwin_arm64). After changing a provider version, regenerate it with
 `terraform providers lock -platform=linux_amd64 -platform=windows_amd64 -platform=darwin_arm64`.
+`addons/.terraform.lock.hcl` is committed the same way (azurerm 4.81.0, helm 3.3.0, kubernetes 3.6.0,
+same three platforms).
 
 ## Known deviations
 
