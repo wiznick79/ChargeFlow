@@ -1,0 +1,507 @@
+# Running ChargeFlow on Azure: the runbook
+
+> **Nothing in this runbook has been executed against Azure.** Every command below was written from
+> the Terraform, Argo CD and Helm code in this repository and checked statically (terraform fmt,
+> validate, tflint, checkov, helm template, kubeconform, actionlint, the repository's check scripts).
+> No `terraform plan`/`apply`, `az` or `kubectl` command has been run against a real subscription or
+> cluster. The first person to follow it fills in [Results of the first real apply](#results-of-the-first-real-apply).
+
+This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
+Argo CD, the first image promotion, a station and a card, TLS, and the smoke test. The reference
+material it builds on is [deploy/terraform/README.md](../deploy/terraform/README.md) (resources,
+variables, outputs, destroy), [ADR 0015](adr/0015-azure-target.md) (Azure services, chart values,
+secrets) and [ADR 0016](adr/0016-gitops-argocd.md) (Argo CD, promotion, ACME).
+
+Commands are PowerShell 7 from the repository root. `<...>` are values you fill in, mostly Terraform
+outputs.
+
+## What gets built
+
+```
+GitHub Actions (push to main) --OIDC--> ACR  <--AcrPull-- AKS kubelet
+        | promote commit (deploy/azure/image-tag.yaml)
+        v
+      git main  <--polls--  Argo CD (AKS, namespace argocd)
+                              -> cert-manager -> ClusterIssuer letsencrypt -> chart chargeflow
+Internet --443/80--> web application routing NGINX (AKS) --> /ocpp /api /ocpi /admin
+AKS pods --private endpoints / VNet--> Postgres Flexible, Managed Redis, Event Hubs (Kafka)
+AKS pods --workload identity + CSI--> Key Vault (5 secrets) -> Secret chargeflow-backends
+```
+
+The diagram with every component is in [architecture.md](architecture.md#deployment-on-azure).
+
+## 0. Prerequisites
+
+| What | Why |
+|---|---|
+| An Azure subscription you may spend money in | Everything is pay-as-you-go; see [Cost](#cost) |
+| Role **Owner** on the subscription, or **Contributor + User Access Administrator** (or Contributor + Role Based Access Control Administrator) | Terraform creates role assignments: `Network Contributor` (AKS control-plane identity on the AKS subnet), `AcrPull` (kubelet), `AcrPush` (GitHub identity), `Key Vault Secrets Officer` (you), `Key Vault Secrets User` (workload identity); `azure-bootstrap.ps1` assigns you `Storage Blob Data Contributor` on the state account. Contributor alone cannot write role assignments |
+| Permission to create user-assigned managed identities with federated credentials | `modules/identity` (covered by Contributor) |
+| az CLI, logged in | `az login`; nothing here logs in for you |
+| Terraform **1.17.x** (validated with 1.17.2; `required_version = "~> 1.17"`) | Both roots; the provider lock files pin azurerm 4.81.0, random 3.9.1, time 0.14.2, helm 3.3.0, kubernetes 3.6.0 |
+| PowerShell 7.2+ | the scripts |
+| kubectl | diagnostics (Docker Desktop ships one; `az aks install-cli` also works) |
+| Docker | `scripts/azure-smoke.ps1` runs k6 in a container |
+| Admin rights on the GitHub repository | repository variables, OIDC subject check, branch protection decision |
+| Quota: **4 vCPUs of the DSv5 family** in the region (two `Standard_D2s_v5` nodes), plus room for one more node during a node image upgrade (`max_surge = 1`) | AKS creation fails with a quota error otherwise; see the check below |
+
+Region: the default `location` is `westeurope`. Every check below assumes that; set `location` in
+`deploy/terraform/terraform.tfvars` (git-ignored, copy from `terraform.tfvars.example`) before the
+first apply if you choose another one. It cannot be changed later without recreating everything.
+
+Checks before spending anything (run them yourself):
+
+```powershell
+az login
+az account set --subscription '<subscription-id>'
+az account show --query '{subscription:id, tenant:tenantId, user:user.name}' -o table
+
+# DSv5 vCPU quota in the region (need >= 4 free, 6 to allow a surge node)
+az vm list-usage --location westeurope --query "[?contains(name.value, 'DSv5')]" -o table
+```
+
+Managed Redis `Balanced_B0` with high availability and AOF must be offered in the region. This runbook
+knows no CLI query for that; check Microsoft's Azure Managed Redis region availability page, or let the
+first apply tell you (the error names the SKU). If `Balanced_B0`
+with HA and AOF is not offered, pick another region or a larger SKU (`redis_sku_name`).
+
+GitHub OIDC subject: the federated credential trusts exactly
+`repo:<owner>/<repo>:ref:refs/heads/main` (`github_repository` variable, default `wiznick79/ChargeFlow`).
+If the repository (or its organisation) customised the OIDC subject claim template, that subject never
+matches and the ACR login in `images.yml` fails with `AADSTS70021`. Check:
+
+```powershell
+gh api repos/<owner>/<repo>/actions/oidc/customization/sub    # expect {"use_default":true}
+```
+
+If it is customised, either reset it to the default or change `local.github_subject` in
+`deploy/terraform/main.tf` to the customised form before the first apply.
+
+## 1. State storage
+
+```powershell
+$env:ARM_SUBSCRIPTION_ID = '<subscription-id>'
+pwsh scripts/azure-bootstrap.ps1 -DryRun        # prints the az commands, runs none
+pwsh scripts/azure-bootstrap.ps1                # creates <prefix>-tfstate-rg, the account, container tfstate
+```
+
+It prints the account name and the `terraform init` flags. Keep the account name: both roots use it.
+It creates, in resource group `chargeflow-tfstate-rg`: a StorageV2 account with HTTPS only, TLS 1.2,
+no public blob access, shared-key access off, versioning and 30 days of soft delete, the container
+`tfstate`, and your `Storage Blob Data Contributor` assignment (the container creation is retried while
+that propagates).
+
+## 2. Foundation and data services (`deploy/terraform`)
+
+```powershell
+terraform -chdir=deploy/terraform init `
+  '-backend-config=storage_account_name=<account>' '-backend-config=container_name=tfstate' `
+  '-backend-config=key=chargeflow.tfstate' '-backend-config=use_azuread_auth=true' `
+  '-backend-config=tenant_id=<tenant-id>'
+terraform -chdir=deploy/terraform plan -out tfplan
+terraform -chdir=deploy/terraform apply tfplan
+```
+
+Recommended in `terraform.tfvars`: `aks_authorized_ip_ranges = ["<your public IP>/32"]` (otherwise
+the API server is open to the internet, authentication still required). For a throwaway environment
+also `key_vault_purge_protection_enabled = false` (see [Teardown](#teardown); it cannot be turned off
+later).
+
+What to expect: several dozen resources in `chargeflow-rg` (network, private DNS zones, AKS, ACR, Key Vault,
+identities, Postgres, Managed Redis, Event Hubs with six event hubs, two private endpoints, three Key
+Vault secrets). **Durations are unknown** (never run); the azurerm provider allows up to about 45
+minutes for Managed Redis alone, and AKS and Postgres take several minutes each. A run of 30 to 60
+minutes would not be surprising.
+
+Known first-apply failures and what to do:
+
+| Error | Cause | Action |
+|---|---|---|
+| `403` / `Forbidden` writing `db-password`, `redis-key` or `kafka-jaas` | Your `Key Vault Secrets Officer` assignment had not propagated within the built-in 120 s wait (`time_sleep.key_vault_rbac`) | wait a few minutes, `terraform apply` again; nothing to repair |
+| `LinkedAuthorizationFailed` on the AKS cluster | the control-plane identity's `Network Contributor` on the subnet had not propagated | wait a minute, `terraform apply` again |
+| `QuotaExceeded` / `OperationNotAllowed` mentioning cores | DSv5 quota | raise the quota (portal, Quotas) or choose `node_vm_size`/`location` |
+| SKU not available for Managed Redis | region | another region or `redis_sku_name` |
+| `MissingSubscriptionRegistration` | a resource provider is not registered | `az provider register --namespace <Microsoft.X>` then apply again |
+
+Then:
+
+```powershell
+terraform -chdir=deploy/terraform output
+az aks get-credentials -g (terraform -chdir=deploy/terraform output -raw resource_group) `
+  -n (terraform -chdir=deploy/terraform output -raw aks_name)
+kubectl get nodes
+```
+
+## 3. GitHub repository variables
+
+Settings > Secrets and variables > Actions > **Variables** (not secrets: none is a credential). The
+names are exactly the ones `.github/workflows/images.yml` reads:
+
+| Variable | Terraform output (`deploy/terraform`) |
+|---|---|
+| `AZURE_CLIENT_ID` | `github_oidc_client_id` |
+| `AZURE_TENANT_ID` | `tenant_id` |
+| `AZURE_SUBSCRIPTION_ID` | `subscription_id` |
+| `ACR_LOGIN_SERVER` | `acr_login_server` |
+
+```powershell
+terraform -chdir=deploy/terraform output -raw github_oidc_client_id
+gh variable set AZURE_CLIENT_ID --body (terraform -chdir=deploy/terraform output -raw github_oidc_client_id)
+gh variable set AZURE_TENANT_ID --body (terraform -chdir=deploy/terraform output -raw tenant_id)
+gh variable set AZURE_SUBSCRIPTION_ID --body (terraform -chdir=deploy/terraform output -raw subscription_id)
+gh variable set ACR_LOGIN_SERVER --body (terraform -chdir=deploy/terraform output -raw acr_login_server)
+```
+
+Setting them does not deploy anything yet; the next push to `main` does (step 7). Until
+`AZURE_CLIENT_ID` is set the ACR steps and the `promote` job are skipped.
+
+## 4. The two operator secrets (before the addons apply)
+
+The chart mounts five Key Vault secrets; Terraform wrote three. The token hashes are yours to create
+(they never pass through Terraform, so they are not in any state). **Until both exist every
+ChargeFlow pod hangs in `ContainerCreating` (`FailedMount`)**, so create them now.
+
+- `api-token-sha256`: the operator token (roles `admin,read`) for `/api/**` (api-dashboard) and
+  `/admin/**` (session-service), sent as `Authorization: Bearer <token>`.
+- `ocpi-token-sha256`: the OCPI partner token (role `read`) for `/ocpi/**`, sent as
+  `Authorization: Token <base64 of the token>`.
+
+Generate each token in the shell without echoing it (the history records the commands, not the
+values), put it in your password manager, and store only its SHA-256 hex in the vault:
+
+```powershell
+$kv = terraform -chdir=deploy/terraform output -raw key_vault_name
+
+function New-ChargeFlowToken {
+    $bytes = [byte[]]::new(32)
+    [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')   # 43 chars, base64url
+}
+function Get-Sha256Hex([string] $Text) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).ToLowerInvariant()
+}
+
+$apiToken = New-ChargeFlowToken
+Set-Clipboard -Value $apiToken            # paste it into your password manager now
+az keyvault secret set --vault-name $kv --name api-token-sha256 --value (Get-Sha256Hex $apiToken) --output none
+
+$ocpiToken = New-ChargeFlowToken
+Set-Clipboard -Value $ocpiToken           # password manager again (this is what the partner gets)
+az keyvault secret set --vault-name $kv --name ocpi-token-sha256 --value (Get-Sha256Hex $ocpiToken) --output none
+Set-Clipboard -Value ' '
+
+az keyvault secret list --vault-name $kv --query '[].name' -o tsv   # five names
+```
+
+Only the hash appears on the `az` command line; a SHA-256 of a 256-bit random token reveals nothing.
+Keep `$apiToken` and `$ocpiToken` in this session for steps 8 to 11, or read them back from the
+password manager later with `Read-Host -AsSecureString`.
+
+Rotation (later): set a new hash, then `kubectl -n chargeflow rollout restart deployment` (environment
+variables are read at container start; the CSI driver refreshes the synced Secret every 2 minutes).
+
+## 5. Check the ingress controller before the addons apply
+
+The addons root imports the web application routing add-on's `NginxIngressController` `default` and
+server-side applies `ingressClassName`, `controllerNamePrefix: nginx` and the DNS-label annotation
+**with `force_conflicts`**. If the add-on's real object has a different `controllerNamePrefix`, that apply
+would overwrite it. Look first:
+
+```powershell
+kubectl get nginxingresscontroller
+kubectl get nginxingresscontroller default -o yaml
+```
+
+Expected: `spec.ingressClassName: webapprouting.kubernetes.azure.com` and
+`spec.controllerNamePrefix: nginx`. If either differs, edit `kubernetes_manifest.default_ingress_controller`
+in `deploy/terraform/addons/main.tf` to the observed values before applying. If the object does not
+exist yet, wait a minute after the foundation apply (the add-on creates it) and look again.
+
+Note: Microsoft announced that the add-on's NGINX gets security patches only through November 2026
+and recommends the Gateway API (ADR 0016, Consequences). Record in the results what the portal or
+`az aks show` says about the add-on at the time of the apply.
+
+## 6. Argo CD (`deploy/terraform/addons`)
+
+```powershell
+terraform -chdir=deploy/terraform/addons init `
+  '-backend-config=storage_account_name=<account>' '-backend-config=container_name=tfstate' `
+  '-backend-config=key=chargeflow-addons.tfstate' '-backend-config=use_azuread_auth=true' `
+  '-backend-config=tenant_id=<tenant-id>'
+$env:TF_VAR_acme_email = '<your email>'        # personal: never commit it
+terraform -chdir=deploy/terraform/addons plan -var 'state_storage_account_name=<account>' -out tfplan
+terraform -chdir=deploy/terraform/addons apply tfplan
+terraform -chdir=deploy/terraform/addons output -raw ingress_host     # <dns_label>.westeurope.cloudapp.azure.com
+```
+
+`acme_server` stays `staging` (default) for now. The apply installs Argo CD 3.6.3 (chart 10.20.2) and the
+root Application, and sets the DNS label on the ingress IP. Argo CD then syncs, in waves:
+cert-manager v1.21.3 (-2), the ClusterIssuer `letsencrypt` (-1), and the chart `chargeflow` (0).
+
+Argo CD UI (not public):
+
+```powershell
+kubectl -n argocd port-forward svc/argocd-server 8080:443      # then https://localhost:8080, user admin
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}'   # base64; decode it
+```
+
+Change the password after the first login (`argocd account update-password`) and delete that Secret.
+
+```powershell
+kubectl -n argocd get applications          # chargeflow-root, cert-manager, cluster-issuer, chargeflow
+kubectl -n chargeflow get pods
+```
+
+**Expected at this point: `ImagePullBackOff`** on every ChargeFlow pod. `deploy/azure/image-tag.yaml`
+still holds the placeholder tag `bootstrap`, which is not an image in ACR. It clears with step 7.
+If instead the pods sit in `ContainerCreating`, see [Diagnostics](#diagnostics) (operator secrets or
+workload identity).
+
+## 7. First images and promotion
+
+Push any commit to `main` (or re-run the latest `Images and cluster` workflow on `main` after the
+variables exist). `images.yml` then, per service: builds, scans with Trivy, pushes to GHCR, logs in to
+Azure with OIDC, pushes `<acr>/chargeflow-<module>:<sha>`; then the `promote` job commits
+`chore(deploy): promote <sha7> [skip ci]` that rewrites `deploy/azure/image-tag.yaml`. Argo CD polls
+`main` (about every 3 minutes) and rolls the Deployments to that tag.
+
+Check:
+
+```powershell
+az acr repository list -n (terraform -chdir=deploy/terraform output -raw acr_name) -o table
+git pull; Get-Content deploy/azure/image-tag.yaml
+kubectl -n chargeflow get pods -w
+```
+
+**Branch protection** (ADR 0016): the promote job pushes straight to `main` with `GITHUB_TOKEN`. If
+`main` requires pull requests or status checks that push is rejected and the job fails after three
+attempts. Decide before this step: no PR requirement on `main`, or a ruleset bypass for a dedicated
+GitHub App whose token the job uses (a code change to `images.yml`).
+
+A Trivy finding fails the `images` job and then nothing is promoted: fix or document it in
+`.trivyignore` first.
+
+## 8. A station credential, and a card
+
+```powershell
+$h = terraform -chdir=deploy/terraform/addons output -raw ingress_host
+$auth = @{ Authorization = "Bearer $apiToken" }
+# While the certificate is still the Let's Encrypt staging one, add -SkipCertificateCheck to every
+# Invoke-RestMethod below (and -k to curl).
+
+# Station secret, returned exactly once (a second PUT rotates it). Keep it in a variable, not on screen.
+$stationSecret = (Invoke-RestMethod -Method Put -Uri "https://$h/admin/stations/CF-001/credential" -Headers $auth).secret
+Set-Clipboard -Value $stationSecret     # password manager; the station (or the smoke) needs it
+
+# Cards: the dev seed already has CARD-001..CARD-003 (ACCEPTED) and CARD-BAD (BLOCKED).
+Invoke-RestMethod -Uri "https://$h/admin/cards" -Headers $auth | Format-Table idTag, status, monthlyLimit, currency
+
+# A fleet with a monthly limit, and a card in it
+$fleet = Invoke-RestMethod -Method Post -Uri "https://$h/admin/fleets" -Headers $auth -ContentType 'application/json' `
+  -Body '{"name":"Demo Fleet","monthlyLimit":500.00,"currency":"EUR"}'
+Invoke-RestMethod -Method Put -Uri "https://$h/admin/cards/CARD-002" -Headers $auth -ContentType 'application/json' `
+  -Body (@{ status = 'ACCEPTED'; ownerName = 'Demo Driver'; fleetId = $fleet.id } | ConvertTo-Json)
+```
+
+Use a station id the gateway accepts (`CF-` and three or more digits). For the smoke test use
+`CF-001`: it has a location row from the dev seed (`ocpi.station_location`), so its CDRs also appear in
+OCPI. A station without a location row is never published through OCPI.
+
+## 9. Let's Encrypt: staging, then production
+
+```powershell
+kubectl -n chargeflow get certificate                        # chargeflow-tls READY True (staging)
+kubectl get challenges -A                                    # empty once issued
+curl.exe -skI "https://$h/api/stations"                       # 401: the path works, the cert is untrusted
+```
+
+Record the time from the addons apply to `READY True` (results section). When staging issued a
+certificate:
+
+```powershell
+terraform -chdir=deploy/terraform/addons apply -var 'state_storage_account_name=<account>' -var 'acme_server=production'
+kubectl -n chargeflow delete secret chargeflow-tls           # cert-manager re-issues from production
+kubectl -n chargeflow get certificate -w
+curl.exe -sI "https://$h/api/stations"                        # now without -k: trusted, 401
+```
+
+If HTTP-01 never completes: `kubectl describe challenge -A` (port 80 reachable? the solver Ingress uses
+class `webapprouting.kubernetes.azure.com`), and check that `nslookup $h` returns the ingress IP
+(`kubectl -n app-routing-system get svc`).
+
+## 10. Smoke test
+
+```powershell
+pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -DryRun      # what it will send, secrets masked
+
+$s = Read-Host -AsSecureString 'station secret'      # or ConvertTo-SecureString $stationSecret -AsPlainText -Force
+$t = Read-Host -AsSecureString 'operator token'
+$o = Read-Host -AsSecureString 'OCPI token'
+pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -StationSecret $s -ApiToken $t -OcpiToken $o
+```
+
+(Add `-SkipCertificateCheck` while the certificate is from staging. Instead of the SecureString
+parameters the script also reads `CHARGEFLOW_STATION_SECRET`, `CHARGEFLOW_API_TOKEN` and
+`CHARGEFLOW_OCPI_TOKEN`.) It asserts, with one exit code each: actuator not reachable through the ingress
+(15), unauthenticated `/api/stations` is 401 (16), the OCPP handshake without or with a wrong Basic
+secret is 401 (17), baselines (10), one k6 session of `CF-001` on `CARD-001` over `wss://` (11), `/api/cdrs`
+`totalItems` +1 (12), OCPI `X-Total-Count` +1 (13), no `/api/anomalies` finding for that session (14).
+The script header documents every option. **If 11 to 13 fail, Event Hubs compatibility is the first
+suspect** (see the checks below and the fallback in ADR 0015).
+
+The smoke adds one real session and CDR (and spends on `CARD-001` if it has a limit).
+
+## First-apply checks
+
+Everything here is an open question from the Terraform, chart and Argo CD work that only a real
+environment answers. Run the in-cluster ones from a throwaway pod:
+
+```powershell
+kubectl -n chargeflow run net --rm -it --restart=Never --image=busybox:1.37 -- sh
+#   then inside: nslookup <host>
+kubectl -n chargeflow run psql --rm -it --restart=Never --image=postgres:16 --env="PGPASSWORD=<db-password>" -- `
+  psql "host=<postgres_fqdn> dbname=chargeflow user=chargeflow sslmode=require"
+```
+
+(`db-password`: `az keyvault secret show --vault-name $kv -n db-password --query value -o tsv`; do not
+paste it anywhere else.)
+
+- [ ] **Event Hubs Kafka compatibility** (ADR 0015, "Kafka on Event Hubs: risk and fallback"): the
+  producers use `enable.idempotence: true`, the consumers manual commits and `pause()`/`resume()`
+  during outages. Evidence: the smoke passes (12, 13); no `UnsupportedVersionException`,
+  `ClusterAuthorizationException`, `IDEMPOTENT` or `SaslAuthenticationException` in
+  `kubectl -n chargeflow logs deploy/ocpp-gateway`, `deploy/session-service`, `deploy/billing-service`,
+  `deploy/anomaly-service`; each consumer logs `partitions assigned` for its group
+  (`session-service`, `session-service-spend`, `billing-service`, `anomaly-service`). Optional
+  pause test: stop the Postgres server for a few minutes (`az postgres flexible-server stop`/`start`),
+  generate a session, and check that it is processed after the restart and nothing reached a `.dlt`
+  topic. If idempotence alone fails: `SPRING_KAFKA_PRODUCER_PROPERTIES_ENABLE_IDEMPOTENCE=false`;
+  otherwise the in-cluster Kafka fallback (ADR 0015).
+- [ ] **Private DNS for Event Hubs**: `nslookup <eventhubs_namespace>.servicebus.windows.net` returns a
+  private address of the `private-endpoints` subnet (10.40.5.x by default) through
+  `privatelink.servicebus.windows.net`. If the answer goes through **`privatelink.eventhubs.azure.net`**
+  (Microsoft's newer partitioned DNS) and resolves publicly, that second zone must be added to
+  `modules/network` and to the private endpoint's DNS zone group (a Terraform change).
+- [ ] **Private DNS for Redis and Postgres**: `nslookup <redis_host>` (via `privatelink.redis.azure.net`)
+  and `nslookup <postgres_fqdn>` (via `chargeflow.private.postgres.database.azure.com`) return private
+  addresses.
+- [ ] **Postgres connections**: `select usename, application_name, state, count(*) from pg_stat_activity
+  group by 1,2,3;` during the first sync and a later rollout. B_Standard_B1ms has 35 user connections
+  (50 minus 15 reserved); the five database services cap Hikari at 3 (min idle 1): expect about 15 steady,
+  up to 30 while every Deployment rolls. `FATAL: sorry, too many clients already` or Hikari
+  `Connection is not available` in a log means raising `postgres_sku_name` (B2s) and then the pool.
+- [ ] **Flyway `CREATE SCHEMA`**: the services connect as the server admin `chargeflow` to the database
+  `chargeflow` that Terraform created through ARM. `select pg_get_userbyid(datdba) from pg_database where
+  datname='chargeflow';` and `select has_database_privilege('chargeflow','chargeflow','CREATE');` must
+  allow it; then `\dn` shows `session`, `billing`, `ocpi`, `anomaly`. A first rollout that fails with
+  `permission denied for database chargeflow` needs `GRANT CREATE ON DATABASE chargeflow TO chargeflow;`
+  (run by the database owner); if the admin cannot get it, record it: the fix is a Terraform change
+  (create the database as the admin login).
+- [ ] **Managed Redis `Balanced_B0` + HA + AOF** was accepted in the region (the apply succeeded with
+  those values), and the transaction-id counter: Managed Redis writes the AOF on the replica only, so a
+  failover can lose the last increments of `chargeflow:transaction-id` and reuse an id
+  ([architecture.md, Known limits](architecture.md#known-limits)). Record whether you accept that for
+  the demo or change the counter first (plan decision 14 is still open).
+- [ ] **D2s_v5 quota** was enough (no quota error), including the surge node of a node image upgrade.
+- [ ] **GitHub OIDC**: the `Log in to Azure (OIDC)` step of `images.yml` succeeded (else check the
+  subject claim, [Prerequisites](#0-prerequisites)).
+- [ ] **Branch protection vs. the promote push**: the `promote` job pushed its commit (ADR 0016).
+- [ ] **NGINX add-on**: `controllerNamePrefix` was `nginx` before the addons apply (step 5); the DNS
+  label shows on the ingress Service (`kubectl -n app-routing-system get svc -o yaml | Select-String dns-label`);
+  note the add-on's support status (patches announced through November 2026).
+- [ ] **`automountServiceAccountToken: true`** on every pod when Key Vault is on (ADR 0015): check
+  whether the CSI driver and workload identity still work with it `false` (least privilege); if they do,
+  that is a follow-up chart change.
+- [ ] **Key Vault mount**: no `FailedMount` events (`kubectl -n chargeflow get events --field-selector reason=FailedMount`),
+  and `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` lists five keys (do not
+  print the values).
+- [ ] **TLS**: staging issued, then production issued; record both times.
+- [ ] **Event Hubs metrics** after the smoke: `IncomingMessages` and `OutgoingMessages` above zero,
+  `ThrottledRequests`, `ServerErrors` and `UserErrors` zero (portal, Event Hubs namespace, Metrics).
+
+## Diagnostics
+
+| Symptom | Look at |
+|---|---|
+| Pod `ContainerCreating` for minutes | `kubectl -n chargeflow describe pod <pod>`: `FailedMount` from the CSI driver means a missing operator secret (step 4), a wrong vault name, or the workload identity (client id annotation on ServiceAccount `chargeflow`, federation subject `system:serviceaccount:chargeflow:chargeflow`, `Key Vault Secrets User`) |
+| `CreateContainerConfigError` for a few seconds | normal on the first rollout: the Secret `chargeflow-backends` appears with the first CSI mount |
+| `ImagePullBackOff` | tag `bootstrap` before the first promotion (step 7); later: the tag in `image-tag.yaml` is missing in ACR, or the kubelet lost `AcrPull` |
+| `CrashLoopBackOff` | `kubectl -n chargeflow logs <pod> --previous`: database (`permission denied`, `too many clients`), Kafka (SASL, `UnsupportedVersion`), Redis (TLS, auth) |
+| Pod not ready | `kubectl -n chargeflow describe pod <pod>` (probe failures); readiness includes db/redis per service |
+| Argo app `OutOfSync`/`Degraded` | Argo UI (port-forward, step 6) or `kubectl -n argocd get applications`; `kubectl -n argocd describe application chargeflow` shows the render error (a `required` value names its Terraform output) |
+| Certificate not ready | `kubectl -n chargeflow describe certificate chargeflow-tls`, `kubectl get challenges -A`, `kubectl -n cert-manager logs deploy/cert-manager` |
+| Station rejected | gateway log (`kubectl -n chargeflow logs deploy/ocpp-gateway`): 401 = missing/wrong Basic credentials or no secret for that id; 404 = id does not match `CF-[0-9]{3,}` |
+| Events not processed | consumer logs; Event Hubs namespace metrics (throttling, errors, connections) |
+
+Logs of everything at once: `kubectl -n chargeflow logs -l app.kubernetes.io/part-of=chargeflow --all-containers --tail=100`.
+
+## Teardown
+
+1. **Addons first.** `terraform destroy` of `deploy/terraform/addons` uninstalls the root Application
+   (its child apps and the workloads stay: no finalizer on the root) and Argo CD, and **deletes the imported
+   `NginxIngressController` `default`**, which belongs to the AKS add-on. The add-on is expected to
+   recreate it (unverified). If you destroy only the addons and keep the cluster, take the controller out
+   of Terraform's hands first so destroy leaves it alone:
+
+   ```powershell
+   terraform -chdir=deploy/terraform/addons state rm kubernetes_manifest.default_ingress_controller
+   ```
+
+   (or replace the resource with a `removed { from = kubernetes_manifest.default_ingress_controller
+   lifecycle { destroy = false } }` block and apply). When the whole cluster goes anyway, skip that.
+
+   ```powershell
+   terraform -chdir=deploy/terraform/addons destroy -var 'state_storage_account_name=<account>'
+   ```
+
+2. **Foundation and data.** `terraform -chdir=deploy/terraform destroy`. This deletes the cluster, the
+   databases with their backups (take a `pg_dump` from a pod first if the data matters), Redis, Event
+   Hubs, ACR with all images, and the vault.
+3. **Key Vault soft delete.** With `key_vault_purge_protection_enabled = true` (default) the vault stays
+   soft-deleted for 7 days and cannot be purged early; its name stays taken. The next apply gets a new
+   random suffix anyway. `az keyvault list-deleted -o table` shows it.
+4. **State storage.** Not part of either root. When you are done for good:
+   `az group delete -n chargeflow-tfstate-rg` (this deletes both state files).
+5. GitHub: delete the four repository variables, otherwise every push to `main` tries to log in to an
+   identity that no longer exists (the ACR steps fail).
+
+## Cost
+
+No prices here: they change and depend on region and agreement. Put the resources into the
+[Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/). The running cost of an
+idle demo is driven by (Terraform variables in brackets):
+
+| Lever | Default | Notes |
+|---|---|---|
+| AKS nodes (`node_vm_size`, `node_count`) | 2 x `Standard_D2s_v5` | control plane is the Free tier |
+| Postgres compute (`postgres_sku_name`) and storage (`postgres_storage_mb`, `postgres_backup_retention_days`) | `B_Standard_B1ms`, 32 GiB, 7 days | storage auto-grows and never shrinks |
+| Managed Redis (`redis_sku_name`, `redis_high_availability_enabled`, `redis_persistence`) | `Balanced_B0`, HA on, AOF | HA off halves the nodes but drops persistence |
+| Event Hubs (`eventhubs_capacity`) | 1 throughput unit, Standard | retention up to 7 days is included |
+| ACR | Basic | storage grows with every promoted image |
+| Smaller items | | public IPs and the load balancer, private endpoints, Key Vault operations, the state storage account, outbound data |
+
+Stopping the cost means `terraform destroy` (above); scaling the node pool to zero is not possible for a
+system pool.
+
+## Results of the first real apply
+
+To be filled in by the person who runs it. Leave nothing invented here: what is not known stays empty.
+
+| Field | Value |
+|---|---|
+| Date | |
+| Region | |
+| Terraform / az CLI versions | |
+| Foundation + data apply: duration, re-runs needed (KV 403, LinkedAuthorizationFailed, other) | |
+| Addons apply: duration, `NginxIngressController default` as found (prefix, class) | |
+| Time from addons apply to a staging certificate | |
+| Time from switching to production to a trusted certificate | |
+| Event Hubs compatibility verdict (idempotent producer, consumer groups, pause/resume) | |
+| Private DNS: Event Hubs zone used (`servicebus.windows.net` or `eventhubs.azure.net`), Redis, Postgres | |
+| Postgres connections: steady / during a full rollout | |
+| Flyway `CREATE SCHEMA` worked without a GRANT (yes/no) | |
+| Managed Redis `Balanced_B0` + HA + AOF accepted in the region (yes/no) | |
+| GitHub OIDC login and promote push worked (yes/no; branch protection setting) | |
+| `azure-smoke.ps1` exit code and output summary | |
+| What needed a fix (with commit) | |
+| Anything else that differed from this runbook | |

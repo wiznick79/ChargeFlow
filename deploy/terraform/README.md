@@ -5,7 +5,7 @@ network, AKS, ACR, Key Vault, the two federated identities) and the data service
 PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the five Key Vault secrets).
 Argo CD lives in a separate root, [`addons/`](#addons-root-argo-cd) (Task 10, ADR 0016), applied after
 this one; Argo CD then syncs cert-manager, the ClusterIssuer and the chart from `deploy/argocd`.
-The full runbook will be `docs/azure.md` (Task 11).
+The end-to-end runbook is [`docs/azure.md`](../../docs/azure.md).
 
 Nothing here has been applied by an agent: CI and agents only run the static checks below.
 

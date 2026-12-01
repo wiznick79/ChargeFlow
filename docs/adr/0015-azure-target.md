@@ -290,3 +290,8 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   `postgres_sku_name` first.
 - The Redis transaction counter is less durable on Managed Redis than on kind's single AOF Redis
   (replica-only AOF, failover can lose the last writes); see "Terraform data services".
+- Everything above is statically verified only. The runbook [docs/azure.md](../azure.md) lists, as
+  "First-apply checks", every open question of this ADR (Event Hubs Kafka compatibility, the private DNS
+  zones, Postgres connections and Flyway privileges, Managed Redis availability and durability), and its
+  section "Results of the first real apply" is where the outcome is recorded. If Event Hubs fails the
+  smoke test (`scripts/azure-smoke.ps1`), the Kafka fallback above is applied and this ADR amended.

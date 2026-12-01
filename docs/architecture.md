@@ -16,16 +16,23 @@ flowchart LR
     ANO -- "findings,<br/>seen sessions" --> PGA[("Postgres<br/>schema anomaly")]
     BIL -- "billing.cdr-created<br/>via outbox" --> SES
 
-    GW <-. "cards, tx ids,<br/>dedupe" .-> R[("Redis")]
-    SES -- "live station state<br/>online flag (TTL)" --> R
-    SES -- "sessions<br/>processed_event" --> PGS[("Postgres<br/>schema session")]
+    GW <-. "cards, station secrets,<br/>tx ids, dedupe" .-> R[("Redis")]
+    SES -- "live station state, online flag (TTL),<br/>card set, station secret hashes" --> R
+    SES -- "sessions, cards, fleets, spend,<br/>station credentials" --> PGS[("Postgres<br/>schema session")]
     BIL -- "tariffs, CDRs,<br/>outbox" --> PGB[("Postgres<br/>schema billing")]
 
     API["api-dashboard<br/>REST + static UI"] -- "read" --> R
     API -- "read-only" --> PGS
     API -- "read-only" --> PGB
     API -- "read-only" --> PGA
-    USER(["browser"]) --> API
+    USER(["operator / browser<br/>Bearer token"]) --> API
+    USER -- "/admin (cards, station secrets)" --> SES
+
+    OCPI["ocpi-service<br/>OCPI 2.2.1 CPO, pull"] -- "locations" --> PGO[("Postgres<br/>schema ocpi")]
+    OCPI -- "read-only CDRs,<br/>connector ids" --> PGB
+    OCPI -- "read-only" --> PGS
+    OCPI -- "live EVSE status" --> R
+    PARTNER(["roaming partner (eMSP)<br/>Token"]) --> OCPI
 
     GW -. "failed records" .-> DLT1[["ocpp.station-events.dlt"]]
     SES -. "failed records" .-> DLT1
@@ -37,8 +44,9 @@ flowchart LR
 | Service | Responsibility | Owns |
 |---|---|---|
 | `station-simulator` | Fake stations: boot, authorize, charge, stop; optional failure injection | – |
-| `ocpp-gateway` | WebSocket server; validates OCPP frames, answers stations, publishes normalized events | Redis: cards (read), transaction counter, reply dedupe |
-| `session-service` | Builds sessions from events, keeps live station state, announces finished sessions; owns cards, fleets and monthly spend limits | Postgres `session.*`, Redis station state and card set |
+| `ocpp-gateway` | WebSocket server; checks station Basic auth (when on), validates OCPP frames, answers stations, publishes normalized events | Redis: cards and station secret hashes (read), transaction counter, reply dedupe |
+| `session-service` | Builds sessions from events, keeps live station state, announces finished sessions; owns cards, fleets, monthly spend limits and station credentials (`/admin/**`) | Postgres `session.*`, Redis station state, card set and station secret hashes |
+| `ocpi-service` | OCPI 2.2.1 CPO interface for roaming partners: versions, Locations (live EVSE status), CDRs; pull only (ADR 0012) | Postgres `ocpi.*` (station locations); reads `billing` and `session` read-only |
 | `billing-service` | Prices finished sessions into CDRs, announces them through a transactional outbox | Postgres `billing.*` |
 | `anomaly-service` | Runs three rules over finished sessions (implausible power, one card at two stations at once, long session without energy) and records findings (ADR 0013) | Postgres `anomaly.*` |
 | `api-dashboard` | Read-only REST API (stations, sessions, CDRs, anomalies), OpenAPI docs, static dashboard | nothing (reads the others) |
@@ -137,6 +145,8 @@ message always carries the same id.
 | `session.fleet` | Fleets of cards with a shared monthly limit |
 | `session.card_spend` | Spend per card, UTC calendar month and currency |
 | `session.cdr_applied` | Idempotency ledger of counted CDR ids |
+| `session.station_credential` | SHA-256 of each station's secret (OCPP security profile 1); published to Redis |
+| `ocpi.station_location` | Address, position and time zone per station (the OCPI location); a station without a row is not published |
 | `anomaly.seen_session` | Sessions the anomaly rules have evaluated (the overlap rule reads it); not pruned yet |
 | `anomaly.anomaly` | One finding per session and rule, `UNIQUE (session_id, rule)`; `detail` is JSONB |
 | `anomaly.processed_event` | Idempotency ledger of consumed event ids |
@@ -149,6 +159,7 @@ message always carries the same id.
 | Key | Content |
 |---|---|
 | `chargeflow:cards` | Set of accepted RFID tags (neither blocked nor over a spend limit) |
+| `chargeflow:station-secrets` | Hash station id -> SHA-256 hex of its secret, written by session-service, read by the gateway |
 | `chargeflow:transaction-id` | Counter for network-wide transaction ids |
 | `chargeflow:stations` | Set of station ids ever seen |
 | `chargeflow:station:{id}` | Hash: status, last heartbeat, active session id, latest power and energy, per-connector status/session/power |
@@ -223,14 +234,45 @@ Session and billing classify every listener failure (ADR 0008):
 the pause is container-wide, until someone intervenes. That is why the transient list is short and
 explicit and unknown exceptions stay bounded.
 
+### Authentication model
+Static credentials, stored hashed, checked by one small servlet filter in `common-web` instead of Spring
+Security (ADR 0010). Off by default (`chargeflow.auth.enabled`), on in the Azure values.
+
+| Client | Surface | Credential | Roles |
+|---|---|---|---|
+| Operator, dashboard client | api-dashboard `/api/**`, session-service `/admin/**` | `Authorization: Bearer <token>`; the service holds `SHA-256(token)` | `read` (GET/HEAD/OPTIONS) or `admin` (everything) |
+| Roaming partner | ocpi-service `/ocpi/**` (versions too) | `Authorization: Token <base64(token)>` (OCPI 2.2.1) | `read` |
+| Charging station | gateway WebSocket handshake `/ocpp/<id>` | HTTP Basic, user = station id, password = a 256-bit random secret (OCPP security profile 1) | – |
+
+Each presented token is hashed and compared in constant time against every configured hash. Station
+secrets are issued by `PUT /admin/stations/{id}/credential` (returned once, rotated by a second call),
+stored as SHA-256 in `session.station_credential` and published to the Redis hash
+`chargeflow:station-secrets`, which the gateway reads on every handshake. `/actuator/**` is open (probes,
+Prometheus) and is not routed by the public ingress. TLS terminates at the ingress; inside the cluster
+traffic is plain. *Trade-offs:* no per-user identity or audit trail (a token names a client class),
+rotation means a new hash and a restart, no TLS client certificates for stations (profiles 2 and 3).
+
+### OCPI slice
+ocpi-service implements the CPO side of OCPI 2.2.1, pull only (ADR 0012): `GET /ocpi/versions`,
+`/ocpi/2.2.1`, Locations (`/ocpi/cpo/2.2.1/locations[/{id}]`) and CDRs (`/ocpi/cpo/2.2.1/cdrs`) in the
+OCPI envelope with `offset`/`limit` (max 100), `date_from`/`date_to`, `X-Total-Count`, `X-Limit` and a
+`Link` header. OCPP does not report addresses, so a location is operator data in `ocpi.station_location`;
+EVSEs are derived from the connectors in the station's Redis hash with their live status mapped to the
+OCPI status enum. CDRs are read from `billing` (and the connector from `session`) inside read-only
+transactions, and only for stations with a location row, filtered in SQL so paging stays consistent.
+*Trade-offs:* no credentials handshake (partner tokens are configured by the operator), no push (partners
+poll), no Sessions/Tariffs/Tokens modules, status changes do not move `last_updated`, and the service
+reads two other services' schemas (covered by tests against their real migrations).
+
 ### Card spend limits
 A card, or all cards of a fleet together, can have a monthly limit (ADR 0011). session-service consumes
 `billing.cdr-created`, finds the card through `charging_session`, and in one transaction, under a
 Postgres advisory lock on the fleet (or the card), records the CDR id (`cdr_applied`, so a replay counts
 once), adds the amount to `card_spend` for the CDR's UTC month and currency, and sets every card of the
 group to `LIMIT_REACHED` or back to `ACCEPTED`. After the commit the changed cards are removed from or
-added to `chargeflow:cards`, so the gateway rejects them like a blocked card. An hourly reconciler (also
-at startup) clears last month's limits and rebuilds the Redis set; `PUT /admin/cards/{idTag}`
+added to `chargeflow:cards`, so the gateway rejects them like a blocked card. A reconciler at the top of
+every hour in UTC (cron `0 0 * * * *`, and once at startup) clears last month's limits within seconds of
+midnight UTC and rebuilds the Redis set; `PUT /admin/cards/{idTag}`
 re-evaluates at once. *Trade-off:* limits are soft: they are checked after a session is priced, a running
 session is never stopped, and a fleet can overshoot by one session per card charging at the time.
 
@@ -239,12 +281,21 @@ anomaly-service is a second consumer of `session.completed` in its own group, so
 cannot delay a CDR (ADR 0013). Per session, in one transaction, it records the event id, runs three
 fixed rules (implausible average power, the same card at two stations at once, a long session without
 energy) against the sessions it has seen, stores at most one finding per session and rule, and
-remembers the session. It reports and never blocks: nothing is rejected or held back. *Trade-off:* the
-rules only see what the event carries (no meter-value series, no location), and `seen_session` grows
-until a retention job exists.
+remembers the session. It reports and never blocks: nothing is rejected or held back.
+
+| Rule | Severity | Fires when (default) |
+|---|---|---|
+| `IMPLAUSIBLE_POWER` | HIGH | average power from start to the end of charging above 350 kW (windows under 10 s ignored) |
+| `OVERLAPPING_CARD_USE` | HIGH | the same card at another station in an intersecting interval, looking back 48 h; a Postgres advisory lock per card serializes concurrent arrivals |
+| `IDLE_ZERO_ENERGY` | MEDIUM | no energy delivered and the session lasted more than 30 minutes |
+
+An optional explainer (ADR 0014, off by default) can add a short LLM-written text to a finding after the
+fact; no rule reads it. *Trade-off:* the rules only see what the event carries (no meter-value series, no
+location), and `seen_session`, `anomaly` and `processed_event` grow until a retention job exists.
 
 ### Read API over the other services' schemas
-The API reads Redis and, over read-only connections, the two schemas. This bends table ownership on
+The API reads Redis and, over read-only connections, the `session`, `billing` and `anomaly` schemas
+(ocpi-service does the same for `billing` and `session`). This bends table ownership on
 purpose; the integration test builds the tables from the owners' own migrations so schema drift
 breaks the build (ADR 0005).
 
@@ -270,6 +321,7 @@ path if more teams start consuming the topics.
 | session-service | Events accumulate in Kafka and are processed when it returns; billing sees nothing new |
 | billing-service | `session.completed` accumulates; nothing is lost; CDRs appear after recovery |
 | anomaly-service | `session.completed` accumulates in its own group; billing is unaffected; findings appear after recovery |
+| ocpi-service | Partners get errors and retry their polling; nothing else is affected (it only reads) |
 | A station | Its online flag expires after the TTL; sessions stay `ACTIVE` until a stop arrives |
 
 ## Deployment on Kubernetes (kind)
@@ -291,6 +343,8 @@ flowchart LR
             SES["session-service"]
             BIL["billing-service"]
             API["api-dashboard<br/>NodePort 30084"]
+            OCPIK["ocpi-service<br/>(port-forward)"]
+            ANOK["anomaly-service"]
             K[("kafka<br/>StatefulSet")]
             PG[("postgres<br/>StatefulSet")]
             RD[("redis<br/>StatefulSet, AOF")]
@@ -313,6 +367,9 @@ flowchart LR
     BIL --- PG
     API --- PG
     API --- RD
+    K --> ANOK --- PG
+    OCPIK --- PG
+    OCPIK --- RD
     PROM -- "ServiceMonitor<br/>/actuator/prometheus" --> ns1
     PROM -- "SLO rules" --> AM
     ns1 -- "OTLP/HTTP traces" --> TEMPO
@@ -323,6 +380,91 @@ flowchart LR
 Host ports are bound to 127.0.0.1 through `deploy/kind/kind-config.yaml`. Each service is one
 Deployment with liveness, readiness and startup probes on Actuator, a read-only root filesystem and
 uid 10001; Kafka, Postgres and Redis are single-replica StatefulSets from `chargeflow-infra`.
+
+## Deployment on Azure
+
+Phase 3 runs the same chart on AKS against managed backends (ADR 0015), deployed by Argo CD from git
+(ADR 0016). Two Terraform roots create it: `deploy/terraform` (foundation and data services) and
+`deploy/terraform/addons` (Argo CD, the root Application, the DNS label of the ingress IP). **This has
+been verified statically only**; the first real apply follows [azure.md](azure.md).
+
+```mermaid
+flowchart TB
+    subgraph gh["GitHub"]
+        MAIN[("repository, branch main<br/>deploy/azure/image-tag.yaml")]
+        GHA["GitHub Actions<br/>images.yml: build, scan, push; promote"]
+    end
+    subgraph internet["Internet"]
+        STA(["stations<br/>wss + Basic"])
+        OPS(["operators<br/>Bearer"])
+        EMSP(["OCPI partners<br/>Token"])
+        LE(["Let's Encrypt<br/>HTTP-01"])
+    end
+    subgraph azure["Azure subscription, one region"]
+        subgraph rg["resource group chargeflow-rg, VNet 10.40.0.0/16"]
+            ACR[("ACR Basic")]
+            KV[("Key Vault, RBAC<br/>db-password, redis-key, kafka-jaas,<br/>api-token-sha256, ocpi-token-sha256")]
+            subgraph aks["AKS Free tier, 2 x D2s_v5, subnet aks, Azure CNI overlay + Cilium"]
+                NGINX["web application routing NGINX<br/>public LB, &lt;label&gt;.&lt;region&gt;.cloudapp.azure.com"]
+                subgraph nsargo["ns argocd"]
+                    ARGO["Argo CD 3.6<br/>root app -> cert-manager, cluster-issuer, chargeflow"]
+                end
+                subgraph nscm["ns cert-manager"]
+                    CM["cert-manager<br/>ClusterIssuer letsencrypt"]
+                end
+                subgraph nscf["ns chargeflow, ServiceAccount chargeflow (workload identity)"]
+                    GWA["ocpp-gateway"]
+                    SESA["session-service"]
+                    BILA["billing-service"]
+                    APIA["api-dashboard"]
+                    OCPIA["ocpi-service"]
+                    ANOA["anomaly-service"]
+                    CSI["Secrets Store CSI<br/>-> Secret chargeflow-backends"]
+                end
+            end
+            PGF[("PostgreSQL Flexible 16, B1ms<br/>delegated subnet, private DNS")]
+            AMR[("Azure Managed Redis Balanced_B0<br/>TLS 10000, private endpoint")]
+            EH[("Event Hubs Standard, Kafka 9093<br/>6 event hubs, private endpoint")]
+        end
+        STATE[("chargeflow-tfstate-rg<br/>Terraform state, Entra ID only")]
+    end
+
+    GHA -- "OIDC (federated, main only),<br/>AcrPush" --> ACR
+    GHA -- "promote commit" --> MAIN
+    ARGO -- "polls" --> MAIN
+    ACR -- "AcrPull (kubelet)" --> nscf
+    STA --> NGINX
+    OPS --> NGINX
+    EMSP --> NGINX
+    LE --> NGINX
+    NGINX -- "/ocpp" --> GWA
+    NGINX -- "/api, /swagger-ui, /v3/api-docs" --> APIA
+    NGINX -- "/ocpi" --> OCPIA
+    NGINX -- "/admin" --> SESA
+    CM -- "certificate chargeflow-tls" --> NGINX
+    KV -- "Key Vault Secrets User" --> CSI
+    GWA & SESA & BILA & ANOA -- "SASL_SSL" --> EH
+    SESA & BILA & APIA & OCPIA & ANOA -- "TLS" --> PGF
+    GWA & SESA & APIA & OCPIA -- "TLS" --> AMR
+```
+
+- **Public surface:** one host, two Ingress objects: `/ocpp` (WebSocket, 3600 s proxy timeouts) and
+  `/api`, `/swagger-ui.html`, `/swagger-ui`, `/v3/api-docs`, `/ocpi`, `/admin`. No catch-all, so
+  `/actuator`, Grafana and Argo CD are not reachable from outside. Port 80 is open for HTTP-01.
+- **Private data plane:** Postgres is VNet-integrated, Managed Redis and Event Hubs have private
+  endpoints; none has a public endpoint (`scripts/terraform-policy-check.ps1` enforces it). The API
+  server and Key Vault keep public endpoints with Entra RBAC (and an optional IP allow-list for the API
+  server).
+- **Secrets:** Terraform writes `db-password`, `redis-key` and `kafka-jaas`; the operator writes the two
+  token hashes. The CSI driver syncs all five into `chargeflow-backends` using the workload identity
+  federated to `chargeflow/chargeflow`. No secret is in git, values files or Terraform outputs (the
+  Terraform state does contain the generated values and lives in an Entra-only storage account).
+- **Delivery:** a push to `main` builds and scans each image, pushes it to GHCR and (with OIDC, no
+  stored secret) to ACR, and the `promote` job commits the SHA to `deploy/azure/image-tag.yaml`; Argo CD
+  syncs it. CI holds no cluster credentials; rollback is a `git revert`.
+- **Not on Azure:** the station simulator (real stations connect), the observability stack of kind and
+  the in-cluster Kafka, Postgres and Redis (replaced by the managed services; the in-cluster Kafka is the
+  documented fallback if Event Hubs fails the smoke test).
 
 ## Service level objective
 
@@ -348,15 +490,39 @@ them, over a rolling 28 days.
 
 ## Known limits
 
-- No authentication or authorization anywhere (stations are identified by URL path only; Grafana is
-  anonymous read-only on 127.0.0.1).
+- **Azure is not proven yet.** The Terraform, Argo CD and chart code is statically verified only. Event
+  Hubs' behaviour with these Kafka clients (idempotent producer, consumer groups, `pause()`), the private
+  DNS zone Event Hubs actually uses, the Postgres connection budget and Flyway's privileges are unverified
+  until the first apply ([azure.md](azure.md), First-apply checks).
+- Authentication is static tokens and per-station secrets (ADR 0010): no per-user identity or audit
+  trail, rotation needs a new hash and a restart, no OCPP security profiles 2/3. Grafana on kind is
+  anonymous read-only on 127.0.0.1. The browser dashboard sends no token, so it is not exposed on Azure.
+- **Spend limits are soft** (ADR 0011): checked after billing priced a finished session, a running session
+  is never stopped, a fleet can overshoot by one session per card charging at the time, and the Redis card
+  set can lag a commit until the next hourly reconcile.
+- **Anomaly rules have blind spots** (ADR 0013): only session averages (no meter-value series), one
+  threshold for all stations, overlap only found after the second session completed and within the
+  48 h lookback, shared fleet cards look like clones. Findings are a list nobody is alerted about.
+- **No retention:** `processed_event` (session, anomaly), published `outbox` rows, `cdr_applied`,
+  `card_spend`, `seen_session` and `anomaly` only grow.
+- **OCPI is a pull-only CPO slice** (ADR 0012): no credentials registration, no push, no Sessions,
+  Tariffs or Tokens modules; locations are operator data and stations without one are not published.
+- **Demo seed data is on everywhere**, Azure included (`springProfiles: dev`: cards `CARD-001..003`,
+  tariffs, Berlin locations for `CF-001..003`). There is no production profile without seed data yet.
+- **The simulator needs one card per station** to stay anomaly-free: each station uses
+  `id-tags[stationIndex % id-tags.size()]`, so with more stations than cards cards are shared and
+  `OVERLAPPING_CARD_USE` fires (the simulator warns). The k6 load test uses one card for every station
+  and therefore scales anomaly-service to 0.
 - Alert `severity: page` has no Alertmanager receiver configured (the null receiver), so alerts
-  fire but nobody is paged.
-- `processed_event` and published `outbox` rows have no retention job.
+  fire but nobody is paged; on Azure there is no Prometheus stack or Azure Monitor alerting at all.
 - Transaction ids come from a Redis counter. Redis runs with AOF in `chargeflow-infra`, which makes
-  losing it unlikely, not impossible; losing it would collide with stored sessions.
-- Single node, single replica: one Kafka broker, one Postgres, one Redis and one pod per service on a
-  one-node kind cluster; the infra chart has no backups, TLS or authentication and Kafka runs with
+  losing it unlikely, not impossible; losing it would collide with stored sessions. On Azure Managed
+  Redis writes the AOF on the replica only, so a failover can lose the last increments (ADR 0015).
+- **Single region, no zone redundancy** on Azure: one AKS system pool of two nodes (Free tier, no SLA),
+  Postgres without HA or geo-redundant backup, one replica per service; no backup restore has been
+  drilled.
+- Single node, single replica on kind: one Kafka broker, one Postgres, one Redis and one pod per service
+  on a one-node kind cluster; the infra chart has no backups, TLS or authentication and Kafka runs with
   replication factor 1 (ADR 0009). The gateway keeps each station's WebSocket in memory
   (`ConnectionRegistry`), so more gateway replicas spread stations but do not share them.
 - Event throughput is bounded by session-service's three serial listener threads

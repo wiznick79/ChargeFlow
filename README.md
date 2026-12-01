@@ -11,27 +11,38 @@ Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Tes
 
 ![The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue](docs/img/dashboard.jpg)
 
-> **Status:** Phases 1 and 2 are complete. Stations connect and charge; the session service turns
-> events into sessions and live station state; billing prices each completed session into a charge
-> detail record; the API and a small dashboard show it all live. Phase 2 adds hardened container
-> images, Helm charts on kind, Prometheus, Grafana and Tempo with an event-latency SLO, CI image
-> builds and scans, and a k6 load test: the SLO held at 100 stations and broke at 300 in one of three
-> runs on one desktop ([numbers](docs/performance.md)).
+> **Status:** Phases 1 and 2 are complete; Phase 3 is built but **not yet applied to Azure**.
+> Stations connect and charge; the session service turns events into sessions and live station state;
+> billing prices each completed session into a charge detail record; the API and a small dashboard
+> show it all live. Phase 2 adds hardened container images, Helm charts on kind, Prometheus, Grafana
+> and Tempo with an event-latency SLO, CI image builds and scans, and a k6 load test: the SLO held at
+> 100 stations and broke at 300 in one of three runs on one desktop ([numbers](docs/performance.md)).
+> Phase 3 adds token and station authentication, driver and fleet cards with monthly spend limits, an
+> OCPI 2.2.1 interface for roaming partners, transaction anomaly rules, and an Azure deployment
+> (Terraform, Argo CD, image promotion). The Azure part is checked statically only; the first real
+> apply follows [docs/azure.md](docs/azure.md) and its results are recorded there.
 
 **Where to read more:** [Architecture and design trade-offs](docs/architecture.md) ·
-[Architecture decision records](docs/adr) · [Performance](docs/performance.md) · [REST API](#rest-api)
+[Architecture decision records](docs/adr) · [Performance](docs/performance.md) · [REST API](#rest-api) ·
+[Azure runbook](docs/azure.md)
 
 ```mermaid
 flowchart LR
     SIM["station-simulator"] -- "OCPP 1.6J / WebSocket" --> GW["ocpp-gateway"]
     GW -- "Kafka" --> SES["session-service"]
     SES -- "Kafka" --> BIL["billing-service"]
+    SES -- "Kafka" --> ANO["anomaly-service"]
+    BIL -- "Kafka (CDRs, spend)" --> SES
     SES --- PGS[("Postgres")]
     SES --- R[("Redis")]
     BIL --- PGB[("Postgres")]
+    ANO --- PGA[("Postgres")]
     API["api-dashboard<br/>REST + UI"] --- R
     API --- PGS
     API --- PGB
+    API --- PGA
+    OCPI["ocpi-service<br/>OCPI 2.2.1"] --- R
+    OCPI --- PGB
 ```
 
 ## Try it in two minutes
@@ -214,6 +225,33 @@ A `PUT` re-evaluates the card at once, so raising a limit puts a `LIMIT_REACHED`
 immediately. Negative limits, more than two decimals, or a limit without a currency are rejected with
 `400` (`application/problem+json`); a duplicate fleet name is `409`.
 
+## Authentication
+
+Three credentials, all off by default for local runs and on in `values-azure.yaml`
+([ADR 0010](docs/adr/0010-authentication.md)):
+
+| Who | Where | Header | Configured as |
+|---|---|---|---|
+| Operators, dashboards | `/api/**` (api-dashboard), `/admin/**` (session-service) | `Authorization: Bearer <token>` | `AUTH_ENABLED=true`, `AUTH_TOKENS_0_NAME`, `AUTH_TOKENS_0_SHA256` (SHA-256 hex of the token), `AUTH_TOKENS_0_ROLES` (`read`: GET/HEAD/OPTIONS; `admin`: everything) |
+| Roaming partners | `/ocpi/**` (ocpi-service) | `Authorization: Token <base64 of the token>` | same variables, scheme `Token`, role `read` |
+| Charging stations | OCPP WebSocket `/ocpp/<stationId>` | `Authorization: Basic base64(<stationId>:<secret>)` (OCPP security profile 1) | `STATION_AUTH_ENABLED=true` on the gateway; secrets issued by `PUT /admin/stations/{id}/credential` |
+
+Only hashes are configured; the plain tokens never appear in configuration, images or logs. `/actuator/**`
+stays open inside the cluster for probes and Prometheus, and is not routed by the Azure ingress. A
+missing or unknown credential is `401`, a known token without the role `403` (`application/problem+json`;
+OCPI answers with its own envelope, `status_code` 2000).
+
+```powershell
+$h = '<ingress host>'                           # on Azure: terraform -chdir=deploy/terraform/addons output -raw ingress_host
+curl.exe -s -H "Authorization: Bearer $apiToken" "https://$h/api/cdrs?size=1"
+curl.exe -s -X PUT -H "Authorization: Bearer $apiToken" "https://$h/admin/stations/CF-001/credential"
+$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($ocpiToken))
+curl.exe -si -H "Authorization: Token $b64" "https://$h/ocpi/cpo/2.2.1/cdrs?limit=1"   # X-Total-Count
+curl.exe -s -o NUL -w "%{http_code}`n" "https://$h/api/stations"                       # 401
+```
+
+How the tokens are generated and stored on Azure (Key Vault, only their SHA-256): [docs/azure.md](docs/azure.md#4-the-two-operator-secrets-before-the-addons-apply).
+
 ## REST API
 
 Read-only; interactive docs at `/swagger-ui.html`, machine-readable at `/v3/api-docs`. Timestamps are
@@ -235,8 +273,9 @@ Paging: `page` is 0-based, `size` is 1-100 (default 20); responses carry `items`
 curl "http://localhost:8084/api/sessions?stationId=CF-001&size=5"
 ```
 
-The API holds no data of its own: it reads Redis and, over a read-only connection, the `session` and
-`billing` schemas. There is no authentication yet, so do not expose it publicly.
+The API holds no data of its own: it reads Redis and, over a read-only connection, the `session`,
+`billing` and `anomaly` schemas. Authentication is off for local runs and on in the Azure values; see
+[Authentication](#authentication).
 
 Pricing: a tariff is `price_per_kwh`, an optional `start_fee` and an optional `idle_fee_per_min`
 (charged for each full minute the car stays plugged in after charging ended). Sessions are priced
@@ -258,7 +297,9 @@ Connection defaults match `docker-compose.yml` (Kafka `localhost:9092`, Postgres
 db/user/password `chargeflow`, Redis `localhost:6379`). Everything is overridable through environment
 variables (`KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST`, `REDIS_PORT`, `DB_URL`, `DB_USER`, `DB_PASSWORD`,
 `GATEWAY_URL`, `SERVER_PORT`). Nothing secret is committed: without the `dev` profile the database
-password must be supplied as `DB_PASSWORD` (the `dev` profile sets the local-development value).
+password must be supplied as `DB_PASSWORD`; the `dev` profile only falls back to the local-development
+value `chargeflow` when `DB_PASSWORD` is unset (`${DB_PASSWORD:chargeflow}`), so a `DB_PASSWORD` from the
+environment always wins, as on Azure.
 
 Tear down (add `-v` to also delete the database volume):
 
@@ -475,20 +516,51 @@ CPU and memory, Hikari, Kafka listener timings). Exit codes:
 - 98 when the window SLI is below `-SloTarget` (default 0.99)
 - 0 otherwise
 
-### Azure values
+The k6 script also takes optional `STATION_ID`, `STATION_PASSWORD` (Basic auth on the handshake), `ID_TAG`,
+`MAX_SESSIONS`, `RTT_P95_MS` and a `wss://` `GATEWAY_URL`; `scripts/azure-smoke.ps1` uses them for one real
+station. Without them the load test behaves exactly as before.
 
-`deploy/helm/chargeflow/values-azure.yaml` runs the same chart on AKS against managed backends (Azure
-Database for PostgreSQL, Azure Managed Redis, Event Hubs' Kafka endpoint) with secrets synced from Key
-Vault into the Secret `chargeflow-backends`, one public HTTPS host (`/ocpp`, `/api`, `/ocpi`, `/admin`)
-and images from ACR tagged by `deploy/azure/image-tag.yaml`. The file lists the per-environment values
-(Terraform outputs) it needs; the render fails until they are set. Why and how:
-[ADR 0015](docs/adr/0015-azure-target.md). Offline check of both value sets:
-`./scripts/helm-azure-check.ps1`.
+## Azure deployment
+
+**Runbook: [docs/azure.md](docs/azure.md)**, in the exact order (state storage, Terraform, operator
+secrets, Argo CD, first promotion, station credential, TLS, smoke test, teardown, cost levers). Nothing
+of it has been applied yet: it is statically verified, and the first real apply records its results in
+that file.
+
+- **Infrastructure** ([deploy/terraform](deploy/terraform/README.md), [ADR 0015](docs/adr/0015-azure-target.md)):
+  AKS (Free tier, two `Standard_D2s_v5` nodes, web application routing NGINX, Key Vault CSI driver,
+  workload identity), ACR, Key Vault, PostgreSQL Flexible Server, Azure Managed Redis and Event Hubs
+  (Kafka endpoint), the data services on private networking only. A second root, `deploy/terraform/addons`,
+  installs Argo CD.
+- **Chart values**: `deploy/helm/chargeflow/values-azure.yaml` runs the same chart against the managed
+  backends, secrets synced from Key Vault into the Secret `chargeflow-backends`, one public HTTPS host
+  (`/ocpp`, `/api`, `/ocpi`, `/admin`; no `/actuator`) with a Let's Encrypt certificate, images from ACR
+  tagged by `deploy/azure/image-tag.yaml`. Offline check: `./scripts/helm-azure-check.ps1`.
+- **GitOps** ([ADR 0016](docs/adr/0016-gitops-argocd.md)): Argo CD syncs `deploy/argocd` (cert-manager,
+  the ClusterIssuer, the chart) from `main`; CI never touches the cluster.
+
+```mermaid
+flowchart LR
+    PUSH(["push to main"]) --> IMG["images.yml: build, Trivy scan,<br/>push GHCR + ACR (OIDC)"]
+    IMG --> PROM["promote job: commit<br/>deploy/azure/image-tag.yaml"]
+    PROM --> GIT[("git main")]
+    GIT -- "polled" --> ARGO["Argo CD on AKS"]
+    ARGO -- "sync chart with the new tag" --> AKS["ChargeFlow pods"]
+    ACR[("ACR")] -- "AcrPull" --> AKS
+    IMG --> ACR
+```
+
+`scripts/azure-smoke.ps1 -Host <ingress host> -StationId CF-001 ...` checks a deployment end to end through
+its public host: one real OCPP session over `wss://` with Basic auth, the CDR in `/api/cdrs` and in OCPI,
+no anomaly, and that actuator, unauthenticated API calls and unauthenticated stations are refused
+(`-DryRun` and `-SelfTest` work offline).
 
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
-`.github/workflows/images.yml` covers the container side, in three jobs:
+`.github/workflows/terraform.yml` runs the static checks of the Azure code (terraform fmt/validate of
+both roots, tflint, checkov, `scripts/terraform-policy-check.ps1`, `scripts/argocd-check.ps1`); it never
+plans or applies. `.github/workflows/images.yml` covers the container side, in four jobs:
 
 - **images**: builds the seven service images from `docker/service.Dockerfile` (one matrix entry per
   module) and scans each with Trivy. Any fixable `HIGH` or `CRITICAL` vulnerability fails the job.
@@ -497,7 +569,10 @@ and images from ACR tagged by `deploy/azure/image-tag.yaml`. The file lists the 
   The pushed image is the scanned one (re-tagged, not rebuilt). Fixable findings in the Spring Boot BOM
   are patched by version overrides in the root `pom.xml` (Jackson, Netty, Tomcat, PostgreSQL driver,
   lz4, snappy); the few findings with no fix on the supported line are listed in `.trivyignore`, each
-  with its reason and a review-by date.
+  with its reason and a review-by date. Once the Azure repository variables exist, the same scanned
+  image is also pushed to ACR as `<acr>/chargeflow-<module>:<sha>` (OIDC login, no stored secret).
+- **promote** (pushes to `main` with the Azure variables set): after every image is in ACR, commits the
+  SHA to `deploy/azure/image-tag.yaml` (`[skip ci]`), which Argo CD then rolls out.
 - **charts**: `helm lint` and `helm template | kubeconform` for both charts (the app chart also with
   the observability flags of `kind-up.ps1 -WithObservability`, and with `values-azure.yaml` plus
   placeholder environment values), the render assertions of `scripts/helm-azure-check.ps1`, then
@@ -576,7 +651,20 @@ Phase 2 makes the services run on Kubernetes and makes them observable:
 - CI image builds with Trivy scans and a kind smoke test
 - a k6 load test with published, measured numbers ([docs/performance.md](docs/performance.md))
 
-Not in scope yet: authentication, OCPI roaming, driver and fleet cards, cloud deployment.
+Phase 3 makes it a networked product and puts it on Azure:
+
+- token authentication for the API, admin and OCPI endpoints, and OCPP security profile 1 for stations
+  ([ADR 0010](docs/adr/0010-authentication.md))
+- driver and fleet cards with monthly (soft) spend limits ([ADR 0011](docs/adr/0011-card-spend-limits.md))
+- OCPI 2.2.1 Locations and CDRs for roaming partners, pull only ([ADR 0012](docs/adr/0012-ocpi-slice.md))
+- transaction anomaly rules, with optional LLM explanations that are off by default
+  ([ADR 0013](docs/adr/0013-anomaly-rules.md), [ADR 0014](docs/adr/0014-llm-explanations.md))
+- the Azure target: Terraform for AKS and the managed backends, Key Vault secret sync, ingress with TLS
+  ([ADR 0015](docs/adr/0015-azure-target.md)), Argo CD and image promotion by commit
+  ([ADR 0016](docs/adr/0016-gitops-argocd.md)), the runbook and smoke test ([docs/azure.md](docs/azure.md))
+
+Not done yet: the first real apply to Azure (a human step in the runbook; Event Hubs' Kafka compatibility
+is proven only then), OCPI registration and push, a production profile without seed data, multi-region.
 [docs/architecture.md](docs/architecture.md) lists the known limits. The load test saturated
 session-service's three serial Kafka listener threads at 600 stations, at 4.70 to 6.16 ms per event (by
 run), mostly database transaction time. It has not yet separated listener concurrency from Postgres commit
@@ -585,3 +673,5 @@ latency.
 M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E ✅
 
 P2: Container images ✅ · Metrics and tracing ✅ · Consumer failure policy ✅ · Helm on kind ✅ · Observability and SLO ✅ · CI images and scans ✅ · Load test ✅
+
+P3: Authentication ✅ · Cards and spend limits ✅ · OCPI 2.2.1 ✅ · Anomaly rules ✅ · LLM explanations (optional) ✅ · Azure values ✅ · Terraform ✅ · Argo CD and promotion ✅ · Runbook and smoke ✅ · First real apply ⏳

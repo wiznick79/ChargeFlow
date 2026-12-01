@@ -11,6 +11,16 @@
 //   RAMP_SECONDS  ramp from 0 to STATIONS (default 60)
 //   HOLD_SECONDS  hold at STATIONS (default 300)
 //
+// Optional, for one real station behind TLS and station authentication (scripts/azure-smoke.ps1); when
+// none of them is set the test behaves exactly as described above:
+//   GATEWAY_URL       may also be wss://<host>/ocpp (only ws:// and wss:// are accepted)
+//   STATION_ID        fixed station id instead of CF-<1000 + VU>; only with STATIONS=1 (one VU)
+//   STATION_PASSWORD  station secret: the WebSocket handshake sends
+//                     Authorization: Basic base64(<station id>:<secret>) (OCPP security profile 1)
+//   ID_TAG            card for Authorize/Start/StopTransaction (default CARD-001)
+//   MAX_SESSIONS      sessions per VU, then the VU idles until the scenario ends (default: no limit)
+//   RTT_P95_MS        threshold of the p95 call RTT in ms (default 500)
+//
 // Metrics: ocpp_call_rtt_ms (Trend, CALL sent -> CALLRESULT received, tagged by action) and
 // sessions_completed (Counter, StopTransaction answered). Thresholds: p95 RTT < 500 ms, checks > 99 %.
 
@@ -18,14 +28,29 @@ import { WebSocket } from 'k6/websockets';
 import { setTimeout } from 'k6/timers';
 import { check } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
+import encoding from 'k6/encoding';
 import exec from 'k6/execution';
 
 const GATEWAY_URL = __ENV.GATEWAY_URL || 'ws://localhost:8080/ocpp';
 const STATIONS = parseInt(__ENV.STATIONS || '1', 10);
 const RAMP_SECONDS = parseInt(__ENV.RAMP_SECONDS || '60', 10);
 const HOLD_SECONDS = parseInt(__ENV.HOLD_SECONDS || '300', 10);
+const STATION_ID = __ENV.STATION_ID || '';
+const STATION_PASSWORD = __ENV.STATION_PASSWORD || '';
+const MAX_SESSIONS = __ENV.MAX_SESSIONS ? parseInt(__ENV.MAX_SESSIONS, 10) : Infinity;
+const RTT_P95_MS = parseInt(__ENV.RTT_P95_MS || '500', 10);
 
-const ID_TAG = 'CARD-001';
+if (!/^wss?:\/\//.test(GATEWAY_URL)) {
+    throw new Error(`GATEWAY_URL must start with ws:// or wss:// (got ${GATEWAY_URL})`);
+}
+if (STATION_ID && STATIONS !== 1) {
+    throw new Error('STATION_ID needs STATIONS=1: one fixed station id cannot be shared by several VUs');
+}
+if (!(MAX_SESSIONS >= 1)) {
+    throw new Error('MAX_SESSIONS must be a positive integer');
+}
+
+const ID_TAG = __ENV.ID_TAG || 'CARD-001';
 const CONNECTOR_ID = 1;
 const METER_VALUES_PER_SESSION = 6;
 const METER_INTERVAL_MS = 1000;
@@ -50,7 +75,7 @@ export const options = {
         },
     },
     thresholds: {
-        ocpp_call_rtt_ms: ['p(95)<500'],
+        ocpp_call_rtt_ms: [`p(95)<${RTT_P95_MS}`],
         checks: ['rate>0.99'],
     },
     summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max', 'count'],
@@ -62,6 +87,7 @@ export const options = {
 // duplicate instead of processing it.
 let meterWh = 1000 + __VU * 10;
 let callCounter = 0;
+let sessionsDone = 0;
 const idPrefix = Math.random().toString(36).slice(2, 10);
 
 function sleepMs(ms) {
@@ -74,7 +100,12 @@ function now() {
 
 /** Wraps one WebSocket in request/response calls matched by OCPP unique id. */
 function connect(stationId) {
-    const ws = new WebSocket(`${GATEWAY_URL}/${stationId}`, 'ocpp1.6');
+    // Basic auth only when a station secret is given; otherwise the exact handshake of the load test.
+    const ws = STATION_PASSWORD
+        ? new WebSocket(`${GATEWAY_URL}/${stationId}`, 'ocpp1.6', {
+            headers: { Authorization: `Basic ${encoding.b64encode(`${stationId}:${STATION_PASSWORD}`)}` },
+        })
+        : new WebSocket(`${GATEWAY_URL}/${stationId}`, 'ocpp1.6');
     const pending = new Map();
     let closed = false;
 
@@ -189,17 +220,19 @@ async function runSession(conn) {
         transactionId, idTag: ID_TAG, meterStop: meterWh, timestamp: now(), reason: 'Local',
     });
     sessionsCompleted.add(1);
+    sessionsDone++;
 }
 
 export default async function () {
     const deadline = exec.scenario.startTime + (RAMP_SECONDS + HOLD_SECONDS) * 1000;
-    if (deadline - Date.now() < SESSION_BUDGET_MS) {
-        // Too late for a whole session: idle until the scenario ends instead of reconnecting.
+    if (deadline - Date.now() < SESSION_BUDGET_MS || sessionsDone >= MAX_SESSIONS) {
+        // Too late for a whole session (or MAX_SESSIONS done): idle until the scenario ends instead
+        // of reconnecting.
         await sleepMs(Math.max(deadline - Date.now(), 1000));
         return;
     }
 
-    const stationId = `CF-${1000 + __VU}`;
+    const stationId = STATION_ID || `CF-${1000 + __VU}`;
     const conn = connect(stationId);
     let connected = false;
     try {
@@ -218,7 +251,7 @@ export default async function () {
         await callChecked(conn, 'BootNotification', {
             chargePointVendor: 'ChargeFlow k6', chargePointModel: 'K6-LOAD', firmwareVersion: '1.0.0',
         }, (p) => p && p.status === 'Accepted');
-        while (deadline - Date.now() >= SESSION_BUDGET_MS) {
+        while (deadline - Date.now() >= SESSION_BUDGET_MS && sessionsDone < MAX_SESSIONS) {
             await runSession(conn);
         }
     } catch (err) {

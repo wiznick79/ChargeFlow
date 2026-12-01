@@ -93,7 +93,9 @@ positions for its stations.
    **Deviation from the brief, following the specification:** the brief asked for `limit=101` to be
    answered with status 2001. OCPI 2.2.1 says the server may return fewer objects than requested
    because it "limits the maximum number of objects to return", and that `X-Limit` reports that
-   maximum; its own example caps a request for 2000 at 100. So a limit above 100 is capped
+   maximum; its own example caps a request for 2000 at 100 (`transport_and_format.asciidoc`,
+   "Pagination Examples", branch `release-2.2.1-bugfixes` of github.com/ocpi/ocpi, checked 2026-12-01:
+   `limit=2000` answered with a `Link` of `limit=100` and `X-Limit` 100). So a limit above 100 is capped
    (`X-Limit: 100`, status 1000). `limit=0`, a negative `limit` or `offset`, a non-integer, an
    unparsable date or `date_from >= date_to` remain invalid: HTTP 200 with `status_code` 2001 (OCPI:
    a request that reaches the OCPI layer gets an OCPI status, not an HTTP error). Dates without an
