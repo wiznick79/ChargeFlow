@@ -66,8 +66,10 @@ tests:
         alertname: EventLatencySLOFastBurn
         exp_alerts: []
 
-  # 80 % within 2 s, summed over two pods (75 % and 85 %): SLI 0.8, burn rate 20 on both windows.
-  # The alert is pending for 2 m (for: 2m), then fires; it is firing at 12 m.
+  # 80 % within 2 s, summed over two pods (75 % and 85 %): SLI 0.8, burn rate 20. With only 10 minutes
+  # of data the 1h ratio is really a 10-minute ratio, so this case does not tell the two windows
+  # apart; the two cases after it do. The alert is pending for 2 m (for: 2m), then fires; it is
+  # firing at 12 m.
   - interval: 1m
     input_series:
       - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="2.0"}'
@@ -105,3 +107,81 @@ tests:
                 More than 14.4 % of station events took longer than 2 s from gateway receipt to
                 session-service over both the last 5 minutes and the last hour. At this rate the
                 28-day error budget of 1 % is gone in under two days.
+
+  # The two windows must both burn (ANDed). The next two cases run 70+ minutes, so the 1h window
+  # really covers an hour and differs from the 5m one. 100 events per minute. In PromQL the window
+  # (t-5m, t] holds 4 one-minute increases and (t-1h, t] holds 59.
+
+  # Short burst that the 1h window absorbs: 70 minutes all good, then 8 minutes at 50 % good. At 78 m
+  # the 5m ratio is 0.5 (burn 50) but the 1h ratio is 5500/5900 = 0.932 (burn 6.8), so no page. With
+  # `or` instead of `and`, or without the 1h clause, the 5m clause alone has held for 6 minutes (more
+  # than for: 2m) and the alert would be firing.
+  - interval: 1m
+    input_series:
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="2.0"}'
+        values: '0+100x70 7050+50x7'
+      - series: 'chargeflow_session_event_latency_seconds_count{application="session-service",instance="10.0.0.1:8082"}'
+        values: '0+100x78'
+    promql_expr_test:
+      - expr: chargeflow:session_event_latency:good_ratio_5m
+        eval_time: 78m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_5m'
+            value: 0.5
+      - expr: chargeflow:session_event_latency:good_ratio_1h
+        eval_time: 78m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_1h'
+            value: 0.9322033898305084
+    alert_rule_test:
+      - eval_time: 78m
+        alertname: EventLatencySLOFastBurn
+        exp_alerts: []
+
+  # Long bad period, then recovery: 40 minutes at 50 % good (both windows burn, the alert fires),
+  # then 30 minutes all good. At 70 m the 1h ratio is still 4450/5900 = 0.754 (burn 24.6) but the 5m
+  # ratio is 1, so the alert has stopped: the short window ends the page soon after the problem does.
+  # With `or` instead of `and`, the 1h clause alone would keep it firing.
+  - interval: 1m
+    input_series:
+      - series: 'chargeflow_session_event_latency_seconds_bucket{application="session-service",instance="10.0.0.1:8082",le="2.0"}'
+        values: '0+50x40 2100+100x29'
+      - series: 'chargeflow_session_event_latency_seconds_count{application="session-service",instance="10.0.0.1:8082"}'
+        values: '0+100x70'
+    promql_expr_test:
+      - expr: chargeflow:session_event_latency:good_ratio_5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_5m'
+            value: 0.5
+      - expr: chargeflow:session_event_latency:good_ratio_1h
+        eval_time: 30m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_1h'
+            value: 0.5
+      - expr: chargeflow:session_event_latency:good_ratio_5m
+        eval_time: 70m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_5m'
+            value: 1
+      - expr: chargeflow:session_event_latency:good_ratio_1h
+        eval_time: 70m
+        exp_samples:
+          - labels: 'chargeflow:session_event_latency:good_ratio_1h'
+            value: 0.7542372881355932
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: EventLatencySLOFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: event-latency
+            exp_annotations:
+              summary: Event-latency SLO error budget burning more than 14.4x too fast
+              description: >-
+                More than 14.4 % of station events took longer than 2 s from gateway receipt to
+                session-service over both the last 5 minutes and the last hour. At this rate the
+                28-day error budget of 1 % is gone in under two days.
+      - eval_time: 70m
+        alertname: EventLatencySLOFastBurn
+        exp_alerts: []
