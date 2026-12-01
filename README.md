@@ -326,9 +326,15 @@ on are in [docs/performance.md](docs/performance.md).
 
 `load-test.ps1` scales the simulator to 0 for the run (and restores it), runs `grafana/k6:2.4.0` in
 Docker on the `kind` network against the gateway NodePort, waits until the consumers' committed
-Kafka lag is 0, port-forwards Prometheus for the test window, and writes `load/results/<timestamp>-<n>st.json` (k6 summary) and `.cluster.json` (SLI,
-consumer lag, per-pod CPU and memory, Hikari, Kafka listener timings). It exits non-zero when a k6
-threshold (p95 call round trip < 500 ms, checks > 99 %) fails.
+Kafka lag is 0, port-forwards Prometheus for the test window, and writes
+`load/results/<timestamp>-<n>st.json` (k6 summary) and `.cluster.json` (SLI, consumer lag, per-pod
+CPU and memory, Hikari, Kafka listener timings). Exit codes:
+
+- k6's own code when a k6 threshold fails (99; the thresholds are p95 call round trip < 500 ms and
+  checks > 99 %)
+- 97 when the consumers did not drain within `-DrainMinutes`
+- 98 when the window SLI is below `-SloTarget` (default 0.99)
+- 0 otherwise
 
 ## Continuous integration
 
@@ -410,8 +416,10 @@ Phase 2 makes the services run on Kubernetes and makes them observable:
 - a k6 load test with published, measured numbers ([docs/performance.md](docs/performance.md))
 
 Not in scope yet: authentication, OCPI roaming, driver and fleet cards, cloud deployment.
-[docs/architecture.md](docs/architecture.md) lists the known limits; the first one the load test
-found is session-service's Kafka listener concurrency.
+[docs/architecture.md](docs/architecture.md) lists the known limits. The load test saturated
+session-service's three serial Kafka listener threads at 600 stations, at 4.70 to 6.16 ms per event (by
+run), mostly database transaction time. It has not yet separated listener concurrency from Postgres commit
+latency.
 
 M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E ✅
 

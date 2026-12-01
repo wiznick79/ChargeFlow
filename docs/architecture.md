@@ -268,7 +268,7 @@ flowchart LR
             TEMPO["Tempo"]
         end
     end
-    ST -- "ws :8080" --> GW
+    ST -- "ws :8080 (host) / :30080 (kind network, k6)" --> GW
     BR -- ":8084" --> API
     BR -- ":3000" --> GRAF
     SIM --> GW
@@ -302,10 +302,15 @@ them, over a rolling 28 days.
   `le="2.0"` bucket (`deploy/helm/chargeflow/files/slo-rules.yaml`, unit-tested with promtool).
 - **Alert:** `EventLatencySLOFastBurn` (severity `page`) fires when the 5 m and the 1 h error ratio
   both exceed 14.4 x the 1 % budget for 2 minutes.
-- **Measured** ([performance.md](performance.md), k6 on kind): SLI 1 at 100 stations. At 300 stations
-  it was at the edge: 0.9953, 0.8689 and 1 in three runs. At 600 stations it was 0.0909. The first
-  limit is session-service's three Kafka listener threads (about 5 ms per event, mostly a database
-  transaction), not CPU.
+- **Measured** ([performance.md](performance.md), k6 on kind, decimals truncated): SLI 1 at 100
+  stations. At 300 stations it was at the edge: 0.9952, 0.8688 and 1 in three runs. At 600 stations
+  it was 0.0908.
+  - At 600, saturation of session-service's three serial Kafka listener threads is proven. Each
+    thread spends 4.70 to 6.16 ms per event, mostly in a database transaction; CPU was not the
+    limit.
+  - At 300, measured demand used roughly 62 to 73 % of that bound. One run was tipped by a transient
+    stall that was not diagnosed.
+  - Postgres commit latency and listener concurrency are equal suspects for the per-event cost.
 
 ## Known limits
 
@@ -318,6 +323,11 @@ them, over a rolling 28 days.
   one-node kind cluster; the infra chart has no backups, TLS or authentication and Kafka runs with
   replication factor 1 (ADR 0009). The gateway keeps each station's WebSocket in memory
   (`ConnectionRegistry`), so more gateway replicas spread stations but do not share them.
-- Event throughput is bounded by session-service's `spring.kafka.listener.concurrency: 3` and one
-  database transaction per event. On the test machine the SLO broke at 300 stations in one of three
-  runs ([performance.md](performance.md)). Those numbers are for one machine, not a production sizing.
+- Event throughput is bounded by session-service's three serial listener threads
+  (`spring.kafka.listener.concurrency: 3`) times the per-event cost, which is mostly one database
+  transaction.
+  - On the test machine that bound was saturated at 600 stations. At 300 stations one of three runs
+    broke after an undiagnosed stall ([performance.md](performance.md)).
+  - Whether concurrency or Postgres commit latency dominates is not yet separated. The next step is
+    a run with concurrency 6, or with Postgres WAL and commit timings.
+  - These numbers are for one machine, not a production sizing.

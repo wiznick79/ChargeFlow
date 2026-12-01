@@ -16,8 +16,10 @@
     6. writes load/results/<timestamp>-<n>st.json (k6 --summary-export) and
        load/results/<timestamp>-<n>st.cluster.json (stats API, Prometheus, docker stats)
 
-    Exits with k6's exit code: 0 when the thresholds (p95 RTT < 500 ms, checks > 99 %) pass, 99 when
-    a threshold failed.
+    Exit code: k6's own code when it is non-zero (99 = a threshold, p95 RTT < 500 ms or checks > 99 %,
+    failed); otherwise 97 when the consumers did not drain within -DrainMinutes, 98 when the window
+    SLI (events applied within 2 s) is below -SloTarget (default 0.99), 0 when all of that passed.
+    Each case prints a warning.
 
 .EXAMPLE
     ./scripts/load-test.ps1 -Stations 1 -Duration 20s -Ramp 5s     # smoke
@@ -36,6 +38,7 @@ param(
     [string]$KindNode = 'chargeflow-control-plane',
     [string]$ApiUrl = 'http://localhost:8084',
     [int]$DrainMinutes = 20,
+    [double]$SloTarget = 0.99,
     [switch]$KeepSimulator
 )
 
@@ -300,4 +303,17 @@ try {
     }
 }
 if ($null -eq $k6Exit) { exit 1 }
-exit $k6Exit
+# The k6 thresholds only see the gateway; the SLO is judged on the Prometheus window SLI.
+$code = $k6Exit
+if (-not $drained) {
+    Write-Warning "Consumers did not drain within $DrainMinutes min: the Prometheus numbers are a mid-drain snapshot"
+    if ($code -eq 0) { $code = 97 }
+}
+$sliValue = if ($prom.Count -and $prom.sli_window.result) { [double]$prom.sli_window.result[0].value } else { $null }
+if ($null -eq $sliValue -or [double]::IsNaN($sliValue)) {
+    Write-Warning 'No window SLI (no Prometheus or no events): the SLO was not checked'
+} elseif ($sliValue -lt $SloTarget) {
+    Write-Warning ("Event-latency SLI {0} is below the SLO target {1}" -f $sliValue, $SloTarget)
+    if ($code -eq 0) { $code = 98 }
+}
+exit $code

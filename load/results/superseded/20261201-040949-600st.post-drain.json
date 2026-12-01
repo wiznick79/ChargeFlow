@@ -1,0 +1,74 @@
+{
+  "note": "Evaluated by hand at evaluated_at (04:19:13 UTC), while the session-service consumer group still had committed lag (about 3,500 at 04:19:48, 0 at 04:20:24 by kafka-consumer-groups.sh --describe), so this is a mid-drain snapshot, not a post-drain one. load-test.ps1 had stopped waiting because records_lag (fetch position) was 0. station-simulator scaled to 0 before this evaluation. (This note was corrected after the fact; the values below are unchanged.)",
+  "window_start_utc": "2026-12-01T04:10:14Z",
+  "evaluated_at": 1796098753,
+  "window": "539s",
+  "results": {
+    "sli_window": {
+      "query": "(sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"} offset 539s)) / (sum(chargeflow_session_event_latency_seconds_count) - sum(chargeflow_session_event_latency_seconds_count offset 539s))",
+      "value": "0.09758414990829023"
+    },
+    "events_applied": {
+      "query": "sum(chargeflow_session_event_latency_seconds_count) - sum(chargeflow_session_event_latency_seconds_count offset 539s)",
+      "value": "242068"
+    },
+    "events_le_2s": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"} offset 539s)",
+      "value": "23622"
+    },
+    "latency_max_s": {
+      "query": "max(max_over_time(chargeflow_session_event_latency_seconds_max[539s]))",
+      "value": "208.432387473"
+    },
+    "gateway_messages_ok": {
+      "query": "sum(chargeflow_gateway_messages_total{outcome=\"ok\"}) - sum(chargeflow_gateway_messages_total{outcome=\"ok\"} offset 539s)",
+      "value": "289828"
+    },
+    "gateway_messages_ok_authorize": {
+      "query": "sum(chargeflow_gateway_messages_total{outcome=\"ok\",action=\"Authorize\"}) - sum(chargeflow_gateway_messages_total{outcome=\"ok\",action=\"Authorize\"} offset 539s)",
+      "value": "32130"
+    },
+    "events_le_0.1": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"0.1\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"0.1\"} offset 539s)",
+      "value": "14322"
+    },
+    "events_le_0.25": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"0.25\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"0.25\"} offset 539s)",
+      "value": "16538"
+    },
+    "events_le_0.5": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"0.5\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"0.5\"} offset 539s)",
+      "value": "17967"
+    },
+    "events_le_1.0": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"1.0\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"1.0\"} offset 539s)",
+      "value": "19765"
+    },
+    "events_le_5.0": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"5.0\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"5.0\"} offset 539s)",
+      "value": "31618"
+    },
+    "events_le_+Inf": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"+Inf\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"+Inf\"} offset 539s)",
+      "value": "242068"
+    }
+  },
+  "stats_after_drain": {
+    "totalEnergyWh": 28600583,
+    "sessions": {
+      "total": 91147,
+      "active": 336,
+      "completed": 90811,
+      "incomplete": 0
+    },
+    "cdrCount": 90812,
+    "revenue": [
+      {
+        "currency": "EUR",
+        "amount": 57417.08
+      }
+    ],
+    "stationsOnline": 602,
+    "stationsKnown": 603
+  }
+}
