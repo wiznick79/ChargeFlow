@@ -13,7 +13,7 @@
     3. runs grafana/k6 in Docker on the "kind" docker network against the gateway NodePort
        (ws://chargeflow-control-plane:30080/ocpp): ramp 0 -> -Stations over -Ramp, hold for -Duration
     4. samples `docker stats` of the kind node and the k6 container every 10 s
-    5. waits until both consumer groups have committed lag 0 (kafka-consumer-groups.sh in kafka-0,
+    5. waits until the three consumer groups (session-service, session-service-spend, billing-service) have committed lag 0 (kafka-consumer-groups.sh in kafka-0,
        at most -DrainMinutes), then queries Prometheus over the test window plus the drain
     6. writes load/results/<timestamp>-<n>st.json (k6 --summary-export) and
        load/results/<timestamp>-<n>st.cluster.json (stats API, Prometheus, docker stats)
@@ -190,16 +190,16 @@ try {
     Write-Host "==> k6 exit code $k6Exit ($([int]($end - $start).TotalSeconds) s)"
 
     # ---- 5. drain, then Prometheus -----------------------------------------------------------------
-    # Drained = committed lag 0 for both consumer groups, read from Kafka itself. The client metric
+    # Drained = committed lag 0 for all consumer groups, read from Kafka itself. The client metric
     # records_lag counts from the fetch position, so it reads 0 while fetched records still wait.
     Write-Host "==> Waiting up to $DrainMinutes min for the consumers to drain (committed lag 0)"
     $lagAtEnd = [ordered]@{}
-    foreach ($g in 'session-service', 'billing-service') { $lagAtEnd[$g] = Get-CommittedLag $g }
+    foreach ($g in 'session-service', 'session-service-spend', 'billing-service') { $lagAtEnd[$g] = Get-CommittedLag $g }
     Write-Host "    committed lag when k6 ended: $(($lagAtEnd.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')"
     $drainDeadline = (Get-Date).AddMinutes($DrainMinutes)
     $drained = $false
     while ((Get-Date) -lt $drainDeadline) {
-        $lags = @('session-service', 'billing-service' | ForEach-Object { Get-CommittedLag $_ })
+        $lags = @('session-service', 'session-service-spend', 'billing-service' | ForEach-Object { Get-CommittedLag $_ })
         if (($lags | Where-Object { $_ -ne 0 }).Count -eq 0) { $drained = $true; break }
         Start-Sleep -Seconds 10
     }

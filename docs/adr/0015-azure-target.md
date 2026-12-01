@@ -48,14 +48,16 @@ All new values are off by default, and the default render is byte-identical to t
   falling back to the local `chargeflow/<module>:dev` images. The tag lives in
   `deploy/azure/image-tag.yaml` (placeholder `bootstrap`), which CI rewrites on promotion (Task 10).
 - **Ingress:** two Ingress objects on the one host, both with TLS Secret `chargeflow-tls`:
-  `chargeflow` routes `/api`, `/swagger-ui.html` (Exact), `/swagger-ui`, `/v3/api-docs` to
+  `chargeflow` routes `/api` to
   api-dashboard, `/ocpi` to ocpi-service and `/admin` to session-service (role `admin` is enforced
   there, ADR 0010); `chargeflow-ocpp` routes `/ocpp` to ocpp-gateway with
   `nginx.ingress.kubernetes.io/proxy-read-timeout` and `proxy-send-timeout` of 3600 s (an OCPP
   WebSocket idles between heartbeats far longer than NGINX's 60 s default; the upgrade itself needs no
   annotation). The route list is fixed in the template: no catch-all `/`, no default backend, so
   `/actuator/**` (open by design, ADR 0010), Grafana and Argo CD are not reachable from outside.
-  `/swagger-ui` is in the list because `/swagger-ui.html` redirects to `/swagger-ui/index.html`.
+  Swagger UI (`/swagger-ui`, `/swagger-ui.html`, `/v3/api-docs`) is deliberately not routed: auth leaves only
+  `/actuator/**` open and springdoc declares no bearer scheme, so a browser would only get 401. Use
+  `kubectl port-forward svc/api-dashboard` for Swagger UI.
   api-dashboard's static dashboard page is not exposed: behind the token auth it would not work (its
   `fetch` calls send no token); use `kubectl port-forward` for it.
   Only `chargeflow` carries `cert-manager.io/cluster-issuer: letsencrypt`, so exactly one Certificate
@@ -163,7 +165,7 @@ longer be created by existing customers since 2026-10-01 and retires on 2028-09-
 Microsoft's retirement FAQ. These dates are taken from the plan and not re-checked here. Managed Redis
 listens with TLS on port 10000; the services use access-key auth (`SPRING_DATA_REDIS_PASSWORD`). Its
 availability and persistence differ from the AOF of the kind StatefulSet; see "Terraform data
-services" below (plan decision 14: fix the Redis transaction counter before Task 11).
+services" below (plan decision 14, fixing the Redis transaction counter before Task 11, is still open: Task 11 shipped without it; the operator records acceptance of the replica-only AOF risk in [azure.md](../azure.md)).
 
 ### Terraform foundation (Task 8)
 
@@ -249,7 +251,7 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   flushed second. For the transaction-id counter (`chargeflow:transaction-id`, an `INCR`) a lost
   increment means the counter goes back and hands out an id that a stored session already has: exactly
   the risk in [architecture.md, Known limits](../architecture.md#known-limits). It must be re-evaluated
-  before relying on Managed Redis for it, and plan decision 14 (fix the counter before Task 11) stands.
+  before relying on Managed Redis for it, and plan decision 14 (fix the counter) is still open: Task 11 shipped without it, and the operator records acceptance of the replica-only AOF risk in [azure.md](../azure.md).
 - **Event Hubs Standard, 1 throughput unit, TLS 1.2 minimum**, one event hub per topic of `Topics.java`
   plus the `.dlt` topic of each consumed topic: `ocpp.station-events`, `session.completed`,
   `billing.cdr-created` with 6 partitions (the partition count of the services' `NewTopic` beans and of

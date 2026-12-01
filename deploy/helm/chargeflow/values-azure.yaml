@@ -92,8 +92,10 @@ x-secret-env:
 # Hikari pool of the five database services (YAML merge key `<<: *dbPool` below). Postgres B_Standard_B1ms
 # allows 50 connections, 35 of them for users (Azure reserves 15; Terraform postgres_sku_name, ADR 0015):
 # 5 services x 3 x 2 (old + new pod while every Deployment surges at once in a sync) = 30 <= 35.
-# Spring's default (10, all opened eagerly) would need 50-100. Load tests: session-service, the busiest,
-# peaked at 3 active connections (docs/performance.md). Flyway uses the same pool.
+# Spring's default (10, all opened eagerly) would need 50-100. The load-test figure (session-service peaked at 3
+# active connections, docs/performance.md) predates Phase 3: it does not count the 6 listener threads (3 session +
+# 3 CDR spend), the admin endpoints and the reconciler. Pool 3 may need raising (and the sku, B2s) if the first-apply
+# check (watch for Hikari 'Connection is not available' in the logs) shows waits. Flyway uses the same pool.
 x-db-pool:
   dbPool: &dbPool
     SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "3"

@@ -1,5 +1,10 @@
 # Performance: k6 load test on kind
 
+**These measurements were taken before Phase 3.** Since then session-service runs a second listener container
+(`CdrSpendListener`, group `session-service-spend`, default concurrency 3) that does an extra transaction per CDR
+(advisory lock, spend upsert, evaluation). The per-CDR work of that listener has not been load-tested, and the
+numbers below do not include it. `load-test.ps1` now also waits for that group to drain.
+
 Everything on this page was measured on 2026-12-01 on one desktop and comes from the raw files in
 [`load/results`](../load/results). Measured values are not estimated or extrapolated. Where a
 number is derived from measured ones, the text says so and shows the arithmetic. Decimals shown

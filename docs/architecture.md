@@ -438,7 +438,7 @@ flowchart TB
     EMSP --> NGINX
     LE --> NGINX
     NGINX -- "/ocpp" --> GWA
-    NGINX -- "/api, /swagger-ui, /v3/api-docs" --> APIA
+    NGINX -- "/api" --> APIA
     NGINX -- "/ocpi" --> OCPIA
     NGINX -- "/admin" --> SESA
     CM -- "certificate chargeflow-tls" --> NGINX
@@ -449,7 +449,7 @@ flowchart TB
 ```
 
 - **Public surface:** one host, two Ingress objects: `/ocpp` (WebSocket, 3600 s proxy timeouts) and
-  `/api`, `/swagger-ui.html`, `/swagger-ui`, `/v3/api-docs`, `/ocpi`, `/admin`. No catch-all, so
+  `/api`, `/ocpi`, `/admin` (Swagger UI is not routed: use `kubectl port-forward svc/api-dashboard`). No catch-all, so
   `/actuator`, Grafana and Argo CD are not reachable from outside. Port 80 is open for HTTP-01.
 - **Private data plane:** Postgres is VNet-integrated, Managed Redis and Event Hubs have private
   endpoints; none has a public endpoint (`scripts/terraform-policy-check.ps1` enforces it). The API
@@ -503,6 +503,14 @@ them, over a rolling 28 days.
 - **Anomaly rules have blind spots** (ADR 0013): only session averages (no meter-value series), one
   threshold for all stations, overlap only found after the second session completed and within the
   48 h lookback, shared fleet cards look like clones. Findings are a list nobody is alerted about.
+- `GET /api/anomalies` answers 500 until anomaly-service has run its Flyway migration (api-dashboard reads the
+  `anomaly` schema read-only).
+- **The dev seed migration resets operator card status:** `R__dev_seed_cards.sql` upserts with
+  `ON CONFLICT DO UPDATE SET status = EXCLUDED.status` and Azure runs the dev profile, so any later edit of
+  that file resets an operator BLOCK or LIMIT_REACHED on `CARD-001..003`.
+- **Card and station-credential sync use a fixed `:sync` temp key** (`CardSync.publish()`,
+  `StationCredentialSync.run()`) guarded by JVM-local synchronization only, so with more than one replica two
+  pods starting at once could clobber each other's temp key. Replicas are 1 everywhere today.
 - **No retention:** `processed_event` (session, anomaly), published `outbox` rows, `cdr_applied`,
   `card_spend`, `seen_session` and `anomaly` only grow.
 - **OCPI is a pull-only CPO slice** (ADR 0012): no credentials registration, no push, no Sessions,

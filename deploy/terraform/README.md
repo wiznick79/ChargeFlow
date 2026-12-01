@@ -107,7 +107,7 @@ variables `workload_namespace` / `workload_service_account`.
 | `postgres_storage_mb` | `32768` | cost lever: smallest size; auto-grow is on and storage never shrinks |
 | `postgres_backup_retention_days` | `7` | 7-35; 7 is the minimum |
 | `redis_sku_name` | `Balanced_B0` | cost lever: smallest Managed Redis SKU; `NoCluster` needs 25 GB or less; Managed Redis cannot scale down |
-| `redis_high_availability_enabled` | `true` | cost lever: `false` halves the nodes but drops the SLA and all persistence (needs `redis_persistence = "none"`); changing it recreates the instance (new access key, empty data) |
+| `redis_high_availability_enabled` | `true` | cost lever: `false` drops the SLA and all persistence (needs `redis_persistence = "none"`); changing it recreates the instance (new access key, empty data) |
 | `redis_persistence` | `aof` | `aof`, `rdb` (hourly) or `none`; see ADR 0015 on the transaction counter |
 | `eventhubs_capacity` | `1` | cost lever: throughput units (1-40), auto-inflate off |
 | `tags` | project, managed-by | |
@@ -250,7 +250,7 @@ cluster's client certificate and key and lives in the same private state account
 | `state_storage_account_name` | (required) | the account printed by `scripts/azure-bootstrap.ps1` |
 | `state_container_name`, `foundation_state_key` | `tfstate`, `chargeflow.tfstate` | where this root's state is |
 | `acme_email` | (required) | Let's Encrypt contact; personal, so only in the git-ignored `terraform.tfvars` or `TF_VAR_acme_email` |
-| `acme_server` | `staging` | `production` only after staging issued a certificate (ADR 0016: rate limits; then delete Secret `chargeflow/chargeflow-tls` to reissue) |
+| `acme_server` | `staging` | `production` only after staging issued a certificate (ADR 0016: rate limits; then delete Secret `chargeflow/chargeflow-tls` to reissue); wait until the ClusterIssuer points at production before the certificate is requested (ordering in [docs/azure.md](../../docs/azure.md), the ACME switch) |
 | `dns_label` | `null` = `chargeflow-<name_suffix>` | public host `<dns_label>.<location>.cloudapp.azure.com` |
 | `argocd_chart_version`, `argocd_apps_chart_version` | `10.20.2`, `2.0.10` | checked 2026-12-01 |
 

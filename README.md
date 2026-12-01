@@ -254,7 +254,8 @@ How the tokens are generated and stored on Azure (Key Vault, only their SHA-256)
 
 ## REST API
 
-Read-only; interactive docs at `/swagger-ui.html`, machine-readable at `/v3/api-docs`. Timestamps are
+Read-only; interactive docs at `/swagger-ui.html`, machine-readable at `/v3/api-docs` (not routed by the Azure
+ingress: use `kubectl port-forward svc/api-dashboard` there). Timestamps are
 ISO-8601 UTC. Errors are `application/problem+json`. See [ADR 0005](docs/adr/0005-read-api-and-dashboard.md).
 
 | Endpoint | Description |
@@ -268,6 +269,9 @@ ISO-8601 UTC. Errors are `application/problem+json`. See [ADR 0005](docs/adr/000
 
 Paging: `page` is 0-based, `size` is 1-100 (default 20); responses carry `items`, `page`, `size`,
 `totalItems`, `totalPages`.
+
+`GET /api/anomalies` answers 500 until anomaly-service has run its Flyway migration (api-dashboard reads the
+`anomaly` schema read-only and does not create it).
 
 ```powershell
 curl "http://localhost:8084/api/sessions?stationId=CF-001&size=5"
@@ -495,7 +499,8 @@ docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool 
 ### Load test
 
 A k6 script drives the gateway with virtual OCPP stations; results and the hardware they were measured
-on are in [docs/performance.md](docs/performance.md).
+on are in [docs/performance.md](docs/performance.md). Those numbers were taken before Phase 3; the CDR spend
+listener (`session-service-spend`) has not been load-tested.
 
 ```powershell
 ./scripts/kind-up.ps1 -WithObservability

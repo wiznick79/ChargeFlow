@@ -23,8 +23,8 @@ global:
   imageRegistry: ""   # e.g. <acr-name>.azurecr.io
   imageTag: ""        # deploy/azure/image-tag.yaml, rewritten by CI
 
-# Public HTTPS entry (ADR 0015). Routes /ocpp (WebSocket) to ocpp-gateway, /api, /swagger-ui.html,
-# /swagger-ui and /v3/api-docs to api-dashboard, /ocpi to ocpi-service and /admin to session-service;
+# Public HTTPS entry (ADR 0015). Routes /ocpp (WebSocket) to ocpp-gateway, /api
+# to api-dashboard, /ocpi to ocpi-service and /admin to session-service;
 # nothing else (no /actuator, no Grafana). The /ocpp route is a separate Ingress with long proxy
 # timeouts for the station WebSockets.
 ingress:
