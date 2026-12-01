@@ -12,7 +12,7 @@ material it builds on is [deploy/terraform/README.md](../deploy/terraform/README
 variables, outputs, destroy), [ADR 0015](adr/0015-azure-target.md) (Azure services, chart values,
 secrets) and [ADR 0016](adr/0016-gitops-argocd.md) (Argo CD, promotion, ACME).
 
-Commands are PowerShell 7 from the repository root. `<...>` are values you fill in, mostly Terraform
+Commands are PowerShell 7.4+ from the repository root. `<...>` are values you fill in, mostly Terraform
 outputs.
 
 ## What gets built
@@ -39,7 +39,7 @@ The diagram with every component is in [architecture.md](architecture.md#deploym
 | Permission to create user-assigned managed identities with federated credentials | `modules/identity` (covered by Contributor) |
 | az CLI, logged in | `az login`; nothing here logs in for you |
 | Terraform **1.17.x** (validated with 1.17.2; `required_version = "~> 1.17"`) | Both roots; the provider lock files pin azurerm 4.81.0, random 3.9.1, time 0.14.2, helm 3.3.0, kubernetes 3.6.0 |
-| PowerShell 7.2+ | the scripts |
+| PowerShell **7.4 or later** (a currently supported release; 7.4 is .NET 8) | the scripts (`#Requires -Version 7.4`): `azure-smoke.ps1` reads the WebSocket handshake status with .NET APIs that do not exist before .NET 7, so 7.2 (.NET 6) cannot run it |
 | kubectl | diagnostics (Docker Desktop ships one; `az aks install-cli` also works) |
 | Docker | `scripts/azure-smoke.ps1` runs k6 in a container |
 | Admin rights on the GitHub repository | repository variables, OIDC subject check, branch protection decision |
@@ -181,21 +181,29 @@ function Get-Sha256Hex([string] $Text) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).ToLowerInvariant()
 }
 
-$apiToken = New-ChargeFlowToken
-Set-Clipboard -Value $apiToken            # paste it into your password manager now
+function Read-Secret([string] $Prompt) {      # typed or pasted, never echoed
+    [System.Net.NetworkCredential]::new('', (Read-Host -AsSecureString $Prompt)).Password
+}
+
+# Preferred: let the password manager generate each token (43+ characters of letters, digits, '-' and
+# '_'; no spaces) and paste it into the hidden prompt. Nothing passes through the clipboard of this shell.
+$apiToken = Read-Secret 'operator token (from the password manager)'
 az keyvault secret set --vault-name $kv --name api-token-sha256 --value (Get-Sha256Hex $apiToken) --output none
 
-$ocpiToken = New-ChargeFlowToken
-Set-Clipboard -Value $ocpiToken           # password manager again (this is what the partner gets)
+$ocpiToken = Read-Secret 'OCPI partner token (from the password manager)'
 az keyvault secret set --vault-name $kv --name ocpi-token-sha256 --value (Get-Sha256Hex $ocpiToken) --output none
-Set-Clipboard -Value ' '
 
 az keyvault secret list --vault-name $kv --query '[].name' -o tsv   # five names
 ```
 
+Alternative: `$apiToken = New-ChargeFlowToken` (256 bits from the OS random generator) and hand it to the
+password manager with `Set-Clipboard -Value $apiToken`. Be aware that on Windows with clipboard history
+(Win+V) or clipboard sync turned on, the token stays in that history (and may be synced) until you delete
+the entry there; overwriting the clipboard does not remove it. Prefer the prompt above if that is on.
+
 Only the hash appears on the `az` command line; a SHA-256 of a 256-bit random token reveals nothing.
-Keep `$apiToken` and `$ocpiToken` in this session for steps 8 to 11, or read them back from the
-password manager later with `Read-Host -AsSecureString`.
+Keep `$apiToken` and `$ocpiToken` in this session for steps 8 to 11, or read them again later with
+`Read-Secret`.
 
 Rotation (later): set a new hash, then `kubectl -n chargeflow rollout restart deployment` (environment
 variables are read at container start; the CSI driver refreshes the synced Secret every 2 minutes).
@@ -291,7 +299,8 @@ $auth = @{ Authorization = "Bearer $apiToken" }
 
 # Station secret, returned exactly once (a second PUT rotates it). Keep it in a variable, not on screen.
 $stationSecret = (Invoke-RestMethod -Method Put -Uri "https://$h/admin/stations/CF-001/credential" -Headers $auth).secret
-Set-Clipboard -Value $stationSecret     # password manager; the station (or the smoke) needs it
+# Hand it to the password manager / the station. Set-Clipboard works, but see step 4 on Windows
+# clipboard history; the smoke test below can use $stationSecret from this session directly.
 
 # Cards: the dev seed already has CARD-001..CARD-003 (ACCEPTED) and CARD-BAD (BLOCKED).
 Invoke-RestMethod -Uri "https://$h/admin/cards" -Headers $auth | Format-Table idTag, status, monthlyLimit, currency
@@ -315,15 +324,43 @@ kubectl get challenges -A                                    # empty once issued
 curl.exe -skI "https://$h/api/stations"                       # 401: the path works, the cert is untrusted
 ```
 
+What a staging certificate looks like: browsers refuse it (`NET::ERR_CERT_AUTHORITY_INVALID` or
+similar), `curl.exe -sI` without `-k` fails with `SSL certificate problem: unable to get local issuer
+certificate`, and its issuer name starts with `(STAGING)`. To see the issuer of the certificate that is
+actually served (the certificate is public, nothing secret is printed):
+
+```powershell
+function Get-ServedIssuer([string] $HostName) {
+    $tcp = [Net.Sockets.TcpClient]::new($HostName, 443)
+    $ssl = [Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
+    try { $ssl.AuthenticateAsClient($HostName); $ssl.RemoteCertificate.Issuer } finally { $ssl.Dispose(); $tcp.Dispose() }
+}
+Get-ServedIssuer $h        # staging: CN=(STAGING) ...; production: an issuer without (STAGING)
+```
+
 Record the time from the addons apply to `READY True` (results section). When staging issued a
-certificate:
+certificate, switch in this order. The apply only changes the root Application's values; the ClusterIssuer
+changes when Argo CD has synced the `cluster-issuer` Application, and a certificate requested before that
+comes from staging again.
 
 ```powershell
 terraform -chdir=deploy/terraform/addons apply -var 'state_storage_account_name=<account>' -var 'acme_server=production'
-kubectl -n chargeflow delete secret chargeflow-tls           # cert-manager re-issues from production
-kubectl -n chargeflow get certificate -w
-curl.exe -sI "https://$h/api/stations"                        # now without -k: trusted, 401
+
+# 1. wait until the issuer points at production (repeat until it does; normally within a few minutes)
+kubectl get clusterissuer letsencrypt -o jsonpath='{.spec.acme.server}'
+#    expected: https://acme-v02.api.letsencrypt.org/directory   (staging: https://acme-staging-v02...)
+kubectl -n argocd get application cluster-issuer -o jsonpath='{.status.sync.status} {.status.health.status}'
+#    expected: Synced Healthy
+
+# 2. only then make cert-manager issue again
+kubectl -n chargeflow delete secret chargeflow-tls
+kubectl -n chargeflow get certificate chargeflow-tls -w      # READY False -> True
+Get-ServedIssuer $h                                          # no (STAGING) any more
+curl.exe -sI "https://$h/api/stations"                       # without -k: trusted, HTTP 401
 ```
+
+If the Secret was deleted too early and a staging certificate came back, simply repeat step 2 once the
+issuer shows the production URL.
 
 If HTTP-01 never completes: `kubectl describe challenge -A` (port 80 reachable? the solver Ingress uses
 class `webapprouting.kubernetes.azure.com`), and check that `nslookup $h` returns the ingress IP
@@ -359,12 +396,24 @@ environment answers. Run the in-cluster ones from a throwaway pod:
 ```powershell
 kubectl -n chargeflow run net --rm -it --restart=Never --image=busybox:1.37 -- sh
 #   then inside: nslookup <host>
-kubectl -n chargeflow run psql --rm -it --restart=Never --image=postgres:16 --env="PGPASSWORD=<db-password>" -- `
-  psql "host=<postgres_fqdn> dbname=chargeflow user=chargeflow sslmode=require"
 ```
 
-(`db-password`: `az keyvault secret show --vault-name $kv -n db-password --query value -o tsv`; do not
-paste it anywhere else.)
+For `psql` the password never leaves the cluster: the pod takes `PGPASSWORD` from the synced Secret
+`chargeflow-backends` (key `db-password`) by reference, so it is not in the command line, the shell
+history, the console or the pod spec:
+
+```powershell
+$pg = terraform -chdir=deploy/terraform output -raw postgres_fqdn
+$overrides = @{ spec = @{ containers = @(@{
+    name = 'psql'; image = 'postgres:16'; stdin = $true; tty = $true
+    command = @('psql', "host=$pg dbname=chargeflow user=chargeflow sslmode=require")
+    env = @(@{ name = 'PGPASSWORD'; valueFrom = @{ secretKeyRef = @{ name = 'chargeflow-backends'; key = 'db-password' } } })
+}) } } | ConvertTo-Json -Depth 10 -Compress
+kubectl -n chargeflow run psql --rm -it --restart=Never --image=postgres:16 --overrides=$overrides
+```
+
+(The Secret exists while at least one ChargeFlow pod mounts the CSI volume. Do not read the password
+out of Key Vault or the Secret onto your machine.)
 
 - [ ] **Event Hubs Kafka compatibility** (ADR 0015, "Kafka on Event Hubs: risk and fallback"): the
   producers use `enable.idempotence: true`, the consumers manual commits and `pause()`/`resume()`
@@ -387,8 +436,9 @@ paste it anywhere else.)
   addresses.
 - [ ] **Postgres connections**: `select usename, application_name, state, count(*) from pg_stat_activity
   group by 1,2,3;` during the first sync and a later rollout. B_Standard_B1ms has 35 user connections
-  (50 minus 15 reserved); the five database services cap Hikari at 3 (min idle 1): expect about 15 steady,
-  up to 30 while every Deployment rolls. `FATAL: sorry, too many clients already` or Hikari
+  (50 minus 15 reserved); the five database services cap Hikari at 3 with min idle 1, so in steady state
+  the services hold between 5 and 15 connections (at most 15), and at most 30 while every Deployment
+  rolls (old and new pod). `FATAL: sorry, too many clients already` or Hikari
   `Connection is not available` in a log means raising `postgres_sku_name` (B2s) and then the pool.
 - [ ] **Flyway `CREATE SCHEMA`**: the services connect as the server admin `chargeflow` to the database
   `chargeflow` that Terraform created through ARM. `select pg_get_userbyid(datdba) from pg_database where
@@ -475,7 +525,7 @@ idle demo is driven by (Terraform variables in brackets):
 |---|---|---|
 | AKS nodes (`node_vm_size`, `node_count`) | 2 x `Standard_D2s_v5` | control plane is the Free tier |
 | Postgres compute (`postgres_sku_name`) and storage (`postgres_storage_mb`, `postgres_backup_retention_days`) | `B_Standard_B1ms`, 32 GiB, 7 days | storage auto-grows and never shrinks |
-| Managed Redis (`redis_sku_name`, `redis_high_availability_enabled`, `redis_persistence`) | `Balanced_B0`, HA on, AOF | HA off halves the nodes but drops persistence |
+| Managed Redis (`redis_sku_name`, `redis_high_availability_enabled`, `redis_persistence`) | `Balanced_B0`, HA on, AOF | HA off turns replication off but also requires `redis_persistence = "none"` (no persistence); changing it recreates the instance; compare both in the calculator |
 | Event Hubs (`eventhubs_capacity`) | 1 throughput unit, Standard | retention up to 7 days is included |
 | ACR | Basic | storage grows with every promoted image |
 | Smaller items | | public IPs and the load balancer, private endpoints, Key Vault operations, the state storage account, outbound data |

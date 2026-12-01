@@ -1,4 +1,5 @@
-#Requires -Version 7.2
+#Requires -Version 7.4
+
 <#
 .SYNOPSIS
     Smoke test of ChargeFlow on Azure through its public host: one real OCPP station session over
@@ -6,7 +7,9 @@
 
 .DESCRIPTION
     Runs against the ingress host printed by `terraform output ingress_host` in deploy/terraform/addons
-    (docs/azure.md, step "Smoke test"). It never talks to the Kubernetes or Azure APIs. Needs pwsh 7.2+
+    (docs/azure.md, step "Smoke test"). It never talks to the Kubernetes or Azure APIs. Needs pwsh 7.4+ (.NET 8; the handshake check
+    reads ClientWebSocket.HttpStatusCode with ClientWebSocketOptions.CollectHttpResponseDetails, which
+    are new in .NET 7, so PowerShell 7.2 on .NET 6 cannot run it)
     and Docker (k6 runs in the grafana/k6 image pinned by scripts/load-test.ps1); works on Windows,
     Linux and macOS.
 
@@ -183,6 +186,27 @@ function Get-HeaderValue($Headers, [string] $Name) {
     return $null
 }
 
+# A response body as JSON, or $null when it is empty or not JSON (an HTML error page from the ingress).
+function ConvertFrom-JsonOrNull([string] $Body) {
+    if ([string]::IsNullOrWhiteSpace($Body)) { return $null }
+    try { return ($Body | ConvertFrom-Json -ErrorAction Stop) } catch { return $null }
+}
+
+# A property of a parsed JSON object, or $null (StrictMode-safe for missing properties and non-objects).
+function Get-JsonProperty($Object, [string] $Name) {
+    if ($null -eq $Object -or $Object -isnot [System.Management.Automation.PSCustomObject]) { return $null }
+    $p = $Object.PSObject.Properties[$Name]
+    if ($null -eq $p) { return $null }
+    return $p.Value
+}
+
+# A non-negative integer count from a JSON body (e.g. totalItems), or $null.
+function Get-JsonCount([string] $Body, [string] $Name) {
+    $v = Get-JsonProperty (ConvertFrom-JsonOrNull $Body) $Name
+    if ($null -eq $v -or [string]$v -notmatch '^\d+$') { return $null }
+    return [long]$v
+}
+
 function Test-RoseByOne($Before, $After) {
     return ($null -ne $Before) -and ($null -ne $After) -and ([long]$After -eq [long]$Before + 1)
 }
@@ -248,6 +272,21 @@ function Invoke-SelfTest {
     $headers['X-Total-Count'] = [string[]]@('42')
     Assert 'header lookup ignores case' ((Get-HeaderValue $headers 'x-total-count') -ceq '42')
     Assert 'missing header is null' ($null -eq (Get-HeaderValue $headers 'X-Limit'))
+
+    Assert 'JSON count read' ((Get-JsonCount '{"items":[],"totalItems":12}' 'totalItems') -eq 12)
+    Assert 'HTML body is no JSON' ($null -eq (ConvertFrom-JsonOrNull '<html><body>502 Bad Gateway</body></html>'))
+    Assert 'HTML body gives no count' ($null -eq (Get-JsonCount '<html>502</html>' 'totalItems'))
+    Assert 'empty body gives no count' ($null -eq (Get-JsonCount '' 'totalItems'))
+    Assert 'missing property gives no count' ($null -eq (Get-JsonCount '{"page":0}' 'totalItems'))
+    Assert 'non-numeric count rejected' ($null -eq (Get-JsonCount '{"totalItems":"x"}' 'totalItems'))
+    Assert 'JSON array is not an object' ($null -eq (Get-JsonProperty (ConvertFrom-JsonOrNull '[1,2]') 'items'))
+    $empty = ConvertFrom-JsonOrNull '{"items":[],"totalItems":0}'
+    Assert 'empty items list has no entries' (@(Get-JsonProperty $empty 'items' | Where-Object { $_ }).Count -eq 0)
+    $one = ConvertFrom-JsonOrNull '{"items":[{"sessionId":"s-1","rule":"R"}],"totalItems":1}'
+    Assert 'first item of a one-item list' ((Get-JsonProperty (@(Get-JsonProperty $one 'items') | Select-Object -First 1) 'sessionId') -eq 's-1')
+    $two = ConvertFrom-JsonOrNull '{"items":[{"sessionId":"a"},{"sessionId":"b"}]}'
+    Assert 'items of a two-item list' (((@(Get-JsonProperty $two 'items') | ForEach-Object { Get-JsonProperty $_ 'sessionId' }) -join ',') -eq 'a,b')
+    Assert 'nested property read'((Get-JsonProperty (ConvertFrom-JsonOrNull '{"status_code":1000}') 'status_code') -eq 1000)
 
     Assert 'rose by one' (Test-RoseByOne 4 5)
     Assert 'rose by two is not by one' (-not (Test-RoseByOne 4 6))
@@ -472,17 +511,18 @@ foreach ($case in @(@('without Authorization', $null), @('with a wrong secret', 
 $apiBefore = $null
 $ocpiBefore = $null
 $r = Invoke-SmokeRequest $urls.cdrs $bearer
-if ($r.Status -eq 200) {
-    $apiBefore = [long](($r.Body | ConvertFrom-Json).totalItems)
+$total = if ($r.Status -eq 200) { Get-JsonCount $r.Body 'totalItems' } else { $null }
+if ($null -ne $total) {
+    $apiBefore = $total
     Add-Result 10 'baseline /api/cdrs' 'PASS' "totalItems $apiBefore for $StationId"
 } else {
-    Add-Result 10 'baseline /api/cdrs' 'FAIL' "$(Get-StatusText $r), expected 200"
+    Add-Result 10 'baseline /api/cdrs' 'FAIL' "$(Get-StatusText $r), expected 200 with a JSON totalItems"
     Register-Failure $ExitCodes.Baseline
 }
 if ($ocpiAuth) {
     $r = Invoke-SmokeRequest $urls.ocpiCdrs $ocpiAuth
     $statusCode = $null
-    if ($r.Status -eq 200) { try { $statusCode = ($r.Body | ConvertFrom-Json).status_code } catch { } }
+    if ($r.Status -eq 200) { $statusCode = Get-JsonProperty (ConvertFrom-JsonOrNull $r.Body) 'status_code' }
     $total = Get-HeaderValue $r.Headers 'X-Total-Count'
     if ($r.Status -eq 200 -and $statusCode -eq 1000 -and $total -match '^\d+$') {
         $ocpiBefore = [long]$total
@@ -502,13 +542,14 @@ if ($null -ne $apiBefore) {
     Write-Host "==> k6 ${K6Image}: one session of $StationId over $($urls.ocppBase) (about 30 s)"
     $k6Exit = -1
     $env:STATION_PASSWORD = $stationSecretPlain
+    $prev = $ErrorActionPreference
     try {
-        $prev = $ErrorActionPreference
+        # docker writes progress to stderr; that must not become a terminating error.
         $ErrorActionPreference = 'Continue'
         & docker @k6Args 2>&1 | ForEach-Object { Write-Host (Hide-Secret ([string]$_) $allSecrets) }
         $k6Exit = $LASTEXITCODE
-        $ErrorActionPreference = $prev
     } finally {
+        $ErrorActionPreference = $prev
         Remove-Item Env:STATION_PASSWORD -ErrorAction SilentlyContinue
         & docker rm -f $k6Name 2>&1 | Out-Null
     }
@@ -524,23 +565,28 @@ if ($k6Ok) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $apiAfter = $apiBefore
     $page = $null
+    $readPage = {
+        $resp = Invoke-SmokeRequest $urls.cdrs $bearer
+        if ($resp.Status -eq 200) {
+            $json = ConvertFrom-JsonOrNull $resp.Body
+            $n = Get-JsonCount $resp.Body 'totalItems'
+            if ($null -ne $n) { $script:page = $json; $script:apiAfter = $n }
+        }
+    }
     do {
         Start-Sleep -Seconds 3
-        $r = Invoke-SmokeRequest $urls.cdrs $bearer
-        if ($r.Status -eq 200) {
-            $page = $r.Body | ConvertFrom-Json
-            $apiAfter = [long]$page.totalItems
-        }
+        & $readPage
     } while ($apiAfter -le $apiBefore -and (Get-Date) -lt $deadline)
     # One more read after a short pause: a second CDR (should never happen) would show up here.
     Start-Sleep -Seconds 3
-    $r = Invoke-SmokeRequest $urls.cdrs $bearer
-    if ($r.Status -eq 200) { $page = $r.Body | ConvertFrom-Json; $apiAfter = [long]$page.totalItems }
-    if ((Test-RoseByOne $apiBefore $apiAfter) -and $page -and @($page.items).Count -ge 1) {
-        $sessionId = [string]@($page.items)[0].sessionId
+    & $readPage
+    $firstItem = @(Get-JsonProperty $page 'items') | Select-Object -First 1
+    $sessionId = [string](Get-JsonProperty $firstItem 'sessionId')
+    if ((Test-RoseByOne $apiBefore $apiAfter) -and $sessionId) {
         Add-Result 12 '/api/cdrs rose by one' 'PASS' "totalItems $apiBefore -> $apiAfter, session $sessionId"
     } else {
-        Add-Result 12 '/api/cdrs rose by one' 'FAIL' "totalItems $apiBefore -> $apiAfter after $TimeoutSeconds s"
+        $sessionId = $null
+        Add-Result 12 '/api/cdrs rose by one' 'FAIL' "totalItems $apiBefore -> $apiAfter after $TimeoutSeconds s (or no readable JSON page)"
         Register-Failure $ExitCodes.ApiCdrCount
     }
 
@@ -563,15 +609,18 @@ if ($k6Ok) {
         Start-Sleep -Seconds $AnomalyGraceSeconds
         $anomalyUrl = New-HttpsUrl $HostName '/api/anomalies' ([ordered]@{ from = (Format-UtcIso $smokeStart.AddSeconds(-60)); size = 100 })
         $r = Invoke-SmokeRequest $anomalyUrl $bearer
-        if ($r.Status -eq 200) {
-            $hits = @(($r.Body | ConvertFrom-Json).items | Where-Object { [string]$_.sessionId -eq $sessionId })
+        $json = if ($r.Status -eq 200) { ConvertFrom-JsonOrNull $r.Body } else { $null }
+        # An empty list is the normal case, so test for the property, not for a non-empty value.
+        $hasItems = $json -is [System.Management.Automation.PSCustomObject] -and $null -ne $json.PSObject.Properties['items']
+        if ($hasItems) {
+            $hits = @(@(Get-JsonProperty $json 'items') | Where-Object { [string](Get-JsonProperty $_ 'sessionId') -eq $sessionId })
             if ($hits.Count -eq 0) { Add-Result 14 'no anomaly for the smoke session' 'PASS' "none for $sessionId" }
             else {
-                Add-Result 14 'no anomaly for the smoke session' 'FAIL' ("finding(s): " + (($hits | ForEach-Object { "$($_.rule)/$($_.severity)" }) -join ', '))
+                Add-Result 14 'no anomaly for the smoke session' 'FAIL' ("finding(s): " + (($hits | ForEach-Object { "$(Get-JsonProperty $_ 'rule')/$(Get-JsonProperty $_ 'severity')" }) -join ', '))
                 Register-Failure $ExitCodes.Anomaly
             }
         } else {
-            Add-Result 14 'no anomaly for the smoke session' 'FAIL' "$(Get-StatusText $r), expected 200"
+            Add-Result 14 'no anomaly for the smoke session' 'FAIL' "$(Get-StatusText $r), expected 200 with a JSON items list"
             Register-Failure $ExitCodes.Anomaly
         }
     } else {

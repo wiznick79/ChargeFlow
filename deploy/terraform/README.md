@@ -148,7 +148,7 @@ connect (no public endpoint). Use `kubectl run` / `kubectl exec` in the cluster 
 State is in Azure Blob Storage, backend `azurerm` with Entra ID auth. `versions.tf` declares an empty
 `backend "azurerm" {}`; the values are passed at `init` and never committed.
 
-`scripts/azure-bootstrap.ps1` (pwsh 7 + az CLI, logged in) creates, in a separate resource group
+`scripts/azure-bootstrap.ps1` (pwsh 7.4+ + az CLI, logged in) creates, in a separate resource group
 `<prefix>-tfstate-rg`, a storage account with HTTPS only, TLS 1.2 minimum, public blob access off,
 **shared-key access off** (the backend's `use_azuread_auth = true` authenticates with Entra ID and never
 needs an account key), blob versioning and 30 days of soft delete, the container `tfstate`, and gives

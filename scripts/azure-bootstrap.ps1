@@ -1,3 +1,5 @@
+#Requires -Version 7.4
+
 <#
 .SYNOPSIS
     Creates the Azure Storage account that holds the Terraform state of deploy/terraform, and prints the
@@ -5,7 +7,8 @@
 
 .DESCRIPTION
     Run once per subscription, before the first `terraform init` (deploy/terraform/README.md). Needs
-    pwsh 7 and the az CLI, logged in (`az login`, then `az account set -s <subscription>`); it refuses
+    pwsh 7.4+ (the same minimum as scripts/azure-smoke.ps1, so the runbook docs/azure.md has one
+    PowerShell prerequisite) and the az CLI, logged in (`az login`, then `az account set -s <subscription>`); it refuses
     to run when `az account show` fails. Idempotent: re-running reuses what exists.
 
       1. resource group <prefix>-tfstate-rg (separate from the cluster's group, so `terraform destroy`
