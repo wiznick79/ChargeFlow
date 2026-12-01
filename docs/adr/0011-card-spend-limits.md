@@ -42,7 +42,8 @@ no card.
    added up, or a limit set or re-denominated mid-month would see a wrong month-to-date figure.)
 7. **Statuses.** `BLOCKED` is an operator decision and the evaluator never changes it.
    `LIMIT_REACHED` is set and cleared only by the evaluator: it is cleared when the spend of the current
-   month is below the limits again, i.e. in a new month (hourly `CardReconciler`, also at startup), or
+   month is below the limits again, i.e. in a new month (`CardReconciler`, cron `0 0 * * * *` in UTC,
+   so within seconds of midnight UTC on the first, and once at startup), or
    right after an operator raises or removes a limit (`PUT /admin/cards/{idTag}` re-evaluates the card,
    its fleet and, after a fleet move, the old fleet). Only `ACCEPTED` cards are in the Redis set; the
    startup sync and the reconciler share that one query.

@@ -51,7 +51,9 @@ chargeflow:
     retry:
       max-elapsed: 32s       # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
     cards:
-      reconcile-interval: PT1H   # re-evaluates spend limits (new month) and rebuilds the Redis card set; also at startup
+      # Spring cron, evaluated in UTC: re-evaluates spend limits (the new month clears within seconds of
+      # midnight UTC) and rebuilds the Redis card set; also once at startup. CardReconciler.DEFAULT_CRON.
+      reconcile-cron: "0 0 * * * *"
   auth:
     # Static tokens for /admin/**, see ADR 0010. Off by default for local runs; the cluster turns it on.
     # Env style: AUTH_ENABLED=true AUTH_TOKENS_0_NAME=ops AUTH_TOKENS_0_SHA256=<sha256 hex> AUTH_TOKENS_0_ROLES=admin
