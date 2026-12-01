@@ -1,0 +1,5 @@
+# Image tag of every ChargeFlow service on Azure (ADR 0015). The CI `promote` job rewrites this file
+# with the commit SHA of the images it pushed to ACR (Task 10); Argo CD reads it after values-azure.yaml.
+# "bootstrap" is a placeholder until the first promotion.
+global:
+  imageTag: bootstrap

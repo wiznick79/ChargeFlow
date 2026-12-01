@@ -1,0 +1,86 @@
+{{- /*
+Public HTTPS entry (ADR 0015). The route list is fixed here on purpose: only these paths reach the
+cluster, and nothing else (no /actuator, no catch-all "/", no default backend; NGINX answers 404).
+  /ocpp                                    -> ocpp-gateway (WebSocket; separate Ingress, long timeouts)
+  /api, /swagger-ui.html, /swagger-ui,
+  /v3/api-docs                             -> api-dashboard (/swagger-ui.html redirects to /swagger-ui/)
+  /ocpi                                    -> ocpi-service
+  /admin                                   -> session-service (role admin enforced there)
+Both Ingress objects share the TLS Secret; only the first carries the cert-manager annotation, so
+exactly one Certificate owns it.
+*/ -}}
+{{- $ing := .Values.ingress }}
+{{- if $ing.enabled }}
+{{- $host := required "ingress.host is required when ingress.enabled (e.g. <label>.<region>.cloudapp.azure.com)" $ing.host }}
+{{- $svcs := .Values.services }}
+{{- $routes := list
+      (list "/api" "Prefix" "api-dashboard")
+      (list "/swagger-ui.html" "Exact" "api-dashboard")
+      (list "/swagger-ui" "Prefix" "api-dashboard")
+      (list "/v3/api-docs" "Prefix" "api-dashboard")
+      (list "/ocpi" "Prefix" "ocpi-service")
+      (list "/admin" "Prefix" "session-service") }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chargeflow
+  labels:
+    app.kubernetes.io/name: chargeflow
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: chargeflow
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  {{- with $ing.clusterIssuer }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ . | quote }}
+  {{- end }}
+spec:
+  ingressClassName: {{ $ing.className }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ $ing.tlsSecret }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          {{- range $routes }}
+          {{- $name := index . 2 }}
+          - path: {{ index . 0 }}
+            pathType: {{ index . 1 }}
+            backend:
+              service:
+                name: {{ $name }}
+                port:
+                  number: {{ (index $svcs $name).port }}
+          {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chargeflow-ocpp
+  labels:
+    app.kubernetes.io/name: chargeflow-ocpp
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: chargeflow
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    # OCPP stations hold one WebSocket for hours; NGINX's 60 s default would cut idle ones between
+    # heartbeats. The WebSocket upgrade itself needs no extra configuration.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: {{ $ing.ocppTimeoutSeconds | toString | quote }}
+    nginx.ingress.kubernetes.io/proxy-send-timeout: {{ $ing.ocppTimeoutSeconds | toString | quote }}
+spec:
+  ingressClassName: {{ $ing.className }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ $ing.tlsSecret }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /ocpp
+            pathType: Prefix
+            backend:
+              service:
+                name: ocpp-gateway
+                port:
+                  number: {{ (index $svcs "ocpp-gateway").port }}
+{{- end }}

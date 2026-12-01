@@ -475,6 +475,16 @@ CPU and memory, Hikari, Kafka listener timings). Exit codes:
 - 98 when the window SLI is below `-SloTarget` (default 0.99)
 - 0 otherwise
 
+### Azure values
+
+`deploy/helm/chargeflow/values-azure.yaml` runs the same chart on AKS against managed backends (Azure
+Database for PostgreSQL, Azure Managed Redis, Event Hubs' Kafka endpoint) with secrets synced from Key
+Vault into the Secret `chargeflow-backends`, one public HTTPS host (`/ocpp`, `/api`, `/ocpi`, `/admin`)
+and images from ACR tagged by `deploy/azure/image-tag.yaml`. The file lists the per-environment values
+(Terraform outputs) it needs; the render fails until they are set. Why and how:
+[ADR 0015](docs/adr/0015-azure-target.md). Offline check of both value sets:
+`./scripts/helm-azure-check.ps1`.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
@@ -489,8 +499,9 @@ CPU and memory, Hikari, Kafka listener timings). Exit codes:
   lz4, snappy); the few findings with no fix on the supported line are listed in `.trivyignore`, each
   with its reason and a review-by date.
 - **charts**: `helm lint` and `helm template | kubeconform` for both charts (the app chart also with
-  the observability flags of `kind-up.ps1 -WithObservability`), then `promtool check rules` and
-  `promtool test rules` on the SLO rules.
+  the observability flags of `kind-up.ps1 -WithObservability`, and with `values-azure.yaml` plus
+  placeholder environment values), the render assertions of `scripts/helm-azure-check.ps1`, then
+  `promtool check rules` and `promtool test rules` on the SLO rules.
 - **kind smoke test**: runs after the `charts` job and is deliberately not gated on the image scan
   (`needs: [charts]`); it creates the kind cluster, builds and loads the images
   with `scripts/kind-up.ps1` and runs `scripts/kind-smoke.ps1`. The pod logs are uploaded as the

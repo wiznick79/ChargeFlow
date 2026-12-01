@@ -34,7 +34,27 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 {{- .Values.db.existingSecret | default "chargeflow-db" -}}
 {{- end }}
 
-{{/* Plain environment of a service: global env, then the service's env, then fixed keys. */}}
+{{/*
+Image of a service: <global.imageRegistry>/chargeflow-<name>:<global.imageTag> when both are set,
+otherwise services.<name>.image. Setting only one of the two fails, so a forgotten registry or tag
+file cannot silently fall back to the local kind images.
+*/}}
+{{- define "chargeflow.image" -}}
+{{- $g := .root.Values.global -}}
+{{- if or $g.imageRegistry $g.imageTag -}}
+{{- $registry := required "global.imageRegistry is required when global.imageTag is set (the ACR login server, e.g. <acr-name>.azurecr.io)" $g.imageRegistry -}}
+{{- $tag := required "global.imageTag is required when global.imageRegistry is set (deploy/azure/image-tag.yaml)" $g.imageTag -}}
+{{- printf "%s/chargeflow-%s:%s" (trimSuffix "/" $registry) .name (toString $tag) -}}
+{{- else -}}
+{{- .svc.image -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Plain environment of a service: global env, then the service's env, then fixed keys. Values go
+through `tpl`, so a values file can derive them from other values (values-azure.yaml builds DB_URL
+from azure.postgresHost and OCPI_BASE_URL from ingress.host); plain strings are unchanged.
+*/}}
 {{- define "chargeflow.env" -}}
 {{- $env := merge (dict) (.svc.env | default dict) .root.Values.global.env -}}
 {{- $_ := set $env "SPRING_PROFILES_ACTIVE" .root.Values.global.springProfiles -}}
@@ -48,7 +68,7 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 {{- $_ := set $env "DB_USER" .root.Values.db.user -}}
 {{- end }}
 {{- range $k, $v := $env }}
-{{ $k }}: {{ $v | toString | quote }}
+{{ $k }}: {{ tpl ($v | toString) $.root | quote }}
 {{- end }}
 {{- end }}
 
@@ -57,6 +77,7 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 {{- $svc := .svc }}
 {{- $root := .root }}
 {{- $env := include "chargeflow.env" . | trim }}
+{{- $kv := $root.Values.secrets.keyVault }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -87,13 +108,23 @@ spec:
     metadata:
       labels:
         {{- include "chargeflow.labels" . | nindent 8 }}
+        {{- if $kv.enabled }}
+        azure.workload.identity/use: "true"
+        {{- end }}
       annotations:
         checksum/config: {{ $env | sha256sum }}
     spec:
       # Without this, the "redis" Service would inject REDIS_PORT=tcp://..., which Spring reads as
       # the Redis port.
       enableServiceLinks: false
+      {{- if $kv.enabled }}
+      # Workload identity for the Key Vault CSI volume (ADR 0015): the federated ServiceAccount, with
+      # its token mounted. Without Key Vault the pod gets no token at all.
+      serviceAccountName: {{ $kv.serviceAccountName }}
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       terminationGracePeriodSeconds: {{ $root.Values.global.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
@@ -103,7 +134,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: {{ $name }}
-          image: {{ $svc.image }}
+          image: {{ include "chargeflow.image" . }}
           imagePullPolicy: {{ $root.Values.global.imagePullPolicy }}
           ports:
             - name: http
@@ -163,10 +194,23 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp   # Tomcat work dirs and the JVM's hsperfdata
+            {{- if $kv.enabled }}
+            - name: secrets-store
+              mountPath: /mnt/secrets-store   # unused by the app; the mount drives the Secret sync
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+        {{- if $kv.enabled }}
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ $kv.syncedSecretName }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

@@ -121,6 +121,32 @@ jobs:
           helm template chargeflow deploy/helm/chargeflow | kubeconform
           helm template chargeflow deploy/helm/chargeflow "${observability[@]}" | kubeconform
 
+      # The Azure values (ADR 0015) with the image tag file Argo CD adds and placeholders for the
+      # per-environment values (Terraform outputs). SecretProviderClass is validated against the
+      # datree catalog schema like the monitoring CRDs above.
+      - name: Lint and validate the Azure values
+        shell: bash
+        run: |
+          azure=(-f deploy/helm/chargeflow/values-azure.yaml -f deploy/azure/image-tag.yaml
+            --set global.imageRegistry=example.azurecr.io --set ingress.host=chargeflow.example.com
+            --set secrets.keyVault.name=kv
+            --set secrets.keyVault.tenantId=00000000-0000-0000-0000-000000000000
+            --set secrets.keyVault.clientId=00000000-0000-0000-0000-000000000000
+            --set azure.postgresHost=pg.example.com --set azure.redisHost=redis.example.com
+            --set azure.eventHubsNamespace=ns)
+          kubeconform() {
+            docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary -kubernetes-version 1.33.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          }
+          helm lint deploy/helm/chargeflow "${azure[@]}"
+          helm template chargeflow deploy/helm/chargeflow "${azure[@]}" | kubeconform
+
+      # Ingress routes, images, CSI volume, auth flags: default values vs. Azure values.
+      - name: Chart render assertions
+        shell: pwsh
+        run: ./scripts/helm-azure-check.ps1
+
       - name: Check and unit-test the SLO rules with promtool
         shell: bash
         run: |

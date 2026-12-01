@@ -1,0 +1,133 @@
+# ChargeFlow on AKS against managed backends (ADR 0015). Layered on values.yaml:
+#   helm template chargeflow deploy/helm/chargeflow -f deploy/helm/chargeflow/values-azure.yaml \
+#     -f deploy/azure/image-tag.yaml --set global.imageRegistry=... --set ingress.host=... (see below)
+# Argo CD (Task 10) uses the same files in the same order.
+#
+# Per-environment values are left empty on purpose and the render fails with a message naming each one
+# until it is set (from the Terraform outputs in brackets):
+#   global.imageRegistry        ACR login server, e.g. <acr-name>.azurecr.io   [acr_login_server]
+#   ingress.host                <label>.<region>.cloudapp.azure.com
+#   secrets.keyVault.name       [key_vault_name]
+#   secrets.keyVault.tenantId   [tenant_id]
+#   secrets.keyVault.clientId   [workload_identity_client_id]
+#   azure.postgresHost          [postgres_fqdn]
+#   azure.redisHost             [redis_host]
+#   azure.eventHubsNamespace    namespace name without domain   [eventhubs_namespace]
+#
+# Secrets come from Key Vault through the CSI driver as the Kubernetes Secret `chargeflow-backends`
+# (keys db-password, redis-key, kafka-jaas, api-token-sha256, ocpi-token-sha256). Nothing secret is in
+# this file. Environment values below go through `tpl` (templates/_service.tpl).
+
+azure:
+  postgresHost: ""
+  redisHost: ""
+  eventHubsNamespace: ""
+
+global:
+  springProfiles: dev   # decision 13: the Azure demo keeps the dev seed data (cards, tariffs)
+  imageRegistry: ""     # <acr-name>.azurecr.io; the tag comes from deploy/azure/image-tag.yaml
+  env:
+    # Kafka = the Event Hubs Kafka endpoint (SASL_SSL, PLAIN, user $ConnectionString; the JAAS line
+    # with the connection string is the Secret key kafka-jaas). Boot binds SPRING_KAFKA_PROPERTIES_* to
+    # spring.kafka.properties.* with the underscores as dots (session-service EventHubsEnvBindingTest).
+    KAFKA_BOOTSTRAP_SERVERS: '{{ required "azure.eventHubsNamespace is required (Terraform output eventhubs_namespace)" .Values.azure.eventHubsNamespace }}.servicebus.windows.net:9093'
+    SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL: SASL_SSL
+    SPRING_KAFKA_PROPERTIES_SASL_MECHANISM: PLAIN
+    # Microsoft's recommended client settings for Event Hubs (the load balancer drops idle
+    # connections after 240 s).
+    SPRING_KAFKA_PROPERTIES_CONNECTIONS_MAX_IDLE_MS: "180000"
+    SPRING_KAFKA_PROPERTIES_METADATA_MAX_AGE_MS: "180000"
+    # Event Hubs topics (event hubs) are created by Terraform; the services' NewTopic beans must not
+    # be sent to the endpoint (Spring Boot's own switch, default true = the kind behavior).
+    SPRING_KAFKA_ADMIN_AUTO_CREATE: "false"
+    # Azure Managed Redis: TLS on port 10000, access key = Secret key redis-key.
+    REDIS_HOST: '{{ required "azure.redisHost is required (Terraform output redis_host)" .Values.azure.redisHost }}'
+    REDIS_PORT: "10000"
+    SPRING_DATA_REDIS_SSL_ENABLED: "true"
+
+# DB_PASSWORD of every database service from the synced Secret.
+db:
+  existingSecret: chargeflow-backends
+  secretKey: db-password
+
+simulator:
+  enabled: false   # real stations connect through the ingress
+
+ingress:
+  enabled: true
+  host: ""   # required: <label>.<region>.cloudapp.azure.com
+
+secrets:
+  keyVault:
+    enabled: true
+    name: ""
+    tenantId: ""
+    clientId: ""
+
+# Secret-backed environment variables, shared by the services below (YAML anchors).
+x-secret-env:
+  kafkaJaas: &kafkaJaas
+    name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+    secretName: chargeflow-backends
+    key: kafka-jaas
+  redisKey: &redisKey
+    name: SPRING_DATA_REDIS_PASSWORD
+    secretName: chargeflow-backends
+    key: redis-key
+  operatorToken: &operatorToken
+    name: AUTH_TOKENS_0_SHA256
+    secretName: chargeflow-backends
+    key: api-token-sha256
+  partnerToken: &partnerToken
+    name: AUTH_TOKENS_0_SHA256
+    secretName: chargeflow-backends
+    key: ocpi-token-sha256
+  anthropic: &anthropic   # unchanged from values.yaml (lists are replaced, not merged)
+    name: ANTHROPIC_API_KEY
+    secretName: anthropic
+    key: api-key
+    optional: true
+
+services:
+  ocpp-gateway:
+    nodePort: null
+    env:
+      STATION_AUTH_ENABLED: "true"   # OCPP security profile 1 (ADR 0010)
+    secretEnv: [*kafkaJaas, *redisKey]
+
+  session-service:
+    env:
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=session'
+      AUTH_ENABLED: "true"           # /admin/**
+      AUTH_TOKENS_0_NAME: operator
+      AUTH_TOKENS_0_ROLES: admin,read
+    secretEnv: [*kafkaJaas, *redisKey, *operatorToken]
+
+  billing-service:
+    env:
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=billing'
+    secretEnv: [*kafkaJaas]
+
+  api-dashboard:
+    nodePort: null
+    env:
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&readOnlyMode=always'
+      AUTH_ENABLED: "true"
+      AUTH_TOKENS_0_NAME: operator
+      AUTH_TOKENS_0_ROLES: admin,read
+    secretEnv: [*redisKey, *operatorToken]
+
+  ocpi-service:
+    env:
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=ocpi'
+      AUTH_ENABLED: "true"           # OCPI "Authorization: Token <base64>" (scheme set in its application.yml)
+      AUTH_TOKENS_0_NAME: partner
+      AUTH_TOKENS_0_ROLES: read
+      # Absolute URLs in OCPI responses (versions, endpoints, Link headers) use the public host.
+      OCPI_BASE_URL: 'https://{{ required "ingress.host is required when ingress.enabled" .Values.ingress.host }}'
+    secretEnv: [*redisKey, *partnerToken]
+
+  anomaly-service:
+    env:
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=anomaly'
+    secretEnv: [*kafkaJaas, *anthropic]

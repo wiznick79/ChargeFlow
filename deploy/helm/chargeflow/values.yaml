@@ -17,6 +17,44 @@ global:
     SERVER_SHUTDOWN: graceful                          # finish in-flight requests on SIGTERM
     SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s   # < terminationGracePeriodSeconds
   terminationGracePeriodSeconds: 45
+  # Registry images (Azure, ADR 0015). Set both or neither: with both, every service runs
+  # <imageRegistry>/chargeflow-<service key>:<imageTag> and services.*.image is ignored; setting only
+  # one of them fails the render. Empty = the local services.*.image (kind).
+  imageRegistry: ""   # e.g. <acr-name>.azurecr.io
+  imageTag: ""        # deploy/azure/image-tag.yaml, rewritten by CI
+
+# Public HTTPS entry (ADR 0015). Routes /ocpp (WebSocket) to ocpp-gateway, /api, /swagger-ui.html,
+# /swagger-ui and /v3/api-docs to api-dashboard, /ocpi to ocpi-service and /admin to session-service;
+# nothing else (no /actuator, no Grafana). The /ocpp route is a separate Ingress with long proxy
+# timeouts for the station WebSockets.
+ingress:
+  enabled: false
+  className: webapprouting.kubernetes.azure.com   # AKS web application routing (managed NGINX)
+  host: ""              # required when enabled, e.g. <label>.westeurope.cloudapp.azure.com
+  tlsSecret: chargeflow-tls
+  clusterIssuer: letsencrypt   # cert-manager ClusterIssuer; "" = no cert-manager annotation
+  ocppTimeoutSeconds: 3600     # NGINX proxy read/send timeout of the /ocpp WebSocket route
+
+# Key Vault secret sync (ADR 0015) through the Secrets Store CSI driver and workload identity.
+# When enabled: a SecretProviderClass that syncs the Key Vault secrets below into the Kubernetes Secret
+# `syncedSecretName`, the ServiceAccount `serviceAccountName` annotated with the identity's client id,
+# and every Deployment runs as that ServiceAccount and mounts the CSI volume (the sync only happens
+# while a pod mounts it).
+secrets:
+  keyVault:
+    enabled: false
+    name: ""        # Key Vault name (Terraform output key_vault_name)
+    tenantId: ""    # Terraform output tenant_id
+    clientId: ""    # Terraform output workload_identity_client_id
+    serviceAccountName: chargeflow   # federated in Terraform as chargeflow/chargeflow
+    syncedSecretName: chargeflow-backends
+    # Key Vault secret names; each becomes the key of the same name in the synced Secret.
+    objects:
+      - db-password
+      - redis-key
+      - kafka-jaas
+      - api-token-sha256
+      - ocpi-token-sha256
 
 # Database credentials. DB_PASSWORD is read from the Secret `existingSecret` (key `secretKey`); the
 # Postgres StatefulSet of chargeflow-infra reads the same Secret. scripts/kind-up.ps1 creates it.

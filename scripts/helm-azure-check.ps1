@@ -1,0 +1,200 @@
+<#
+.SYNOPSIS
+    Render assertions for the chargeflow chart: default values vs. the Azure values (ADR 0015).
+
+.DESCRIPTION
+    Renders deploy/helm/chargeflow twice and fails unless:
+      default values: no Ingress, no SecretProviderClass, no ServiceAccount, images are the old
+                      chargeflow/<module>:dev, AUTH_ENABLED is true for no service;
+      Azure values:   (values-azure.yaml + deploy/azure/image-tag.yaml + the placeholders below)
+                      the Ingress objects route exactly /ocpp -> ocpp-gateway, /api, /swagger-ui.html,
+                      /swagger-ui, /v3/api-docs -> api-dashboard, /ocpi -> ocpi-service, /admin ->
+                      session-service on the one host, with TLS, and nothing under /actuator;
+                      images are example.azurecr.io/chargeflow-<module>:bootstrap; every Deployment
+                      mounts the Key Vault CSI volume and runs as ServiceAccount chargeflow; the
+                      SecretProviderClass syncs Secret chargeflow-backends with its five keys;
+                      AUTH_ENABLED is true exactly for api-dashboard, session-service and ocpi-service;
+                      no NodePort Service and no station-simulator;
+      both:           every container of every Deployment has readOnlyRootFilesystem: true;
+      fail-fast:      the Azure values without global.imageRegistry, and ingress.enabled without
+                      ingress.host, refuse to render.
+
+    Uses helm and yq from PATH when installed (both are preinstalled on GitHub's ubuntu runners);
+    otherwise runs them through Docker (alpine/helm, mikefarah/yq). Needs pwsh 7.
+#>
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+$helmImage = 'alpine/helm:3.19.0'
+$yqImage = 'mikefarah/yq:4.44.3'
+$chart = 'deploy/helm/chargeflow'
+$azureArgs = @(
+    '-f', "$chart/values-azure.yaml", '-f', 'deploy/azure/image-tag.yaml'
+    '--set', 'global.imageRegistry=example.azurecr.io'
+    '--set', 'ingress.host=chargeflow.example.com'
+    '--set', 'secrets.keyVault.name=kv'
+    '--set', 'secrets.keyVault.tenantId=00000000-0000-0000-0000-000000000000'
+    '--set', 'secrets.keyVault.clientId=00000000-0000-0000-0000-000000000000'
+    '--set', 'azure.postgresHost=pg.example.com'
+    '--set', 'azure.redisHost=redis.example.com'
+    '--set', 'azure.eventHubsNamespace=ns'
+)
+$modules = 'ocpp-gateway', 'station-simulator', 'session-service', 'billing-service', 'api-dashboard', 'ocpi-service', 'anomaly-service'
+$azureModules = $modules | Where-Object { $_ -ne 'station-simulator' }
+
+$failures = [Collections.Generic.List[string]]::new()
+function Check([bool]$Condition, [string]$Message) {
+    if ($Condition) { Write-Host "  ok   $Message" } else { Write-Host "  FAIL $Message"; $failures.Add($Message) }
+}
+
+# Returns @{ Ok; Out } with stdout and stderr of `helm template`; never throws on a render error.
+function Invoke-HelmTemplate([string[]]$HelmArgs) {
+    $all = @('template', 'chargeflow', $chart) + $HelmArgs
+    $ErrorActionPreference = 'Continue'
+    if (Get-Command helm -ErrorAction SilentlyContinue) {
+        $out = & helm @all 2>&1
+    } else {
+        $out = & docker run --rm -v "${root}:/w:ro" -w /w $helmImage @all 2>&1
+    }
+    @{ Ok = ($LASTEXITCODE -eq 0); Out = ($out | ForEach-Object { "$_" }) -join "`n" }
+}
+
+# Multi-document YAML -> array of objects (yq turns it into one JSON array).
+function ConvertFrom-Manifests([string]$Yaml) {
+    $ErrorActionPreference = 'Continue'
+    if (Get-Command yq -ErrorAction SilentlyContinue) {
+        $json = $Yaml | yq ea -o=json '[.] | map(select(. != null))' - 2>&1
+    } else {
+        $json = $Yaml | docker run --rm -i $yqImage ea -o=json '[.] | map(select(. != null))' - 2>&1
+    }
+    if ($LASTEXITCODE -ne 0) { throw "yq failed: $json" }
+    @(($json | ForEach-Object { "$_" }) -join "`n" | ConvertFrom-Json -Depth 64 -NoEnumerate) | ForEach-Object { $_ }
+}
+
+function Get-Kind($Docs, [string]$Kind) { @($Docs | Where-Object { $_.kind -eq $Kind }) }
+function Get-Env($Docs, [string]$Service) {
+    $cm = $Docs | Where-Object { $_.kind -eq 'ConfigMap' -and $_.metadata.name -eq "$Service-config" }
+    if ($cm) { $cm.data } else { $null }
+}
+function Test-ReadOnlyRoot($Deployments) {
+    foreach ($d in $Deployments) {
+        foreach ($c in $d.spec.template.spec.containers) {
+            Check ($c.securityContext.readOnlyRootFilesystem -eq $true) "$($d.metadata.name)/$($c.name) has readOnlyRootFilesystem: true"
+        }
+    }
+}
+
+# ---- default values ---------------------------------------------------------------------------
+Write-Host 'default values'
+$render = Invoke-HelmTemplate @()
+Check $render.Ok 'helm template with default values succeeds'
+if (-not $render.Ok) { Write-Host $render.Out }
+$docs = if ($render.Ok) { ConvertFrom-Manifests $render.Out } else { @() }
+$deployments = Get-Kind $docs 'Deployment'
+Check ($deployments.Count -eq $modules.Count) "renders $($modules.Count) Deployments (got $($deployments.Count))"
+Check ((Get-Kind $docs 'Ingress').Count -eq 0) 'no Ingress'
+Check ((Get-Kind $docs 'SecretProviderClass').Count -eq 0) 'no SecretProviderClass'
+Check ((Get-Kind $docs 'ServiceAccount').Count -eq 0) 'no ServiceAccount'
+foreach ($d in $deployments) {
+    $image = $d.spec.template.spec.containers[0].image
+    Check ($image -eq "chargeflow/$($d.metadata.name):dev") "$($d.metadata.name) image is chargeflow/$($d.metadata.name):dev (got $image)"
+    Check ($d.spec.template.spec.automountServiceAccountToken -eq $false) "$($d.metadata.name) does not mount a service account token"
+}
+foreach ($m in $modules) {
+    $env = Get-Env $docs $m
+    Check ($null -eq $env -or $env.AUTH_ENABLED -ne 'true') "$m has no AUTH_ENABLED=true"
+}
+Test-ReadOnlyRoot $deployments
+
+# ---- Azure values -----------------------------------------------------------------------------
+Write-Host 'Azure values'
+$render = Invoke-HelmTemplate $azureArgs
+Check $render.Ok 'helm template with values-azure.yaml succeeds'
+if (-not $render.Ok) { Write-Host $render.Out }
+$docs = if ($render.Ok) { ConvertFrom-Manifests $render.Out } else { @() }
+$deployments = Get-Kind $docs 'Deployment'
+$names = @($deployments | ForEach-Object { $_.metadata.name } | Sort-Object)
+Check (($names -join ',') -eq (($azureModules | Sort-Object) -join ',')) "Deployments are exactly $($azureModules -join ', ') (got $($names -join ', '))"
+
+$expectedRoutes = @(
+    '/ocpp Prefix ocpp-gateway:8080'
+    '/api Prefix api-dashboard:8084'
+    '/swagger-ui.html Exact api-dashboard:8084'
+    '/swagger-ui Prefix api-dashboard:8084'
+    '/v3/api-docs Prefix api-dashboard:8084'
+    '/ocpi Prefix ocpi-service:8085'
+    '/admin Prefix session-service:8082'
+) | Sort-Object
+$ingresses = Get-Kind $docs 'Ingress'
+Check ($ingresses.Count -ge 1) "renders an Ingress (got $($ingresses.Count))"
+$routes = [Collections.Generic.List[string]]::new()
+$hosts = [Collections.Generic.HashSet[string]]::new()
+foreach ($ing in $ingresses) {
+    Check ($null -eq $ing.spec.defaultBackend) "Ingress $($ing.metadata.name) has no defaultBackend"
+    Check ($ing.spec.ingressClassName -eq 'webapprouting.kubernetes.azure.com') "Ingress $($ing.metadata.name) uses class webapprouting.kubernetes.azure.com"
+    Check (@($ing.spec.tls | Where-Object { $_.secretName -eq 'chargeflow-tls' -and $_.hosts -contains 'chargeflow.example.com' }).Count -eq 1) "Ingress $($ing.metadata.name) has TLS chargeflow-tls for chargeflow.example.com"
+    foreach ($rule in $ing.spec.rules) {
+        [void]$hosts.Add("$($rule.host)")
+        foreach ($p in $rule.http.paths) {
+            $routes.Add("$($p.path) $($p.pathType) $($p.backend.service.name):$($p.backend.service.port.number)")
+        }
+    }
+}
+$actual = @($routes | Sort-Object)
+Check (($actual -join '; ') -eq ($expectedRoutes -join '; ')) "Ingress routes are exactly: $($expectedRoutes -join '; ') (got $($actual -join '; '))"
+Check (@($hosts) -join ',' -eq 'chargeflow.example.com') "every Ingress rule is for host chargeflow.example.com (got $(@($hosts) -join ','))"
+Check (@($routes | Where-Object { $_ -match '^/(actuator|$| )' }).Count -eq 0) 'no /actuator or catch-all / path'
+$backends = @($routes | ForEach-Object { ($_ -split ' ')[2] -replace ':.*' } | Sort-Object -Unique)
+Check (($backends -join ',') -eq 'api-dashboard,ocpi-service,ocpp-gateway,session-service') "Ingress backends are exactly the four services (got $($backends -join ','))"
+$ocpp = $ingresses | Where-Object { $_.spec.rules.http.paths.path -contains '/ocpp' }
+Check ($ocpp.metadata.annotations.'nginx.ingress.kubernetes.io/proxy-read-timeout' -eq '3600' -and
+       $ocpp.metadata.annotations.'nginx.ingress.kubernetes.io/proxy-send-timeout' -eq '3600') '/ocpp Ingress has 3600 s proxy read/send timeouts'
+$issued = @($ingresses | Where-Object { $_.metadata.annotations.'cert-manager.io/cluster-issuer' -eq 'letsencrypt' })
+Check ($issued.Count -eq 1) "exactly one Ingress asks cert-manager for the certificate (got $($issued.Count))"
+
+foreach ($d in $deployments) {
+    $n = $d.metadata.name
+    $spec = $d.spec.template.spec
+    $image = $spec.containers[0].image
+    Check ($image -eq "example.azurecr.io/chargeflow-${n}:bootstrap") "$n image is example.azurecr.io/chargeflow-${n}:bootstrap (got $image)"
+    $csi = @($spec.volumes | Where-Object { $_.csi.driver -eq 'secrets-store.csi.k8s.io' -and $_.csi.readOnly -eq $true -and $_.csi.volumeAttributes.secretProviderClass -eq 'chargeflow-backends' })
+    Check ($csi.Count -eq 1) "$n has the read-only Key Vault CSI volume"
+    $mount = @($spec.containers[0].volumeMounts | Where-Object { $csi.Count -eq 1 -and $_.name -eq $csi[0].name -and $_.readOnly -eq $true })
+    Check ($mount.Count -eq 1) "$n mounts the CSI volume read-only"
+    Check ($spec.serviceAccountName -eq 'chargeflow') "$n runs as ServiceAccount chargeflow"
+    Check ($d.spec.template.metadata.labels.'azure.workload.identity/use' -eq 'true') "$n has pod label azure.workload.identity/use=true"
+}
+Test-ReadOnlyRoot $deployments
+
+foreach ($m in $azureModules) {
+    $env = Get-Env $docs $m
+    $want = $m -in 'api-dashboard', 'session-service', 'ocpi-service'
+    Check (($env.AUTH_ENABLED -eq 'true') -eq $want) "$m AUTH_ENABLED is $(if ($want) { 'true' } else { 'not true' }) (got '$($env.AUTH_ENABLED)')"
+}
+Check ((Get-Env $docs 'ocpi-service').OCPI_BASE_URL -eq 'https://chargeflow.example.com') 'ocpi-service OCPI_BASE_URL is https://chargeflow.example.com'
+Check ((Get-Env $docs 'ocpp-gateway').STATION_AUTH_ENABLED -eq 'true') 'ocpp-gateway STATION_AUTH_ENABLED is true'
+Check (@(Get-Kind $docs 'Service' | Where-Object { $_.spec.type -eq 'NodePort' }).Count -eq 0) 'no NodePort Service'
+
+$spc = Get-Kind $docs 'SecretProviderClass'
+Check ($spc.Count -eq 1) 'one SecretProviderClass'
+$keys = @($spc.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
+Check (($keys -join ',') -eq 'api-token-sha256,db-password,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs chargeflow-backends with the five keys (got $($keys -join ','))"
+$sa = Get-Kind $docs 'ServiceAccount'
+Check ($sa.Count -eq 1 -and $sa[0].metadata.name -eq 'chargeflow' -and
+       $sa[0].metadata.annotations.'azure.workload.identity/client-id' -eq '00000000-0000-0000-0000-000000000000') 'ServiceAccount chargeflow carries the workload identity client id'
+
+# ---- fail-fast on missing deployment values -----------------------------------------------------
+Write-Host 'fail-fast'
+$i = [Array]::IndexOf($azureArgs, 'global.imageRegistry=example.azurecr.io')
+$noRegistry = @($azureArgs[0..($i - 2)]) + @($azureArgs[($i + 1)..($azureArgs.Count - 1)])
+$render = Invoke-HelmTemplate $noRegistry
+Check ((-not $render.Ok) -and $render.Out -match 'global.imageRegistry') 'values-azure.yaml without global.imageRegistry fails with a message naming it'
+$render = Invoke-HelmTemplate @('--set', 'ingress.enabled=true')
+Check ((-not $render.Ok) -and $render.Out -match 'ingress.host') 'ingress.enabled without ingress.host fails with a message naming it'
+
+if ($failures.Count -gt 0) {
+    Write-Host "`n$($failures.Count) check(s) failed"
+    exit 1
+}
+Write-Host "`nall chart render checks passed"
