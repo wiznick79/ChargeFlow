@@ -88,7 +88,7 @@ Assert-Command kind 'Install it with: winget install Kubernetes.kind (then open 
 Assert-Command kubectl 'Docker Desktop ships kubectl; or: winget install Kubernetes.kubectl'
 
 # ---- cluster ----------------------------------------------------------------------------------
-$existing = @(kind get clusters 2>$null)
+$existing = @(& { $ErrorActionPreference = 'Continue'; kind get clusters 2>$null })
 if ($existing -contains $cluster) {
     Write-Host "==> Reusing kind cluster '$cluster'"
 } else {

@@ -244,7 +244,7 @@ Only 3 threads exist. The measured busy figure was 2.98 of 3, committed lag reac
 SLI fell to 0.0908.
 
 **Not proven at 300 stations.** By the same arithmetic, peak demand was about 449 × 8/9 = 399
-events/s. That is 399 × 4.70 ms ≈ 1.88 busy threads in run C and 399 × 5.52 ms ≈ 2.20 in run B,
+events/s. That is 399 × 4.70 ms ≈ 1.87 busy threads in run C and 399 × 5.52 ms ≈ 2.20 in run B,
 roughly 62 to 73 % of the three threads. Run B's peak of 2.98 busy threads is therefore not
 steady-state demand above capacity. It was a transient backlog: something stalled processing for
 a while, and the threads then ran flat out to catch up (client lag peaked at 276 records). What

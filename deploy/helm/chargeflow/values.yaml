@@ -6,7 +6,9 @@ global:
   # Spring profiles of every service. "dev" loads the demo seed data: cards CARD-001..003 (gateway),
   # tariffs (billing), the local-development DB password and the fast simulator scenario.
   springProfiles: dev
-  imagePullPolicy: IfNotPresent   # images are loaded into kind with `kind load docker-image`
+  # startupProbe failureThreshold (period 5 s): 130 x 5 s = 650 s, longer than Flyway's 60 x 10 s retries.
+  startupFailureThreshold: 130
+  imagePullPolicy: IfNotPresent  # images are loaded into kind with `kind load docker-image`
   # Environment shared by every service; a service's own `env` wins on conflicts.
   env:
     KAFKA_BOOTSTRAP_SERVERS: kafka:19092

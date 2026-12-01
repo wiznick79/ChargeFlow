@@ -1,4 +1,4 @@
-# Local infrastructure for ChargeFlow. Application services run from Maven/your IDE (see README).
+# Local infrastructure for ChargeFlow. Application services run from Maven/your IDE, or in containers with the `apps` profile (see README).
 #   docker compose up -d            -> kafka, postgres, redis
 #   docker compose --profile ui up -d -> additionally kafka-ui on http://localhost:8090
 #   docker compose --profile apps up -d --build -> additionally the five services (images built from docker/service.Dockerfile)

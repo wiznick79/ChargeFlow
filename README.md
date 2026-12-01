@@ -259,8 +259,11 @@ The services run with the `dev` profile (`global.springProfiles`), so the demo c
 seeded. The database password comes from the Secret `chargeflow-db`, which `kind-up.ps1` creates with
 the local-development password `chargeflow`; on a real cluster, provide that Secret yourself and set
 `global.springProfiles` to a profile without seed data. Setting `db.existingSecret=""` makes the chart
-create the Secret from `db.password` (demo only). The pods start in any order: without the
-infrastructure they stay running but not ready, and become ready once it is installed.
+create the Secret from `db.password` (demo only). The pods start in any order: services
+that need Postgres (session, billing, api) wait for it in Flyway (60 retries, 10 s apart) and stay not
+ready; the startup probe allows 650 s (`global.startupFailureThreshold`, 130 x 5 s) so they are not
+killed meanwhile, and they become ready once the infrastructure is installed. If it is still missing
+after that, Kubernetes restarts the pod.
 
 ### Observability on kind
 
@@ -294,7 +297,9 @@ dashboard `deploy/observability/dashboards/chargeflow-slo.json` as a ConfigMap) 
 The SLO: 99 % of station events applied by session-service within 2 s of the gateway receiving
 them, over 28 days. Recording rules `chargeflow:session_event_latency:good_ratio_5m`, `_1h` and `_28d`
 hold the SLI; alert `EventLatencySLOFastBurn` (severity `page`) fires when more than 14.4 x the 1 %
-budget is being spent on both the 5 m and 1 h windows for 2 minutes. Query the SLI:
+budget is being spent on both the 5 m and 1 h windows for 2 minutes. Alertmanager has no receiver
+configured for `severity: page` (only the null receiver), so the alert fires but nobody is paged.
+Query the SLI:
 
 ```powershell
 curl.exe -s "http://localhost:9090/api/v1/query?query=chargeflow:session_event_latency:good_ratio_5m"
@@ -352,7 +357,8 @@ CPU and memory, Hikari, Kafka listener timings). Exit codes:
 - **charts**: `helm lint` and `helm template | kubeconform` for both charts (the app chart also with
   the observability flags of `kind-up.ps1 -WithObservability`), then `promtool check rules` and
   `promtool test rules` on the SLO rules.
-- **kind smoke test**: after the two jobs above, creates the kind cluster, builds and loads the images
+- **kind smoke test**: runs after the `charts` job and is deliberately not gated on the image scan
+  (`needs: [charts]`); it creates the kind cluster, builds and loads the images
   with `scripts/kind-up.ps1` and runs `scripts/kind-smoke.ps1`. The pod logs are uploaded as the
   `kind-logs` artifact when it fails.
 

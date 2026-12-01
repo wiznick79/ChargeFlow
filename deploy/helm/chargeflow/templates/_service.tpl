@@ -120,12 +120,13 @@ spec:
                   key: {{ $root.Values.db.secretKey }}
           {{- end }}
           # Generous: a cold JVM on a busy laptop node, or Flyway waiting for Postgres, takes a while.
-          # Liveness and readiness only start once this has succeeded.
+          # Liveness and readiness only start once this has succeeded. The window (threshold x 5 s) must
+          # exceed Flyway's connect retries (60 x 10 s = 600 s), or the pod is killed before Flyway gives up.
           startupProbe:
             httpGet: { path: /actuator/health/liveness, port: http }
             periodSeconds: 5
             timeoutSeconds: 3
-            failureThreshold: 60
+            failureThreshold: {{ $root.Values.global.startupFailureThreshold | default 130 }}
           livenessProbe:
             httpGet: { path: /actuator/health/liveness, port: http }
             periodSeconds: 10

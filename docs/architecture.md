@@ -316,6 +316,8 @@ them, over a rolling 28 days.
 
 - No authentication or authorization anywhere (stations are identified by URL path only; Grafana is
   anonymous read-only on 127.0.0.1).
+- Alert `severity: page` has no Alertmanager receiver configured (the null receiver), so alerts
+  fire but nobody is paged.
 - `processed_event` and published `outbox` rows have no retention job.
 - Transaction ids come from a Redis counter. Redis runs with AOF in `chargeflow-infra`, which makes
   losing it unlikely, not impossible; losing it would collide with stored sessions.

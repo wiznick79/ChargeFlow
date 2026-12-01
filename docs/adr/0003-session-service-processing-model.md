@@ -1,6 +1,6 @@
 # ADR 0003: Session service processing model
 
-- Status: Accepted
+- Status: Accepted; item 5 superseded by ADR 0008
 - Date: 2026-11-30
 
 ## Context
@@ -32,7 +32,8 @@ at-least-once, events can be redelivered, and a station's messages can arrive in
    unparsable record or a `PoisonEventException` goes to `ocpp.station-events.dlt` immediately. The
    dead letter keeps the original key and value plus the exception in headers, and the partition is
    left to the producer because the DLT has one partition. Dead-lettered events are not replayed
-   automatically.
+   automatically. *Superseded in part by ADR 0008: outages now pause the container and never
+   dead-letter; bounded failures are still retried and then dead-lettered.*
 6. **Publishing `session.completed` without an outbox.** The send (and wait for the broker ack)
    happens inside the database transaction, before commit. If the publish fails, the transaction
    rolls back and the event is retried. If the process dies after the publish but before the commit,
