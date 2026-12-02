@@ -583,8 +583,9 @@ if ($demoBearer) {
     else { Add-Result 19 'GET /api/stations with the demo token' 'FAIL' "$(Get-StatusText $r), expected 200"; Register-Failure $ExitCodes.DemoToken }
 
     # 401, not 403: session-service does not know the demo token at all, so it is unauthenticated there
-    # (api-dashboard would answer 403 for a known read-only role). No body is sent: were the token
-    # wrongly accepted, the call must not be able to register a credential (it would just be a 400).
+    # (api-dashboard would answer 403 for a known read-only role). The endpoint takes no body: were the
+    # token wrongly accepted, this PUT would rotate the -StationId secret, so check 11 later in this run
+    # fails too (the exit code stays 19, the first failure) and a new secret must be issued (runbook step 8).
     $r = Invoke-SmokeRequest $urls.adminCredential $demoBearer 'PUT'
     if ($r.Status -eq 401) { Add-Result 19 'PUT /admin/stations/<id>/credential with the demo token' 'PASS' 'HTTP 401' }
     else { Add-Result 19 'PUT /admin/stations/<id>/credential with the demo token' 'FAIL' "$(Get-StatusText $r), expected 401"; Register-Failure $ExitCodes.DemoToken }
