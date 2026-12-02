@@ -184,6 +184,10 @@ foreach ($m in $azureModules) {
         Check ($null -eq $env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE) "$m (no database) has no Hikari setting"
     }
 }
+# session-service's application.yml default is concurrency 6 and pool 12; Azure must keep pinning 3 and 3
+# until the pool and postgres_sku_name are reviewed together (docs/performance.md).
+$sessionEnv = Get-Env $docs 'session-service'
+Check ($sessionEnv.SPRING_KAFKA_LISTENER_CONCURRENCY -eq '3' -and $sessionEnv.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE -eq '3') "session-service pins listener concurrency 3 and pool 3 on Azure (got '$($sessionEnv.SPRING_KAFKA_LISTENER_CONCURRENCY)'/'$($sessionEnv.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE)')"
 Check ((Get-Env $docs 'ocpi-service').OCPI_BASE_URL -eq 'https://chargeflow.example.com') 'ocpi-service OCPI_BASE_URL is https://chargeflow.example.com'
 Check ((Get-Env $docs 'ocpp-gateway').STATION_AUTH_ENABLED -eq 'true') 'ocpp-gateway STATION_AUTH_ENABLED is true'
 Check (@(Get-Kind $docs 'Service' | Where-Object { $_.spec.type -eq 'NodePort' }).Count -eq 0) 'no NodePort Service'

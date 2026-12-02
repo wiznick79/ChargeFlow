@@ -10,9 +10,10 @@ Decimals shown here are **truncated, never rounded up**; the raw values are in t
 ## Headline
 
 **The event-latency SLO (99 % of station events applied within 2 s) held at 100 stations, failed at 300 stations
-with listener concurrency 3, and failed at 600 stations with both 3 and 6 threads.** The limit is the number of
-session-service listener threads, not Postgres commit latency: doubling the threads from 3 to 6 raised the SLI at
-600 stations from 0.0928 to 0.5134 and at 300 stations from 0.9310 to 1, while the per-event time hardly moved.
+with listener concurrency 3 in 2 of 4 runs (this one and Phase 2's B), and failed at 600 stations with both 3 and 6
+threads.** The evidence points to the number of session-service listener threads rather than Postgres commit
+latency as the limit: doubling the threads from 3 to 6 raised the SLI at
+600 stations from 0.0928 to 0.5134 and at 300 stations from 0.9310 to 1, while the per-event time hardly moved. This is one run per cell, so it is evidence, not proof.
 Six threads (one per partition of `ocpp.station-events`) is still not enough for the SLO at 600 stations.
 
 | | 300 stations | 600 stations |
@@ -214,7 +215,7 @@ handles about one record per 8 station events, so it is a small part of the tota
 | DB connection held per use, avg (`hikaricp_connections_usage_seconds`) | 3.72 ms | 4.20 ms | 5.78 ms | 3.97 ms | 5.87 ms |
 | Slowest single record | 0.797 s | 1.033 s | 1.036 s | 0.706 s | 0.602 s |
 | Listener threads busy, peak 1 m average | 0.76 | 3.35 | 3.46 | 2.33 | 6.46 |
-| Threads available (both containers) | 6 | 6 | 6 | 12 | 12 |
+| Threads configured (both containers; the spend container is nearly idle, so about 3 or 6 are station-event threads) | 6 | 6 | 6 | 12 | 12 |
 | Hikari active max / pool max / pending max | 3 / 10 / 0 | 5 / 10 / 0 | 6 / 10 / 0 | 3 / 12 / 0 | 8 / 12 / 0 |
 | Hikari acquire max | 0.45 ms | 0.31 ms | 2.22 ms | 67.8 ms | 4.34 ms |
 | session-service CPU max (limit 1) | 0.271 | 0.359 | 0.452 | 0.446 | 0.583 |
@@ -237,9 +238,9 @@ whatever the thread count.
   x 8/9 (`Authorize` makes no event) = 797 events/s. Three threads at 6.92 ms each can do at most 3 / 0.00692 =
   433 events/s. The backlog was 94,188 events when k6 ended and took 294 s to drain; SLI 0.0928.
 - *At 600 stations with 6 threads, capacity is about equal to demand.* Six threads at 7.02 ms can do at most 6 /
-  0.00702 = 854 events/s against 797 needed, 93 % busy. Throughput roughly doubled, the backlog at k6 end fell
+  0.00702 = 854 events/s against 797 needed, i.e. an average demand of 797 x 0.00702 = 5.6 of 6 threads (93 %, derived from averages, not a measured utilisation). Throughput roughly doubled, the backlog at k6 end fell
   from 94,188 to 7,591, the drain from 294 s to 47 s, and the SLI rose from 0.0928 to 0.5134. It still failed the
-  SLO: at 93 % utilisation any partition imbalance or hiccup builds a queue. What caused the remaining queue was
+  SLO: at that average demand any partition imbalance or hiccup builds a queue. What caused the remaining queue was
   not diagnosed. Kafka was CFS-throttled in 20.8 % of periods but its average send times (1.4 to 1.8 ms) did not
   show it as the limit.
 - *At 300 stations the SLI went from 0.9310 to 1, and the threads were not saturated on average either way.*

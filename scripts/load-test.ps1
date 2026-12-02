@@ -239,7 +239,7 @@ try {
             hikari_acquire_max_s      = "max by (application) (max_over_time(hikaricp_connections_acquire_seconds_max[$w]))"
             hikari_usage_avg_s        = "sum by (application) (increase(hikaricp_connections_usage_seconds_sum[$w])) / sum by (application) (increase(hikaricp_connections_usage_seconds_count[$w]))"
             # Kafka listener time per record, and the number of listener threads busy on average
-            # (peak 1 m rate of listener seconds; each service runs spring.kafka.listener.concurrency 3).
+            # (peak 1 m rate of listener seconds; session-service defaults to spring.kafka.listener.concurrency 6, billing-service to 3; the value used is not recorded in the result).
             listener_avg_s            = "sum by (application) (increase(spring_kafka_listener_seconds_sum[$w])) / sum by (application) (increase(spring_kafka_listener_seconds_count[$w]))"
             listener_max_s            = "max by (application) (max_over_time(spring_kafka_listener_seconds_max[$w]))"
             listener_busy_threads_peak = "max_over_time(sum by (application) (rate(spring_kafka_listener_seconds_sum[1m]))[${w}:15s])"

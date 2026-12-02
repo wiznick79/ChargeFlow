@@ -8,6 +8,8 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/chargeflow?currentSchema=session}
     username: ${DB_USER:chargeflow}
     password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 12   # 2 listener containers x concurrency 6 (below); Azure overrides both by env (values-azure.yaml)
   flyway:
     schemas: session
     default-schema: session
