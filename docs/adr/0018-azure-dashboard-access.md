@@ -51,7 +51,8 @@ repository, an image, a log or Terraform state. The full design is
    script or style, so the policy needs no exceptions.
 5. **Trusted certificate for demos.** The demo configuration (`deploy/terraform/addons/demo.tfvars.example`)
    sets `acme_server = "production"` from the first apply, so the first certificate is trusted; the
-   staging issuer stays the fallback when issuance fails. The simulated stations of the demo traffic
+   staging issuer stays the fallback when issuance fails (the runbook, step 9, deletes the Certificate
+   so cert-manager reissues without waiting out its failure backoff). The simulated stations of the demo traffic
    script need a trusted certificate (they run in containers whose JVM checks it).
 6. **Demo traffic from the owner's machine.** `scripts/azure-demo-traffic.ps1` registers a credential
    per station with the operator token and runs one station-simulator container per station in local

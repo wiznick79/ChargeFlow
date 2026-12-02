@@ -3,7 +3,8 @@
 #
 # Production Let's Encrypt from the first apply, so the browser trusts the certificate and the simulated
 # stations of scripts/azure-demo-traffic.ps1 can connect (ADR 0018). If issuance fails (rate limit,
-# challenge), fall back to "staging" (docs/azure.md, step 9). Not verified yet: whether repeated
+# challenge), fall back to "staging" and delete the Certificate chargeflow-tls so it is reissued
+# (docs/azure.md, step 9). Not verified yet: whether repeated
 # deployments on *.cloudapp.azure.com run into Let's Encrypt's per-domain rate limits.
 acme_server = "production"
 

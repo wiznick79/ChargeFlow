@@ -362,10 +362,36 @@ curl.exe -sI "https://$h/api/stations"                       # without -k: trust
 
 If the certificate does not become ready, `kubectl -n chargeflow describe certificate chargeflow-tls` and
 `kubectl -n chargeflow describe order` show why. A Let's Encrypt rate limit (the error says `rateLimited`
-or "too many certificates") cannot be waited out during a demo: switch to staging with
-`terraform -chdir=deploy/terraform/addons apply -var 'state_storage_account_name=<account>' -var 'acme_server=staging'`,
-wait until the issuer shows the staging URL (step 1 of the switch below, with the staging URL), then
-`kubectl -n chargeflow delete secret chargeflow-tls`. With staging the browser shows a certificate warning,
+or "too many certificates") cannot be waited out during a demo, so fall back to staging.
+
+After a failed issuance cert-manager records the failure on the Certificate and waits before it tries
+again (the backoff starts at about an hour). The issuer keeps its name `letsencrypt`, so switching it to
+staging does not end that wait, and deleting the Secret does not either (after a failed first issuance
+the Secret may not even exist). Delete the Certificate instead: cert-manager's ingress-shim recreates it
+from the `cert-manager.io/cluster-issuer` annotation and `tls.secretName` of the Ingress `chargeflow`
+(both from the chart: `ingress.clusterIssuer`, `ingress.tlsSecret`), and the new Certificate starts
+without the backoff. **This fallback has not been run on Azure.**
+
+```powershell
+terraform -chdir=deploy/terraform/addons apply -var 'state_storage_account_name=<account>' -var 'acme_server=staging'
+
+# 1. wait until the issuer points at staging (repeat until it does)
+kubectl get clusterissuer letsencrypt -o jsonpath='{.spec.acme.server}'
+#    expected: https://acme-staging-v02.api.letsencrypt.org/directory
+kubectl -n argocd get application cluster-issuer -o jsonpath='{.status.sync.status} {.status.health.status}'
+#    expected: Synced Healthy
+
+# 2. only then start a fresh issuance
+kubectl -n chargeflow delete certificate chargeflow-tls      # ingress-shim recreates it within seconds
+kubectl -n chargeflow delete secret chargeflow-tls --ignore-not-found   # only matters if a certificate was issued
+kubectl -n chargeflow get certificate chargeflow-tls -w      # recreated, READY False -> True
+Get-ServedIssuer $h                                          # CN=(STAGING) ... (function below)
+```
+
+If `kubectl -n chargeflow get certificate` does not list `chargeflow-tls` again after a minute, check the
+cert-manager log (`kubectl -n cert-manager logs deploy/cert-manager`). Alternative with the cert-manager
+CLI `cmctl` (not installed by anything in this repository): `cmctl renew -n chargeflow chargeflow-tls`
+starts a new issuance of the existing Certificate. With staging the browser shows a certificate warning,
 every command below needs `-SkipCertificateCheck` (`-k` for curl), and the demo traffic of step 11 does
 not connect. Unverified: whether `*.cloudapp.azure.com` host names run into Let's Encrypt's per-domain
 limits across repeated deployments (the host name changes with every deployment); record what you see.
@@ -414,7 +440,10 @@ curl.exe -sI "https://$h/api/stations"                       # without -k: trust
 ```
 
 If the Secret was deleted too early and a staging certificate came back, simply repeat step 2 once the
-issuer shows the production URL.
+issuer shows the production URL. Deleting the Secret works here because staging had issued a certificate.
+If the production issuance then fails (`READY False`, a failure in `kubectl -n chargeflow describe
+certificate chargeflow-tls`), deleting the Secret again does not retry before cert-manager's backoff ends:
+delete the Certificate as in the staging fallback above (or `cmctl renew`).
 
 If HTTP-01 never completes: `kubectl describe challenge -A` (port 80 reachable? the solver Ingress uses
 class `webapprouting.kubernetes.azure.com`), and check that `nslookup $h` returns the ingress IP
@@ -617,7 +646,7 @@ out of Key Vault or the Secret onto your machine.)
 | `CrashLoopBackOff` | `kubectl -n chargeflow logs <pod> --previous`: database (`permission denied`, `too many clients`), Kafka (SASL, `UnsupportedVersion`), Redis (TLS, auth) |
 | Pod not ready | `kubectl -n chargeflow describe pod <pod>` (probe failures); readiness includes db/redis per service |
 | Argo app `OutOfSync`/`Degraded` | Argo UI (port-forward, step 6) or `kubectl -n argocd get applications`; `kubectl -n argocd describe application chargeflow` shows the render error (a `required` value names its Terraform output) |
-| Certificate not ready | `kubectl -n chargeflow describe certificate chargeflow-tls`, `kubectl get challenges -A`, `kubectl -n cert-manager logs deploy/cert-manager` |
+| Certificate not ready | `kubectl -n chargeflow describe certificate chargeflow-tls`, `kubectl get challenges -A`, `kubectl -n cert-manager logs deploy/cert-manager`. After a failed issuance cert-manager backs off (about an hour) before retrying; to retry now, fix the cause (or switch the issuer, step 9), then `kubectl -n chargeflow delete certificate chargeflow-tls` (ingress-shim recreates it) or `cmctl renew -n chargeflow chargeflow-tls`; deleting only the Secret does not end the backoff |
 | Station rejected | gateway log (`kubectl -n chargeflow logs deploy/ocpp-gateway`): 401 = missing/wrong Basic credentials or no secret for that id; 404 = id does not match `CF-[0-9]{3,}` |
 | Events not processed | consumer logs; Event Hubs namespace metrics (throttling, errors, connections) |
 | `https://<host>/` is 404 (smoke check 18) | the ingress lacks the dashboard routes: `kubectl -n chargeflow get ingress chargeflow -o yaml` must list `/`, `/index.html`, `/app.js`, `/style.css` as `Exact` to api-dashboard; Argo CD may not have synced the chart version that has them |

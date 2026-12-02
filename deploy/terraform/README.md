@@ -261,7 +261,7 @@ cluster's client certificate and key and lives in the same private state account
 | `state_storage_account_name` | (required) | the account printed by `scripts/azure-bootstrap.ps1` |
 | `state_container_name`, `foundation_state_key` | `tfstate`, `chargeflow.tfstate` | where this root's state is |
 | `acme_email` | (required) | Let's Encrypt contact; personal, so only in the git-ignored `terraform.tfvars` or `TF_VAR_acme_email` |
-| `acme_server` | `staging` | `production` only after staging issued a certificate (ADR 0016: rate limits; then delete Secret `chargeflow/chargeflow-tls` to reissue); wait until the ClusterIssuer points at production before the certificate is requested (ordering in [docs/azure.md](../../docs/azure.md), the ACME switch). Demo deployments set `production` from the first apply (`addons/demo.tfvars.example`, ADR 0018), with staging as the fallback |
+| `acme_server` | `staging` | `production` only after staging issued a certificate (ADR 0016: rate limits; then delete Secret `chargeflow/chargeflow-tls` to reissue); wait until the ClusterIssuer points at production before the certificate is requested (ordering in [docs/azure.md](../../docs/azure.md), the ACME switch). Demo deployments set `production` from the first apply (`addons/demo.tfvars.example`, ADR 0018), with staging as the fallback; after a failed issuance delete the Certificate `chargeflow/chargeflow-tls`, not only the Secret (cert-manager backoff; docs/azure.md, step 9) |
 | `dns_label` | `null` = `chargeflow-<name_suffix>` | public host `<dns_label>.<location>.cloudapp.azure.com` |
 | `argocd_chart_version`, `argocd_apps_chart_version` | `10.20.2`, `2.0.10` | checked 2026-12-01 |
 
