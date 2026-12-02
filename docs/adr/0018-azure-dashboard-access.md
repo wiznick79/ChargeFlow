@@ -80,7 +80,8 @@ repository, an image, a log or Terraform state. The full design is
   `sessionStorage`, so cross-site scripting matters. Mitigations: the page renders API data with
   `textContent` only (never HTML strings), loads nothing from other origins, and the CSP above forbids
   inline and foreign scripts. A leaked demo token can read the dashboard API of that one deployment and
-  nothing else; it dies with the teardown.
+  nothing else (a traversal through the `/api` route such as `/api/..;/actuator/prometheus` ends in a 404
+  in api-dashboard, pinned by `ApiAuthRawPathIT`); it dies with the teardown.
 - **The dashboard page is public.** Anyone with the URL can load the page; the token is the only gate to
   the data. The page itself contains no data.
 - The operator must create `demo-token-sha256` in the vault before the chart syncs: the chart lists it in
