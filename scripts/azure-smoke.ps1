@@ -18,6 +18,11 @@
       16  GET /api/stations without a token is 401
       17  the OCPP WebSocket handshake to /ocpp/<StationId> without Basic auth, and with a wrong
           secret, is rejected with 401
+      18  the dashboard files are served without a token: GET /, /index.html, /app.js and /style.css
+          are 200, and / contains <title>ChargeFlow</title>
+      19  the read-only demo token (-DemoToken, only when given, else one SKIP line): GET /api/stations
+          is 200; PUT /admin/stations/<StationId>/credential (no body) is 401, because session-service
+          does not know the demo token at all (401, not 403)
       10  baseline: GET /api/cdrs?stationId=<id>&size=1 (Bearer operator token) answers 200 and, with
           -OcpiToken, GET /ocpi/cpo/2.2.1/cdrs?limit=1 (Token <base64>) answers 200 with status_code 1000
       11  k6 (load/k6/ocpp-sessions.js) runs ONE station <StationId> with ONE session on card <IdTag>
@@ -33,7 +38,8 @@
 
     Secrets are never echoed, logged or put on a command line: pass them as SecureString
     (`-StationSecret (Read-Host -AsSecureString 'station secret')`) or through the environment
-    variables CHARGEFLOW_STATION_SECRET, CHARGEFLOW_API_TOKEN and CHARGEFLOW_OCPI_TOKEN. The station
+    variables CHARGEFLOW_STATION_SECRET, CHARGEFLOW_API_TOKEN, CHARGEFLOW_OCPI_TOKEN and (optional,
+    -DemoToken) CHARGEFLOW_DEMO_TOKEN. The station
     secret reaches the k6 container as an inherited environment variable (`docker run -e
     STATION_PASSWORD`, no value on the command line) and is removed from this process afterwards.
 
@@ -63,6 +69,7 @@ param(
     [SecureString] $StationSecret,
     [SecureString] $ApiToken,
     [SecureString] $OcpiToken,
+    [SecureString] $DemoToken,
     [string] $IdTag = 'CARD-001',
     [string] $K6Image = 'grafana/k6:2.4.0',
     [ValidateRange(10, 3600)]
@@ -91,6 +98,8 @@ $ExitCodes = [ordered]@{
     Actuator       = 15
     Unauthorized   = 16
     WebSocketAuth  = 17
+    Dashboard      = 18
+    DemoToken      = 19
 }
 
 # ---- pure helpers (covered by -SelfTest) -----------------------------------------------------------
@@ -215,6 +224,30 @@ function Format-UtcIso([DateTimeOffset] $At) {
     return $At.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
 }
 
+# True when the body is the ChargeFlow dashboard page (its <title>).
+function Test-DashboardBody([string] $Body) {
+    if ([string]::IsNullOrEmpty($Body)) { return $false }
+    return $Body.Contains('<title>ChargeFlow</title>')
+}
+
+# Every URL the smoke touches, built from the validated host and station id.
+function Get-SmokeUrls([string] $HostName, [string] $Station) {
+    return [ordered]@{
+        actuatorHealth  = New-HttpsUrl $HostName '/actuator/health' $null
+        actuatorProm    = New-HttpsUrl $HostName '/actuator/prometheus' $null
+        root            = New-HttpsUrl $HostName '/' $null
+        index           = New-HttpsUrl $HostName '/index.html' $null
+        appJs           = New-HttpsUrl $HostName '/app.js' $null
+        styleCss        = New-HttpsUrl $HostName '/style.css' $null
+        stations        = New-HttpsUrl $HostName '/api/stations' $null
+        cdrs            = New-HttpsUrl $HostName '/api/cdrs' ([ordered]@{ stationId = $Station; size = 1 })
+        ocpiCdrs        = New-HttpsUrl $HostName '/ocpi/cpo/2.2.1/cdrs' ([ordered]@{ limit = 1 })
+        adminCredential = New-HttpsUrl $HostName ('/admin/stations/' + [Uri]::EscapeDataString($Station) + '/credential') $null
+        ocppStation     = New-OcppUrl $HostName $Station
+        ocppBase        = New-OcppUrl $HostName ''
+    }
+}
+
 # ---- self-test ---------------------------------------------------------------------------------------
 
 function Invoke-SelfTest {
@@ -296,6 +329,20 @@ function Invoke-SelfTest {
 
     $codes = @($ExitCodes.Values)
     Assert 'exit codes are distinct' ((@($codes | Select-Object -Unique)).Count -eq $codes.Count)
+    Assert 'exit code Dashboard is 18' ($ExitCodes.Dashboard -eq 18)
+    Assert 'exit code DemoToken is 19' ($ExitCodes.DemoToken -eq 19)
+
+    Assert 'dashboard body with the title' (Test-DashboardBody '<!doctype html><html><head><title>ChargeFlow</title></head></html>')
+    Assert 'dashboard body without the title' (-not (Test-DashboardBody '<html><head><title>Other</title></head></html>'))
+    Assert 'empty body is no dashboard' (-not (Test-DashboardBody ''))
+    Assert 'null body is no dashboard' (-not (Test-DashboardBody $null))
+
+    $u = Get-SmokeUrls 'h.example.com' 'CF-001'
+    Assert 'url root' ($u.root -ceq 'https://h.example.com/')
+    Assert 'url index' ($u.index -ceq 'https://h.example.com/index.html')
+    Assert 'url appJs' ($u.appJs -ceq 'https://h.example.com/app.js')
+    Assert 'url styleCss' ($u.styleCss -ceq 'https://h.example.com/style.css')
+    Assert 'url adminCredential' ($u.adminCredential -ceq 'https://h.example.com/admin/stations/CF-001/credential')
 
     Write-Host ''
     if ($script:selfTestFailures -gt 0) {
@@ -319,6 +366,7 @@ if ($IdTag -cnotmatch '^[A-Za-z0-9._:-]{1,20}$') { $problems += "-IdTag must be 
 $stationSecretS = Resolve-Secret $StationSecret 'CHARGEFLOW_STATION_SECRET'
 $apiTokenS = Resolve-Secret $ApiToken 'CHARGEFLOW_API_TOKEN'
 $ocpiTokenS = Resolve-Secret $OcpiToken 'CHARGEFLOW_OCPI_TOKEN'
+$demoTokenS = Resolve-Secret $DemoToken 'CHARGEFLOW_DEMO_TOKEN'
 if (-not $DryRun) {
     if ($null -eq $stationSecretS) { $problems += '-StationSecret (or CHARGEFLOW_STATION_SECRET) is required' }
     if ($null -eq $apiTokenS) { $problems += '-ApiToken (or CHARGEFLOW_API_TOKEN) is required' }
@@ -332,21 +380,15 @@ if ($problems) {
 $stationSecretPlain = ConvertTo-PlainText $stationSecretS
 $apiTokenPlain = ConvertTo-PlainText $apiTokenS
 $ocpiTokenPlain = ConvertTo-PlainText $ocpiTokenS
-$allSecrets = @($stationSecretPlain, $apiTokenPlain, $ocpiTokenPlain)
+$demoTokenPlain = ConvertTo-PlainText $demoTokenS
+$allSecrets = @($stationSecretPlain, $apiTokenPlain, $ocpiTokenPlain, $demoTokenPlain)
 
 $bearer = if ($apiTokenPlain) { Get-BearerAuthorization $apiTokenPlain } else { 'Bearer <operator token>' }
+$demoBearer = if ($demoTokenPlain) { Get-BearerAuthorization $demoTokenPlain } else { $null }
 $ocpiAuth = if ($ocpiTokenPlain) { Get-OcpiAuthorization $ocpiTokenPlain } else { $null }
 $wrongBasic = Get-BasicAuthorization $StationId ('wrong-' + [Guid]::NewGuid().ToString('N'))
 
-$urls = [ordered]@{
-    actuatorHealth = New-HttpsUrl $HostName '/actuator/health' $null
-    actuatorProm   = New-HttpsUrl $HostName '/actuator/prometheus' $null
-    stations       = New-HttpsUrl $HostName '/api/stations' $null
-    cdrs           = New-HttpsUrl $HostName '/api/cdrs' ([ordered]@{ stationId = $StationId; size = 1 })
-    ocpiCdrs       = New-HttpsUrl $HostName '/ocpi/cpo/2.2.1/cdrs' ([ordered]@{ limit = 1 })
-    ocppStation    = New-OcppUrl $HostName $StationId
-    ocppBase       = New-OcppUrl $HostName ''
-}
+$urls = Get-SmokeUrls $HostName $StationId
 
 $root = Split-Path -Parent $PSScriptRoot
 $k6Name = 'chargeflow-azure-smoke-' + [DateTimeOffset]::UtcNow.ToString('yyyyMMddHHmmss')
@@ -374,6 +416,12 @@ if ($DryRun) {
         @('16', 'GET', $urls.stations, '(none)', 'expect: 401'),
         @('17', 'WS ', $urls.ocppStation, '(none), subprotocol ocpp1.6', 'expect: handshake 401'),
         @('17', 'WS ', $urls.ocppStation, 'Basic *** (wrong secret)', 'expect: handshake 401'),
+        @('18', 'GET', $urls.root, '(none)', 'expect: 200 and <title>ChargeFlow</title> in the body'),
+        @('18', 'GET', $urls.index, '(none)', 'expect: 200'),
+        @('18', 'GET', $urls.appJs, '(none)', 'expect: 200'),
+        @('18', 'GET', $urls.styleCss, '(none)', 'expect: 200'),
+        @('19', 'GET', $urls.stations, $(if ($demoBearer) { Format-MaskedAuthorization $demoBearer } else { '(skipped: no -DemoToken)' }), 'expect: 200 (read-only demo token)'),
+        @('19', 'PUT', $urls.adminCredential, $(if ($demoBearer) { Format-MaskedAuthorization $demoBearer } else { '(skipped: no -DemoToken)' }), 'expect: 401, no body'),
         @('10', 'GET', $urls.cdrs, (Format-MaskedAuthorization $bearer), 'baseline totalItems'),
         @('10', 'GET', $urls.ocpiCdrs, $(if ($ocpiAuth) { 'Token ***' } else { '(skipped: no -OcpiToken)' }), 'baseline X-Total-Count')
     )
@@ -413,9 +461,10 @@ function New-SmokeHttpClient($TrustAll) {
 }
 $http = New-SmokeHttpClient $trustAll
 
-# GET; returns Status (0 = no HTTP answer), Headers (case-insensitive dictionary), Body, Error.
-function Invoke-SmokeRequest([string] $Url, [string] $Authorization) {
-    $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, $Url)
+# GET (or the given method, never with a body); returns Status (0 = no HTTP answer), Headers
+# (case-insensitive dictionary), Body, Error.
+function Invoke-SmokeRequest([string] $Url, [string] $Authorization, [string] $Method = 'GET') {
+    $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $Url)
     try {
         if ($Authorization) { $null = $request.Headers.TryAddWithoutValidation('Authorization', $Authorization) }
         $response = $http.SendAsync($request).GetAwaiter().GetResult()
@@ -505,6 +554,42 @@ foreach ($case in @(@('without Authorization', $null), @('with a wrong secret', 
         Add-Result 17 "WebSocket $($case[0])" 'FAIL' "$what, expected 401"
         Register-Failure $ExitCodes.WebSocketAuth
     }
+}
+
+# ---- 18: the dashboard files are served without a token -----------------------------------------------
+$dashboardChecks = @(
+    @('GET /', $urls.root, $true),
+    @('GET /index.html', $urls.index, $false),
+    @('GET /app.js', $urls.appJs, $false),
+    @('GET /style.css', $urls.styleCss, $false)
+)
+foreach ($c in $dashboardChecks) {
+    $r = Invoke-SmokeRequest $c[1] $null
+    if ($r.Status -ne 200) {
+        Add-Result 18 "$($c[0]) without a token" 'FAIL' "$(Get-StatusText $r), expected 200"
+        Register-Failure $ExitCodes.Dashboard
+    } elseif ($c[2] -and -not (Test-DashboardBody $r.Body)) {
+        Add-Result 18 "$($c[0]) without a token" 'FAIL' 'HTTP 200 but the body has no <title>ChargeFlow</title>'
+        Register-Failure $ExitCodes.Dashboard
+    } else {
+        Add-Result 18 "$($c[0]) without a token" 'PASS' 'HTTP 200'
+    }
+}
+
+# ---- 19: the demo token is read-only (only with -DemoToken) -------------------------------------------
+if ($demoBearer) {
+    $r = Invoke-SmokeRequest $urls.stations $demoBearer
+    if ($r.Status -eq 200) { Add-Result 19 'GET /api/stations with the demo token' 'PASS' 'HTTP 200' }
+    else { Add-Result 19 'GET /api/stations with the demo token' 'FAIL' "$(Get-StatusText $r), expected 200"; Register-Failure $ExitCodes.DemoToken }
+
+    # 401, not 403: session-service does not know the demo token at all, so it is unauthenticated there
+    # (api-dashboard would answer 403 for a known read-only role). No body is sent: were the token
+    # wrongly accepted, the call must not be able to register a credential (it would just be a 400).
+    $r = Invoke-SmokeRequest $urls.adminCredential $demoBearer 'PUT'
+    if ($r.Status -eq 401) { Add-Result 19 'PUT /admin/stations/<id>/credential with the demo token' 'PASS' 'HTTP 401' }
+    else { Add-Result 19 'PUT /admin/stations/<id>/credential with the demo token' 'FAIL' "$(Get-StatusText $r), expected 401"; Register-Failure $ExitCodes.DemoToken }
+} else {
+    Add-Result 19 'demo token checks' 'SKIP' 'no -DemoToken / CHARGEFLOW_DEMO_TOKEN'
 }
 
 # ---- 10: baseline -----------------------------------------------------------------------------------
