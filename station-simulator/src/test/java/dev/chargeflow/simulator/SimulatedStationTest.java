@@ -82,7 +82,7 @@ class SimulatedStationTest {
 
     private static SimulatorProperties props(int meterValues, SimulatorProperties.Failure failure) {
         return new SimulatorProperties(true, "ws://unused", 1, "CF-", 2, Duration.ofSeconds(5), meterValues,
-                Duration.ofSeconds(1), 1, 60, Duration.ofSeconds(1), 10, 42L, List.of("CARD-001"), failure, "");
+                Duration.ofSeconds(1), 1, 60, Duration.ofSeconds(1), 10, 42L, List.of("CARD-001"), failure, "", 1);
     }
 
     private static final SimulatorProperties.Failure NO_FAILURES = new SimulatorProperties.Failure(0, 0, 0);
@@ -225,7 +225,7 @@ class SimulatedStationTest {
     /** Three cards, three sessions per station, so a station's card can be seen to stay the same. */
     private static SimulatorProperties propsWithCards(int sessions, String... cards) {
         return new SimulatorProperties(true, "ws://unused", 3, "CF-", 2, Duration.ofSeconds(5), 1,
-                Duration.ofSeconds(1), sessions, 60, Duration.ofSeconds(1), 10, 42L, List.of(cards), NO_FAILURES, "");
+                Duration.ofSeconds(1), sessions, 60, Duration.ofSeconds(1), 10, 42L, List.of(cards), NO_FAILURES, "", 1);
     }
 
     private static FakeLink runStation(SimulatorProperties props, int stationIndex, long seed) {

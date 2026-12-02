@@ -20,6 +20,9 @@ import java.util.List;
  * its station id, password = this value), as the gateway requires with station authentication on. All
  * simulated stations share this one password, so use it with {@code stations=1} (see the README).
  *
+ * <p>Station numbering starts at {@code firstStationIndex} (default 1), so several simulator instances can
+ * each be a different station (for example {@code CF-005}, {@code CF-006}).
+ *
  * <p>Set {@code seed} for deterministic runs: same seed, same stations, same choices and failures.
  */
 @ConfigurationProperties("chargeflow.simulator")
@@ -39,7 +42,8 @@ public record SimulatorProperties(
         Long seed,
         @DefaultValue({"CARD-001", "CARD-002", "CARD-003"}) List<String> idTags,
         @DefaultValue Failure failure,
-        @DefaultValue("") String stationPassword) {
+        @DefaultValue("") String stationPassword,
+        @DefaultValue("1") int firstStationIndex) {
 
     /** Per-tick probabilities (0.0 – 1.0) of injected failures. */
     public record Failure(
@@ -59,6 +63,14 @@ public record SimulatorProperties(
         if (idTags.isEmpty()) {
             throw new IllegalArgumentException("at least one idTag is required");
         }
+        if (firstStationIndex < 1) {
+            throw new IllegalArgumentException("firstStationIndex must be >= 1");
+        }
+    }
+
+    /** The simulated station ids: {@code firstStationIndex} .. {@code firstStationIndex + stations - 1}. */
+    public List<String> stationIds() {
+        return java.util.stream.IntStream.range(0, stations).mapToObj(k -> stationId(firstStationIndex + k)).toList();
     }
 
     public String stationId(int index) {

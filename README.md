@@ -604,6 +604,7 @@ command-line/environment overrides):
 | Property | Default | Meaning |
 |---|---|---|
 | `stations`, `connectors-per-station` | 3, 2 | Fleet size; ids are `CF-001`, `CF-002`, ... |
+| `first-station-index` | 1 | Number of the first station; with `stations` the ids are `CF-<n>`..`CF-<n+stations-1>`, so several simulators can each be a different station |
 | `message-interval` | 5s | Real time between MeterValues |
 | `time-acceleration` | 60 | 1 real second = 60 simulated seconds of charging |
 | `meter-values-per-session` | 12 | Length of a session |
