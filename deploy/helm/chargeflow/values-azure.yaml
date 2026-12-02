@@ -15,7 +15,8 @@
 #   azure.eventHubsNamespace    namespace name without domain   [eventhubs_namespace]
 #
 # Secrets come from Key Vault through the CSI driver as the Kubernetes Secret `chargeflow-backends`
-# (keys db-password, redis-key, kafka-jaas, api-token-sha256, ocpi-token-sha256). Nothing secret is in
+# (keys db-password, redis-key, kafka-jaas, api-token-sha256, ocpi-token-sha256,
+# demo-token-sha256: the read-only demo token, accepted by api-dashboard only). Nothing secret is in
 # this file. Environment values below go through `tpl` (templates/_service.tpl).
 
 azure:
@@ -83,6 +84,10 @@ x-secret-env:
     name: AUTH_TOKENS_0_SHA256
     secretName: chargeflow-backends
     key: ocpi-token-sha256
+  demoToken: &demoToken   # api-dashboard only: a second token (index 1), read role
+    name: AUTH_TOKENS_1_SHA256
+    secretName: chargeflow-backends
+    key: demo-token-sha256
   anthropic: &anthropic   # unchanged from values.yaml (lists are replaced, not merged)
     name: ANTHROPIC_API_KEY
     secretName: anthropic
@@ -134,7 +139,11 @@ services:
       AUTH_ENABLED: "true"
       AUTH_TOKENS_0_NAME: operator
       AUTH_TOKENS_0_ROLES: admin,read
-    secretEnv: [*redisKey, *operatorToken]
+      AUTH_TOKENS_1_NAME: demo
+      AUTH_TOKENS_1_ROLES: read
+      # The dashboard files are served without a token (the page asks for one); /api/** stays protected.
+      AUTH_OPEN_PATHS: "/actuator/**,/,/index.html,/app.js,/style.css"
+    secretEnv: [*redisKey, *operatorToken, *demoToken]
 
   ocpi-service:
     env:

@@ -1,10 +1,14 @@
 {{- /*
 Public HTTPS entry (ADR 0015). The route list is fixed here on purpose: only these paths reach the
-cluster, and nothing else (no /actuator, no catch-all "/", no default backend; NGINX answers 404).
+cluster, and nothing else (no /actuator, no default backend; NGINX answers 404).
   /ocpp                                    -> ocpp-gateway (WebSocket; separate Ingress, long timeouts)
   /api                                     -> api-dashboard (no Swagger UI: auth would answer 401, see ADR 0015)
   /ocpi                                    -> ocpi-service
   /admin                                   -> session-service (role admin enforced there)
+  /, /index.html, /app.js, /style.css      -> api-dashboard (the static dashboard page; Exact only)
+"/" is Exact only, never Prefix: a Prefix "/" would match every path, so /actuator/* would reach the
+cluster through the ingress and break the smoke test (it expects 404 there). The Exact "/" matches the
+root path alone; the four files are the whole page.
 Both Ingress objects share the TLS Secret; only the first carries the cert-manager annotation, so
 exactly one Certificate owns it.
 */ -}}
@@ -15,7 +19,11 @@ exactly one Certificate owns it.
 {{- $routes := list
       (list "/api" "Prefix" "api-dashboard")
       (list "/ocpi" "Prefix" "ocpi-service")
-      (list "/admin" "Prefix" "session-service") }}
+      (list "/admin" "Prefix" "session-service")
+      (list "/" "Exact" "api-dashboard")
+      (list "/index.html" "Exact" "api-dashboard")
+      (list "/app.js" "Exact" "api-dashboard")
+      (list "/style.css" "Exact" "api-dashboard") }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

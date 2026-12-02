@@ -55,6 +55,7 @@ secrets:
       - kafka-jaas
       - api-token-sha256
       - ocpi-token-sha256
+      - demo-token-sha256
 
 # Database credentials. DB_PASSWORD is read from the Secret `existingSecret` (key `secretKey`); the
 # Postgres StatefulSet of chargeflow-infra reads the same Secret. scripts/kind-up.ps1 creates it.

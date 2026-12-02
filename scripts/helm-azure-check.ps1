@@ -8,10 +8,14 @@
                       chargeflow/<module>:dev, AUTH_ENABLED is true for no service;
       Azure values:   (values-azure.yaml + deploy/azure/image-tag.yaml + the placeholders below)
                       the Ingress objects route exactly /ocpp -> ocpp-gateway, /api -> api-dashboard, /ocpi -> ocpi-service, /admin ->
-                      session-service on the one host, with TLS, and nothing under /actuator;
+                      session-service (Prefix) and the dashboard files /, /index.html, /app.js, /style.css -> api-dashboard
+                      (Exact only: no `/` Prefix, nothing under /actuator) on the one host, with TLS;
                       images are example.azurecr.io/chargeflow-<module>:bootstrap; every Deployment
                       mounts the Key Vault CSI volume and runs as ServiceAccount chargeflow; the
-                      SecretProviderClass syncs Secret chargeflow-backends with its five keys;
+                      SecretProviderClass syncs Secret chargeflow-backends with its six keys;
+                      api-dashboard alone gets the read-only demo token (AUTH_TOKENS_1_*, key
+                      demo-token-sha256) and AUTH_OPEN_PATHS for the dashboard files, no other
+                      Deployment references that key;
                       AUTH_ENABLED is true exactly for api-dashboard, session-service and ocpi-service;
                       the five database services cap Hikari at 3 connections (minimum idle 1);
                       no NodePort Service and no station-simulator;
@@ -125,6 +129,10 @@ $expectedRoutes = @(
     '/api Prefix api-dashboard:8084'
     '/ocpi Prefix ocpi-service:8085'
     '/admin Prefix session-service:8082'
+    '/ Exact api-dashboard:8084'
+    '/index.html Exact api-dashboard:8084'
+    '/app.js Exact api-dashboard:8084'
+    '/style.css Exact api-dashboard:8084'
 ) | Sort-Object
 $ingresses = Get-Kind $docs 'Ingress'
 Check ($ingresses.Count -ge 1) "renders an Ingress (got $($ingresses.Count))"
@@ -144,7 +152,7 @@ foreach ($ing in $ingresses) {
 $actual = @($routes | Sort-Object)
 Check (($actual -join '; ') -eq ($expectedRoutes -join '; ')) "Ingress routes are exactly: $($expectedRoutes -join '; ') (got $($actual -join '; '))"
 Check (@($hosts) -join ',' -eq 'chargeflow.example.com') "every Ingress rule is for host chargeflow.example.com (got $(@($hosts) -join ','))"
-Check (@($routes | Where-Object { $_ -match '^/(actuator|$| )' }).Count -eq 0) 'no /actuator or catch-all / path'
+Check (@($routes | Where-Object { $_ -match '^/actuator' -or $_ -match '^/ Prefix' }).Count -eq 0) 'no /actuator path and no catch-all / Prefix (only / Exact)'
 $backends = @($routes | ForEach-Object { ($_ -split ' ')[2] -replace ':.*' } | Sort-Object -Unique)
 Check (($backends -join ',') -eq 'api-dashboard,ocpi-service,ocpp-gateway,session-service') "Ingress backends are exactly the four services (got $($backends -join ','))"
 $ocpp = $ingresses | Where-Object { $_.spec.rules.http.paths.path -contains '/ocpp' }
@@ -192,10 +200,25 @@ Check ((Get-Env $docs 'ocpi-service').OCPI_BASE_URL -eq 'https://chargeflow.exam
 Check ((Get-Env $docs 'ocpp-gateway').STATION_AUTH_ENABLED -eq 'true') 'ocpp-gateway STATION_AUTH_ENABLED is true'
 Check (@(Get-Kind $docs 'Service' | Where-Object { $_.spec.type -eq 'NodePort' }).Count -eq 0) 'no NodePort Service'
 
+# Demo token: read-only, accepted by api-dashboard alone.
+$dashEnv = @(($deployments | Where-Object { $_.metadata.name -eq 'api-dashboard' }).spec.template.spec.containers[0].env)
+$dashPlain = Get-Env $docs 'api-dashboard'
+Check ($dashPlain.AUTH_TOKENS_1_ROLES -eq 'read') "api-dashboard AUTH_TOKENS_1_ROLES is read (got '$($dashPlain.AUTH_TOKENS_1_ROLES)')"
+Check ($dashPlain.AUTH_TOKENS_1_NAME -eq 'demo') "api-dashboard AUTH_TOKENS_1_NAME is demo (got '$($dashPlain.AUTH_TOKENS_1_NAME)')"
+$demoRef = @($dashEnv | Where-Object { $_.name -eq 'AUTH_TOKENS_1_SHA256' -and $_.valueFrom.secretKeyRef.name -eq 'chargeflow-backends' -and $_.valueFrom.secretKeyRef.key -eq 'demo-token-sha256' })
+Check ($demoRef.Count -eq 1) 'api-dashboard AUTH_TOKENS_1_SHA256 comes from Secret chargeflow-backends key demo-token-sha256'
+$openPaths = "$($dashPlain.AUTH_OPEN_PATHS)" -split ',' | ForEach-Object { $_.Trim() } | Sort-Object
+Check (($openPaths -join ',') -eq (('/actuator/**', '/', '/index.html', '/app.js', '/style.css' | Sort-Object) -join ',')) "api-dashboard AUTH_OPEN_PATHS is exactly the five patterns (got '$($dashPlain.AUTH_OPEN_PATHS)')"
+foreach ($d in $deployments | Where-Object { $_.metadata.name -ne 'api-dashboard' }) {
+    $leak = @($d.spec.template.spec.containers | ForEach-Object { $_.env } | Where-Object { $_.valueFrom.secretKeyRef.key -eq 'demo-token-sha256' })
+    Check ($leak.Count -eq 0) "$($d.metadata.name) has no env referencing demo-token-sha256"
+}
+
 $spc = Get-Kind $docs 'SecretProviderClass'
 Check ($spc.Count -eq 1) 'one SecretProviderClass'
 $keys = @($spc.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
-Check (($keys -join ',') -eq 'api-token-sha256,db-password,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs chargeflow-backends with the five keys (got $($keys -join ','))"
+Check (($keys -join ',') -eq 'api-token-sha256,db-password,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs chargeflow-backends with the six keys (got $($keys -join ','))"
+Check ($spc.spec.parameters.objects -match 'objectName: demo-token-sha256') 'SecretProviderClass objects list includes demo-token-sha256'
 $sa = Get-Kind $docs 'ServiceAccount'
 Check ($sa.Count -eq 1 -and $sa[0].metadata.name -eq 'chargeflow' -and
        $sa[0].metadata.annotations.'azure.workload.identity/client-id' -eq '00000000-0000-0000-0000-000000000000') 'ServiceAccount chargeflow carries the workload identity client id'
