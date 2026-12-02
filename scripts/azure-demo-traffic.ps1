@@ -227,6 +227,20 @@ function Invoke-SelfTest {
     Assert 'docker args refuse index 0' (Throws { New-SimulatorDockerArgs -Host 'x.y' -Index 0 })
 
     Assert 'build args' ((Get-BuildArgs) -join ' ' -ceq 'build -f docker/service.Dockerfile --build-arg MODULE=station-simulator --build-arg PORT=8081 -t chargeflow/station-simulator:azure-demo .')
+    # docker build output must go to the host, not into Start-DemoTraffic's return value (the exit code).
+    $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$null)
+    $buildCalls = @($scriptAst.FindAll({
+                param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq 'docker' -and
+                $n.Extent.Text -cmatch 'Get-BuildArgs'
+            }, $true))
+    Assert 'docker build is called once' ($buildCalls.Count -eq 1)
+    Assert 'docker build output is piped to Out-Host' (@($buildCalls | Where-Object {
+                $p = $_.Parent
+                $p -is [System.Management.Automation.Language.PipelineAst] -and $p.PipelineElements.Count -ge 2 -and
+                $p.PipelineElements[-1].GetCommandName() -ceq 'Out-Host'
+            }).Count -eq $buildCalls.Count)
+
     Assert 'credential url' ((Get-CredentialUrl 'h.example.com' 'CF-003') -ceq 'https://h.example.com/admin/stations/CF-003/credential')
     Assert 'dashboard url' ((Get-DashboardUrl 'h.example.com') -ceq 'https://h.example.com/')
 
@@ -372,7 +386,9 @@ function Start-DemoTraffic {
     Write-Host "==> building $ImageTag (docker/service.Dockerfile, MODULE=station-simulator, PORT=8081)"
     Push-Location $root
     try {
-        & docker @(Get-BuildArgs)
+        # Out-Host: the build output must not become part of this function's return value (the exit
+        # code). $LASTEXITCODE is still docker's: Out-Host is a cmdlet and does not set it.
+        & docker @(Get-BuildArgs) | Out-Host
         $buildExit = $LASTEXITCODE
     } finally { Pop-Location }
     if ($buildExit -ne 0) {
