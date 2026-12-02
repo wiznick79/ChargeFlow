@@ -34,7 +34,8 @@ chargeflow:
   auth:
     # Static tokens, see ADR 0010. Off by default for local runs; the cluster turns it on.
     # Env style: AUTH_ENABLED=true AUTH_TOKENS_0_NAME=ops AUTH_TOKENS_0_SHA256=<sha256 hex> AUTH_TOKENS_0_ROLES=read,admin
-    # Only /actuator/** is open: swagger-ui and /v3/api-docs are behind the token too.
+    # By default only /actuator/** is open (swagger-ui and /v3/api-docs are behind the token too);
+    # AUTH_OPEN_PATHS overrides that list.
     enabled: ${AUTH_ENABLED:false}
     # Comma-separated Ant patterns that need no token; the cluster adds the static dashboard files.
     open-paths: ${AUTH_OPEN_PATHS:/actuator/**}

@@ -7,6 +7,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.annotation.DirtiesContext;
 
+import java.net.URI;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -52,8 +54,10 @@ class ApiAuthOpenStaticIT extends AbstractApiAuthIT {
     void lookAlikeAndTraversalPathsNeverBecomeOpen() throws Exception {
         for (String path : new String[] {"/app.jsx", "/style.css.map", "/index.html/x", "/app.js/..;/api/stations",
                 "/%2e%2e/api/stations"}) {
-            int status = mvc.perform(get(path)).andReturn().getResponse().getStatus();
-            assertThat(status).as(path).isIn(401, 404);
+            // exactly 401 with the challenge header: the auth filter rejected it, it did not merely 404
+            var response = mvc.perform(get(URI.create(path))).andReturn().getResponse();
+            assertThat(response.getStatus()).as(path).isEqualTo(401);
+            assertThat(response.getHeader("WWW-Authenticate")).as(path).isNotNull();
         }
     }
 }
