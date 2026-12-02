@@ -16,6 +16,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
+import java.util.function.IntConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -57,6 +58,10 @@ class OutboxRetentionIT {
                 .update();
     }
 
+    private static int delete(Duration age, int batchSize) {
+        return outbox.deletePublishedBefore(age, batchSize, 1000, n -> { });
+    }
+
     private static long count() {
         return jdbc.sql("SELECT count(*) FROM outbox").query(Long.class).single();
     }
@@ -72,7 +77,7 @@ class OutboxRetentionIT {
         rows(3, 30, -1);   // unpublished and old: stay
         rows(2, 0, -1);    // unpublished and new: stay
 
-        int deleted = outbox.deletePublishedBefore(Duration.ofDays(7), 2);
+        int deleted = delete(Duration.ofDays(7), 2);
 
         assertThat(deleted).isEqualTo(5);
         assertThat(count()).isEqualTo(7);
@@ -83,7 +88,7 @@ class OutboxRetentionIT {
     void anExactMultipleOfTheBatchSizeStillTerminates() {
         rows(4, 9, 8);
 
-        assertThat(outbox.deletePublishedBefore(Duration.ofDays(7), 2)).isEqualTo(4);
+        assertThat(delete(Duration.ofDays(7), 2)).isEqualTo(4);
         assertThat(count()).isZero();
     }
 
@@ -91,7 +96,7 @@ class OutboxRetentionIT {
     void zeroAgeIsANoOp() {
         rows(3, 9, 8);
 
-        assertThat(outbox.deletePublishedBefore(Duration.ZERO, 2)).isZero();
+        assertThat(delete(Duration.ZERO, 2)).isZero();
         assertThat(count()).isEqualTo(3);
     }
 
@@ -116,7 +121,7 @@ class OutboxRetentionIT {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
-        return outbox.deletePublishedBefore(Duration.ofDays(7), 5);
+        return delete(Duration.ofDays(7), 5);
     }
 
     @Test
@@ -124,7 +129,7 @@ class OutboxRetentionIT {
         rows(3, 9, 8);
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
 
-        RetentionJob job = new RetentionJob(outbox, Duration.ofDays(7), 2, metrics);
+        RetentionJob job = new RetentionJob(outbox, Duration.ofDays(7), 2, 100, metrics);
         assertThat(metrics.find("chargeflow.retention.failures").counter()).isNotNull();
         job.run();
 
@@ -137,12 +142,12 @@ class OutboxRetentionIT {
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
         OutboxRepository failing = new OutboxRepository(jdbc) {
             @Override
-            public int deletePublishedBefore(Duration age, int batchSize) {
+            public int deletePublishedBefore(Duration age, int batchSize, int maxBatches, IntConsumer onBatch) {
                 throw new IllegalStateException("database down");
             }
         };
 
-        new RetentionJob(failing, Duration.ofDays(7), 2, metrics).run();
+        new RetentionJob(failing, Duration.ofDays(7), 2, 100, metrics).run();
 
         assertThat(metrics.counter("chargeflow.retention.failures").count()).isEqualTo(1.0);
     }
@@ -152,9 +157,38 @@ class OutboxRetentionIT {
         rows(3, 9, 8);
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
 
-        new RetentionJob(outbox, Duration.ZERO, 2, metrics).run();
+        new RetentionJob(outbox, Duration.ZERO, 2, 100, metrics).run();
 
         assertThat(count()).isEqualTo(3);
         assertThat(metrics.counter("chargeflow.retention.deleted", "table", "outbox").count()).isZero();
+    }
+
+    @Test
+    void aRunDeletesAtMostMaxBatchesAndTheNextRunContinues() {
+        rows(30, 9, 8);
+        rows(4, 30, -1);
+
+        assertThat(outbox.deletePublishedBefore(Duration.ofDays(7), 5, 2, n -> { })).isEqualTo(10);
+        assertThat(count()).isEqualTo(24);
+        assertThat(outbox.deletePublishedBefore(Duration.ofDays(7), 5, 2, n -> { })).isEqualTo(10);
+        assertThat(count()).isEqualTo(14);
+        assertThat(unpublished()).isEqualTo(4);
+    }
+
+    @Test
+    void rowsDeletedBeforeALaterBatchFailsAreStillCounted() {
+        SimpleMeterRegistry metrics = new SimpleMeterRegistry();
+        OutboxRepository failing = new OutboxRepository(jdbc) {
+            @Override
+            public int deletePublishedBefore(Duration age, int batchSize, int maxBatches, IntConsumer onBatch) {
+                onBatch.accept(5);
+                throw new IllegalStateException("second batch failed");
+            }
+        };
+
+        new RetentionJob(failing, Duration.ofDays(7), 5, 100, metrics).run();
+
+        assertThat(metrics.counter("chargeflow.retention.deleted", "table", "outbox").count()).isEqualTo(5.0);
+        assertThat(metrics.counter("chargeflow.retention.failures").count()).isEqualTo(1.0);
     }
 }

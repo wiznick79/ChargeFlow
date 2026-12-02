@@ -16,15 +16,18 @@ public record BillingProperties(
      * @param outbox    how long published {@code outbox} rows are kept; zero disables the retention job
      * @param batchSize rows deleted per statement
      * @param interval  delay between retention runs
+     * @param maxBatchesPerRun most batches one run deletes; the rest is left for the next run
      */
     public record Retention(
             @DefaultValue("7d") Duration outbox,
             @DefaultValue("5000") int batchSize,
-            @DefaultValue("1h") Duration interval) {
+            @DefaultValue("1h") Duration interval,
+            @DefaultValue("100") int maxBatchesPerRun) {
         public Retention {
-            if (outbox.isNegative() || batchSize <= 0 || interval.isZero() || interval.isNegative()) {
+            if (outbox.isNegative() || batchSize <= 0 || interval.isZero() || interval.isNegative()
+                    || maxBatchesPerRun <= 0) {
                 throw new IllegalArgumentException(
-                        "retention.outbox must be >= 0, batch-size > 0 and interval > 0");
+                        "retention.outbox must be >= 0, batch-size > 0, interval > 0 and max-batches-per-run > 0");
             }
         }
     }

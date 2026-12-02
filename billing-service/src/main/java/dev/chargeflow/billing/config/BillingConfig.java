@@ -103,6 +103,7 @@ public class BillingConfig {
 
     @Bean
     RetentionJob retentionJob(OutboxRepository outbox, BillingProperties properties, MeterRegistry metrics) {
-        return new RetentionJob(outbox, properties.retention().outbox(), properties.retention().batchSize(), metrics);
+        return new RetentionJob(outbox, properties.retention().outbox(), properties.retention().batchSize(),
+                properties.retention().maxBatchesPerRun(), metrics);
     }
 }

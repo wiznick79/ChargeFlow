@@ -19,13 +19,16 @@ public class RetentionJob {
     private final OutboxRepository outbox;
     private final Duration age;
     private final int batchSize;
+    private final int maxBatchesPerRun;
     private final MeterRegistry metrics;
     private final Counter failures;
 
-    public RetentionJob(OutboxRepository outbox, Duration age, int batchSize, MeterRegistry metrics) {
+    public RetentionJob(OutboxRepository outbox, Duration age, int batchSize, int maxBatchesPerRun,
+                        MeterRegistry metrics) {
         this.outbox = outbox;
         this.age = age;
         this.batchSize = batchSize;
+        this.maxBatchesPerRun = maxBatchesPerRun;
         this.metrics = metrics;
         this.failures = metrics.counter("chargeflow.retention.failures");
     }
@@ -35,9 +38,9 @@ public class RetentionJob {
             return;
         }
         try {
-            int deleted = outbox.deletePublishedBefore(age, batchSize);
+            Counter deletedCounter = metrics.counter("chargeflow.retention.deleted", "table", "outbox");
+            int deleted = outbox.deletePublishedBefore(age, batchSize, maxBatchesPerRun, deletedCounter::increment);
             if (deleted > 0) {
-                metrics.counter("chargeflow.retention.deleted", "table", "outbox").increment(deleted);
                 log.info("Retention deleted {} published outbox rows older than {}", deleted, age);
             }
         } catch (RuntimeException e) {

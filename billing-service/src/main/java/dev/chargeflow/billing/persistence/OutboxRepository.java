@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.function.IntConsumer;
 
 public class OutboxRepository {
 
@@ -48,22 +49,27 @@ public class OutboxRepository {
     /**
      * Deletes published rows whose {@code published_at} is older than {@code age}, a bounded batch at a
      * time so no statement holds locks for long. Unpublished rows are never touched. Rows locked by a
-     * concurrent run (another replica) are skipped.
+     * concurrent run (another replica) are skipped. At most {@code maxBatches} batches are deleted per
+     * call so a huge backlog cannot keep one run busy for long; the remainder goes in the next run.
      *
      * @param age       zero (or negative) deletes nothing
      * @param batchSize the most rows one DELETE removes; the loop stops after a batch that removed fewer
+     * @param maxBatches the most batches this call runs
+     * @param onBatch   called with the size of each batch right after it is deleted, so rows deleted
+     *                  before a later batch fails are still reported
      * @return the number of rows deleted
      */
-    public int deletePublishedBefore(Duration age, int batchSize) {
+    public int deletePublishedBefore(Duration age, int batchSize, int maxBatches, IntConsumer onBatch) {
         if (age.isZero() || age.isNegative()) {
             return 0;
         }
-        if (batchSize <= 0) {
-            throw new IllegalArgumentException("batchSize must be positive");
+        if (batchSize <= 0 || maxBatches <= 0) {
+            throw new IllegalArgumentException("batchSize and maxBatches must be positive");
         }
         double seconds = age.toMillis() / 1000.0;
         int total = 0;
         int batch;
+        int batches = 0;
         do {
             batch = jdbc.sql("DELETE FROM outbox WHERE ctid IN ("
                             + "SELECT ctid FROM outbox"
@@ -74,7 +80,11 @@ public class OutboxRepository {
                     .param("batch", batchSize)
                     .update();
             total += batch;
-        } while (batch >= batchSize);
+            batches++;
+            if (batch > 0) {
+                onBatch.accept(batch);
+            }
+        } while (batch >= batchSize && batches < maxBatches);
         return total;
     }
 
