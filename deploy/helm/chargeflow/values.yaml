@@ -68,8 +68,9 @@ db:
   password: chargeflow   # DEMO ONLY: used only when existingSecret is ""
 
 simulator:
-  # false = no station-simulator Deployment (connect real or external stations). On Azure, true also
-  # renders the Key Vault object simulator-seed and DEMO_STATIONS_SEED on session-service (demoStationSeed).
+  # false = no station-simulator Deployment (connect real or external stations). On Azure (values-azure.yaml),
+  # the Key Vault object simulator-seed and DEMO_STATIONS_SEED on session-service are rendered only when
+  # this is true.
   enabled: true
 
 # Monitoring with the Prometheus Operator (kube-prometheus-stack, ADR 0007). Off by default, so the

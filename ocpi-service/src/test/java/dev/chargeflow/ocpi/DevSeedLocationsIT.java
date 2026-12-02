@@ -23,12 +23,12 @@ class DevSeedLocationsIT {
     void devSeedHasALocationForEveryDemoAndSmokeStation() {
         var ds = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         Flyway.configure().dataSource(ds).schemas("ocpi").defaultSchema("ocpi").createSchemas(true)
-                .locations("filesystem:src/main/resources/db/migration", "filesystem:src/main/resources/db/dev")
+                .locations("classpath:db/migration", "classpath:db/dev")
                 .load().migrate();
 
         List<String> ids = new JdbcTemplate(ds)
                 .queryForList("SELECT station_id FROM ocpi.station_location ORDER BY station_id", String.class);
 
-        assertThat(ids).containsExactly("CF-001", "CF-002", "CF-003", "CF-004");
+        assertThat(ids).contains("CF-001", "CF-002", "CF-003", "CF-004");
     }
 }

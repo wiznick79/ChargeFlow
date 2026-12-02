@@ -92,7 +92,7 @@ x-secret-env:
     name: STATION_PASSWORD_SEED
     secretName: chargeflow-backends
     key: simulator-seed
-  anthropic: &anthropic  # unchanged from values.yaml (lists are replaced, not merged)
+  anthropic: &anthropic   # unchanged from values.yaml (lists are replaced, not merged)
     name: ANTHROPIC_API_KEY
     secretName: anthropic
     key: api-key

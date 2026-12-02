@@ -7,8 +7,10 @@
       default values: no Ingress, no SecretProviderClass, no ServiceAccount, images are the old
                       chargeflow/<module>:dev, AUTH_ENABLED is true for no service;
       Azure values:   (values-azure.yaml + deploy/azure/image-tag.yaml + the placeholders below)
-                      all seven Deployments render, station-simulator included; the Ingress objects route exactly /ocpp -> ocpp-gateway, /api -> api-dashboard, /ocpi -> ocpi-service, /admin ->
-                      session-service (Prefix) and the dashboard files /, /index.html, /app.js, /style.css -> api-dashboard
+                      all seven Deployments render, station-simulator included; the Ingress objects
+                      route exactly /ocpp -> ocpp-gateway, /api -> api-dashboard, /ocpi -> ocpi-service,
+                      /admin -> session-service (Prefix) and the dashboard files /, /index.html,
+                      /app.js, /style.css -> api-dashboard
                       (Exact only: no `/` Prefix, nothing under /actuator) on the one host, with TLS;
                       images are example.azurecr.io/chargeflow-<module>:bootstrap; every Deployment
                       mounts the Key Vault CSI volume and runs as ServiceAccount chargeflow; the
@@ -23,7 +25,7 @@
                       no NodePort Service;
       Azure, simulator.enabled=false: six Deployments, no station-simulator, no DEMO_STATIONS_SEED,
                       six Secret keys and no simulator-seed;
-      both:          every container of every Deployment has readOnlyRootFilesystem: true;
+      both:           every container of every Deployment has readOnlyRootFilesystem: true;
       fail-fast:      the Azure values without global.imageRegistry, and ingress.enabled without
                       ingress.host, refuse to render.
 
