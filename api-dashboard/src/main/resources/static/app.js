@@ -9,23 +9,33 @@ const REFRESH_MS = 3000;
 // sessionStorage: it is gone when the tab closes and is never sent anywhere but our own API.
 const TOKEN_KEY = "chargeflow.token";
 
+// Fallback when sessionStorage is blocked (privacy settings): the token is kept in this page only,
+// so it lasts until a reload or the next 401 instead of sending the user straight back to the form.
+let memoryToken = null;
+
+// Set once the token form has been shown: the service runs with authentication on.
+let authRequired = false;
+
 function getToken() {
   try {
-    return sessionStorage.getItem(TOKEN_KEY);
+    const stored = sessionStorage.getItem(TOKEN_KEY);
+    return stored !== null ? stored : memoryToken;
   } catch (e) {
-    return null;
+    return memoryToken;
   }
 }
 
 function storeToken(token) {
   try {
     sessionStorage.setItem(TOKEN_KEY, token);
+    memoryToken = null;
   } catch (e) {
-    // storage blocked: the token only lasts until the next 401
+    memoryToken = token; // storage blocked
   }
 }
 
 function clearToken() {
+  memoryToken = null;
   try {
     sessionStorage.removeItem(TOKEN_KEY);
   } catch (e) {
@@ -42,12 +52,13 @@ function gateVisible() {
   return !document.getElementById("token-gate").hidden;
 }
 
-// Sign out is only useful while a token is stored; Swagger is behind the token on Azure and not
-// routed, so its link goes away once a token is in use.
+// Sign out is only useful while a token is stored. Swagger is behind the token on Azure and not
+// routed, so its link goes away once a token is in use or the token form has been shown; with
+// authentication off it stays.
 function syncAuthControls() {
   const signedIn = getToken() !== null;
   document.getElementById("sign-out").hidden = !signedIn;
-  document.getElementById("docs-link").hidden = signedIn;
+  document.getElementById("docs-link").hidden = signedIn || authRequired;
 }
 
 // Whenever the gate shows, nothing fetched with the previous token may stay on screen.
@@ -65,6 +76,7 @@ function showTokenGate(message) {
   clearData();
   document.getElementById("token-error").textContent = message;
   document.getElementById("token-gate").hidden = false;
+  authRequired = true;
   syncAuthControls();
   document.getElementById("token-input").focus();
 }

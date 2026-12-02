@@ -32,7 +32,8 @@ repository, an image, a log or Terraform state. The full design is
    token. `scripts/helm-azure-check.ps1` asserts the route list.
 2. **The page asks for the token.** On a 401 `app.js` shows an in-page form (not `window.prompt`). The
    entered token is stored in `sessionStorage` under `chargeflow.token` (gone when the tab closes; never
-   `localStorage`, never a cookie) and sent as `Authorization: Bearer <token>` on every API call. A 401
+   `localStorage`, never a cookie; when the browser blocks `sessionStorage` it is kept in a page variable
+   until a reload) and sent as `Authorization: Bearer <token>` on every API call. A 401
    with a stored token clears it and shows the form again with a short message; "Sign out" clears it.
    With authentication off (local runs) the API never answers 401 and the form never appears.
 3. **A read-only demo token for api-dashboard only.** api-dashboard accepts two tokens: `operator`
