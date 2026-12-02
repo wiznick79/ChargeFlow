@@ -2,4 +2,4 @@
 # with the commit SHA of the images it pushed to ACR (Task 10); Argo CD reads it after values-azure.yaml.
 # "bootstrap" is a placeholder until the first promotion.
 global:
-  imageTag: 7a0742b4cd6db0e96c99fc78965209c8579439a6
+  imageTag: eb585018c38e2b19a1df492ca11e7201c26b9b76
