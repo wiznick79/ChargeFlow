@@ -23,7 +23,7 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
-      concurrency: 3
+      concurrency: 6   # one thread per partition of ocpp.station-events, applies to both listeners; docs/performance.md
       observation-enabled: true   # consumer span continues the traceparent header of the record
     template:
       observation-enabled: true   # producer span, injects traceparent into outgoing records

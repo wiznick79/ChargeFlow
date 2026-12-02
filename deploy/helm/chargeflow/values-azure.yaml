@@ -111,6 +111,9 @@ services:
   session-service:
     env:
       <<: *dbPool
+      # session-service's default listener concurrency is 6 (docs/performance.md), which needs a pool of about 12.
+      # Azure keeps 3 until the pool and postgres_sku_name (connection limit) have been reviewed together.
+      SPRING_KAFKA_LISTENER_CONCURRENCY: "3"
       DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=session'
       AUTH_ENABLED: "true"           # /admin/**
       AUTH_TOKENS_0_NAME: operator
