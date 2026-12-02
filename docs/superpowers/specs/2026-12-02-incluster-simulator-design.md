@@ -42,7 +42,7 @@ sessions and CDRs on its own.
 2. **session-service**: `DemoStationSeeder` (ApplicationRunner, ordered before `StationCredentialSync`),
    active only when `chargeflow.demo-stations.seed` is set (env `DEMO_STATIONS_SEED`, count default 3, the
    id format `CF-%03d`). Upserts the hash per station in Postgres, the same table and rule as `issue()`;
-   idempotent; never logs the seed or a secret. Property absent: no bean, behaviour unchanged.
+   idempotent; never logs the seed or a secret. Property blank: the bean exists but does nothing, behaviour unchanged.
 3. **station-simulator**: new `chargeflow.simulator.station-password-seed` (env `STATION_PASSWORD_SEED`).
    When set, each station's password is derived from it; an explicit `station-password` still wins.
    `SimulatorRunner.createStation` passes the per-station password, so one pod runs all stations.

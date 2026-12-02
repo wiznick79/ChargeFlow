@@ -197,7 +197,10 @@ pass through Terraform, so they are not in any state). **Until all of them exist
 - `simulator-seed` ([ADR 0019](adr/0019-in-cluster-simulator.md)): not a token hash but the seed itself
   (random 48 bytes, base64). The in-cluster simulator and session-service both derive the station secrets of
   `CF-001`..`CF-003` from it, so it is a root secret for the demo stations only (nobody can use it for
-  `/admin`, `/api` or `/ocpi`; the operator token never enters the cluster). Needed only while
+  `/admin`, `/api` or `/ocpi`; the operator token never enters the cluster). Like `db-password` and the
+  others it is a file in the CSI mount of the other six pods and a key of the synced Secret; the simulator
+  pod itself has no mount, no workload identity and no vault access, only the one environment variable
+  `STATION_PASSWORD_SEED` (a `secretKeyRef` to that Secret). Needed only while
   `simulator.enabled` is true (the Azure values default); with `simulator.enabled=false` the chart does not list
   it and you can skip it. **It must exist before the first sync** because the chart lists it.
 
@@ -233,28 +236,34 @@ $demoToken = Read-Secret 'demo token, read-only (from the password manager)'
 az keyvault secret set --vault-name $kv --name demo-token-sha256 --value (Get-Sha256Hex $demoToken) --output none
 
 # The simulator seed: random 48 bytes, base64 (64 characters; the code needs at least 32). It is generated in
-# memory and handed to Key Vault from a variable; it is never written to the terminal, a file or the repo.
+# memory and sent to the Key Vault data plane from this process (REST), so it is on no command line and in no
+# file, the terminal or the repo. (`az keyvault secret set --value` would put it on the command line.)
 $seedBytes = [byte[]]::new(48)
 [Security.Cryptography.RandomNumberGenerator]::Fill($seedBytes)
 $simulatorSeed = [Convert]::ToBase64String($seedBytes)
-az keyvault secret set --vault-name $kv --name simulator-seed --value $simulatorSeed --output none
-Remove-Variable simulatorSeed, seedBytes
+$kvAccess = az account get-access-token --resource https://vault.azure.net --query accessToken -o tsv
+Invoke-RestMethod -Method Put -Uri "https://$kv.vault.azure.net/secrets/simulator-seed?api-version=7.4" `
+  -Headers @{ Authorization = "Bearer $kvAccess" } -ContentType 'application/json' `
+  -Body (@{ value = $simulatorSeed } | ConvertTo-Json) | Out-Null
+Remove-Variable kvAccess, simulatorSeed, seedBytes
 
 az keyvault secret list --vault-name $kv --query '[].name' -o tsv   # seven names with the simulator, else six
 ```
 
-(The seed is on the `az` command line for the duration of that call, so it can be seen in the process list
-of your own machine. If that matters on a shared machine, generate it in a password manager and use
-`az keyvault secret set --file` with a file you delete straight afterwards; do not print it either way.
-Rotating it later: set a new value, then `kubectl -n chargeflow rollout restart deployment session-service
-station-simulator`; session-service rewrites the hashes at startup.)
+(The seed goes to Key Vault in the request body of the REST call above and is never printed. The signed-in
+identity needs set permission on secrets, as for the hashes. Rotating it later: send a new value the same
+way, wait until the synced Secret has changed (the CSI driver refreshes it within about 2 minutes; compare
+`kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.metadata.resourceVersion}'` before
+and after, which prints no secret value), and only then run `kubectl -n chargeflow rollout restart
+deployment session-service station-simulator`; restarting earlier makes both pods read the old seed again.
+session-service rewrites the hashes at startup.)
 
 Alternative: `$apiToken = New-ChargeFlowToken` (256 bits from the OS random generator) and hand it to the
 password manager with `Set-Clipboard -Value $apiToken`. Be aware that on Windows with clipboard history
 (Win+V) or clipboard sync turned on, the token stays in that history (and may be synced) until you delete
 the entry there; overwriting the clipboard does not remove it. Prefer the prompt above if that is on.
 
-Only the hash appears on the `az` command line; a SHA-256 of a 256-bit random token reveals nothing.
+Only hashes appear on a command line, never the seed; a SHA-256 of a 256-bit random token reveals nothing.
 Keep `$apiToken`, `$ocpiToken` and `$demoToken` (the seed is not needed again) in this session for steps 8 to 11, or read them again
 later with `Read-Secret`.
 
@@ -525,16 +534,16 @@ Needs a trusted (production) certificate: step 9.
 3. With the in-cluster simulator on (the Azure values default) the page already has something to show: three
    stations (`CF-001`..`CF-003`) online and about one session per station every couple of minutes (target pace,
    **not measured**, see [below](#in-cluster-simulator-what-is-not-verified)); check with
-   `kubectl -n chargeflow get pods -l app.kubernetes.io/name=station-simulator` (the label is the chart's
-   standard one; if it matches nothing, use `kubectl -n chargeflow get pods`). Nothing else to start.
+   `kubectl -n chargeflow get pods -l app.kubernetes.io/name=station-simulator`. Nothing else to start.
 
    **Alternative: the laptop script.** `scripts/azure-demo-traffic.ps1` still works (more stations, the fast
    demo scenario, runs only while you are at the keyboard). It **rotates the secrets of `CF-001`..`CF-00N`**,
    which would break the in-cluster simulator's stations, so run it only with the in-cluster simulator off
-   (`simulator.enabled: false` in `values-azure.yaml`, synced by Argo CD, or a temporary `--set simulator.enabled=false`
-   on a manual render). When you are done, restore the derived hashes: restart session-service
+   (change `simulator.enabled` to `false` in `values-azure.yaml` on `main`; Argo CD syncs it, and a `--set` on
+   a manual render would be reverted by Argo self-heal). When you are done, restore the derived hashes: restart session-service
    (`kubectl -n chargeflow rollout restart deployment session-service`; `DemoStationSeeder` rewrites them), or
-   switch the simulator on again (its pod then starts and session-service must still be restarted once).
+   switch the simulator on again (the change adds `DEMO_STATIONS_SEED` to session-service, which rolls it, and
+   the seeder rewrites the hashes at that start).
 
 
    ```powershell

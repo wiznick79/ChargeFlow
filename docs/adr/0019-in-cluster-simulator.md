@@ -24,8 +24,8 @@ working. The full design is `docs/superpowers/specs/2026-12-02-incluster-simulat
    before `StationCredentialSync`) is active only when `chargeflow.demo-stations.seed` is set (env
    `DEMO_STATIONS_SEED`; `chargeflow.demo-stations.count`, default 3, at most 10). At every startup it
    upserts `SHA-256(derive(seed, "CF-00N"))` into `station_credential` for `CF-001`..`CF-00N`, then the
-   normal sync publishes the table to Redis. It never logs the seed or a secret. Without the property
-   there is no bean and nothing changes.
+   normal sync publishes the table to Redis. It never logs the seed or a secret. The bean always exists;
+   with a blank seed it is a no-op and nothing changes.
 3. **The simulator derives its own passwords.** `chargeflow.simulator.station-password-seed` (env
    `STATION_PASSWORD_SEED`): when set, each station's password is derived from it; an explicit
    `station-password` still wins. One pod runs all three stations (`CF-001`..`CF-003`).
@@ -33,7 +33,10 @@ working. The full design is `docs/superpowers/specs/2026-12-02-incluster-simulat
    renders the station-simulator Deployment. On Azure, with it on:
    - the Key Vault secret `simulator-seed` is listed in `secrets.keyVault.objects` and synced into
      Secret `chargeflow-backends` (seven keys instead of six); it feeds `STATION_PASSWORD_SEED` of the
-     simulator and `DEMO_STATIONS_SEED` of session-service, and nothing else. With
+     simulator and `DEMO_STATIONS_SEED` of session-service, and nothing else. It is a file in the CSI mount
+     of the other six pods and a key of the synced Secret; the simulator pod has `keyVaultMount: false` (no
+     CSI mount, no workload identity, default ServiceAccount without a token, no vault access) and reads
+     only the one environment variable through a `secretKeyRef`. With
      `simulator.enabled=false` the object, the simulator Deployment and `DEMO_STATIONS_SEED` are not
      rendered (six keys), because a listed but missing vault secret leaves every pod in `FailedMount`;
    - the simulator connects in-cluster: `GATEWAY_URL=ws://ocpp-gateway:8080/ocpp` (no TLS hop, so a staging
@@ -42,7 +45,11 @@ working. The full design is `docs/superpowers/specs/2026-12-02-incluster-simulat
      duplicate probability `0.02`. Set in `values-azure.yaml`, so the local dev profile is unchanged;
    - one pod, requests 50m CPU / 256Mi, limits 500m CPU / 384Mi, with the chart's usual hardening
      (non-root, read-only root file system, no extra permissions). `scripts/helm-azure-check.ps1` asserts
-     all of the above, including that no `AUTH_*` or token key reaches the simulator.
+     all of the above, including the three failure probabilities, the missing CSI mount, workload identity
+     and token, and that no `AUTH_*` or token key reaches the simulator;
+   - the station count (3, the simulator default) must equal `chargeflow.demo-stations.count` of
+     session-service (3, in its `application.yml`) and stay below the smoke station `CF-004`; the check
+     asserts that the simulator's stations stay within `CF-001`..`CF-003`;
 5. **The smoke test moves to its own station and card.** `scripts/azure-smoke.ps1` defaults to `CF-004`
    and `CARD-004` (dev seed rows for the gateway card and the OCPI location), which the simulator does not
    use: that avoids the `PUT .../credential` rotation breaking a simulator station and an overlapping-card
@@ -64,11 +71,12 @@ working. The full design is `docs/superpowers/specs/2026-12-02-incluster-simulat
 ## Consequences
 
 - **The seed is a root secret for the demo stations only.** Whoever has it can derive the secret of any
-  `CF-00N` and connect as that station. It reaches only the simulator and session-service, only when the
-  simulator is enabled; it is created by the operator (random 48 bytes, never printed, runbook step 4) and
-  never passes through Terraform, the repository, an image or a log. It cannot authenticate anything else
+  `CF-00N` and connect as that station. It is used (as an environment variable) only by the simulator and session-service, only when the
+  simulator is enabled; it is created by the operator (random 48 bytes, sent to Key Vault by an in-process
+  REST call so it is on no command line and in no file, runbook step 4) and never passes through
+  Terraform, the repository, an image or a log. It cannot authenticate anything else
   (no `/admin`, no `/api`). The operator token never enters the cluster. Rotating the seed means a new vault
-  value and a restart of session-service and the simulator.
+  value, waiting until the synced Secret has changed, and then a restart of session-service and the simulator.
 - **The operator must create `simulator-seed` before the chart syncs** when the simulator is enabled, for
   the same reason as the token hashes in ADR 0018: a listed secret that does not exist leaves every pod in
   `ContainerCreating` (`FailedMount`).
