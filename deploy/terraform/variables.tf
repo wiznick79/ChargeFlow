@@ -55,6 +55,17 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_subject" {
+  description = "Exact `sub` claim GitHub puts in the OIDC token of a push to main. null = the default form repo:<github_repository>:ref:refs/heads/main. Set it when the repository uses the immutable subject format (GitHub: Settings > Actions > OIDC, or `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` shows `use_immutable_subject: true` and a `sub_claim_prefix`); then the claim is <sub_claim_prefix>:ref:refs/heads/main."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_oidc_subject == null || (startswith(coalesce(var.github_oidc_subject, "x"), "repo:") && endswith(coalesce(var.github_oidc_subject, "x"), ":ref:refs/heads/main"))
+    error_message = "github_oidc_subject must start with repo: and end with :ref:refs/heads/main."
+  }
+}
+
 variable "workload_namespace" {
   description = "Namespace the chart is deployed to (Argo CD destination, Task 10)."
   type        = string

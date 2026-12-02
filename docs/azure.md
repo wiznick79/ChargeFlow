@@ -74,8 +74,12 @@ matches and the ACR login in `images.yml` fails with `AADSTS70021`. Check:
 gh api repos/<owner>/<repo>/actions/oidc/customization/sub    # expect {"use_default":true}
 ```
 
-If it is customised, either reset it to the default or change `local.github_subject` in
-`deploy/terraform/main.tf` to the customised form before the first apply.
+If the answer also has `"use_immutable_subject": true` and a `sub_claim_prefix` (GitHub's newer format with
+owner and repository ids, as on `wiznick79/ChargeFlow`), the token subject is
+`<sub_claim_prefix>:ref:refs/heads/main`, not the default form. Set `github_oidc_subject` in
+`terraform.tfvars` to exactly that string before the first apply, and confirm the real claim once with a
+throwaway workflow that prints the decoded `sub` (never the token). If the template is customised in some
+other way, reset it to the default or set `github_oidc_subject` to the customised form.
 
 ## 1. State storage
 

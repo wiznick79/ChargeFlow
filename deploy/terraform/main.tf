@@ -20,8 +20,9 @@ locals {
 
   # ServiceAccount token subject of the chart's pods (values-azure.yaml, secrets.keyVault).
   workload_subject = "system:serviceaccount:${var.workload_namespace}:${var.workload_service_account}"
-  # GitHub Actions token subject for pushes on main (Task 10 images.yml).
-  github_subject = "repo:${var.github_repository}:ref:refs/heads/main"
+  # GitHub Actions token subject for pushes on main (Task 10 images.yml). The default form can be
+  # overridden for repositories that use GitHub's immutable subject format (var.github_oidc_subject).
+  github_subject = coalesce(var.github_oidc_subject, "repo:${var.github_repository}:ref:refs/heads/main")
 }
 
 resource "azurerm_resource_group" "main" {

@@ -99,6 +99,7 @@ variables `workload_namespace` / `workload_service_account`.
 | `kubernetes_version` | `null` | AKS default of the region |
 | `aks_authorized_ip_ranges` | `[]` | API server allow-list; set it to your IP |
 | `github_repository` | `wiznick79/ChargeFlow` | OIDC subject `repo:<owner>/<repo>:ref:refs/heads/main` |
+| `github_oidc_subject` | `null` | Exact subject to trust instead of the default form; needed when the repository uses GitHub's immutable subject format (`<sub_claim_prefix>:ref:refs/heads/main`) |
 | `workload_namespace`, `workload_service_account` | `chargeflow`, `chargeflow` | federation subject of the chart's pods |
 | `key_vault_purge_protection_enabled` | `true` | see Destroy |
 | `key_vault_soft_delete_retention_days` | `7` | 7-90, fixed at creation |
