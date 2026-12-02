@@ -147,6 +147,24 @@ function New-SimulatorDockerArgs {
     )
 }
 
+# A one-line reason for a failed credential PUT. Only exceptions of HTTP answers carry a Response (and
+# only those have the status); HttpRequestException (TLS, DNS, connection) and TaskCanceledException
+# (timeout) have none, and reading a missing property throws under StrictMode. Never includes request
+# headers: only the HTTP status or the exception class and message.
+function Get-PutFailureDescription($ErrorRecord) {
+    $ex = $ErrorRecord.Exception
+    $status = 0
+    $prop = $ex.PSObject.Properties['Response']
+    if ($null -ne $prop -and $null -ne $prop.Value) {
+        $sc = $prop.Value.PSObject.Properties['StatusCode']
+        if ($null -ne $sc) { $status = [int]$sc.Value }
+    }
+    if ($status -eq 401 -or $status -eq 403) { return "HTTP ${status}: the operator token is wrong or has no admin rights" }
+    if ($status -ne 0) { return "HTTP $status" }
+    while ($null -ne $ex.InnerException) { $ex = $ex.InnerException }
+    return "$($ex.GetType().Name): $($ex.Message)"
+}
+
 function Get-BuildArgs {
     return @('build', '-f', 'docker/service.Dockerfile', '--build-arg', 'MODULE=station-simulator',
         '--build-arg', 'PORT=8081', '-t', $ImageTag, '.')
@@ -223,6 +241,23 @@ function Invoke-SelfTest {
         Assert 'parameter wins over the environment' ((ConvertTo-PlainText (Resolve-Secret $ss $envName)) -ceq 'plain-value')
     } finally { [Environment]::SetEnvironmentVariable($envName, $null) }
     Assert 'no parameter, no environment -> null' ($null -eq (Resolve-Secret $null $envName))
+
+    # StrictMode is on for the whole script: these must not throw "property 'Response' cannot be found".
+    $netErr = [System.Management.Automation.ErrorRecord]::new(
+        [System.Net.Http.HttpRequestException]::new('The SSL connection could not be established'), 'x',
+        [System.Management.Automation.ErrorCategory]::ConnectionError, $null)
+    Assert 'non-HTTP failure names class and message' ((Get-PutFailureDescription $netErr) -ceq 'HttpRequestException: The SSL connection could not be established')
+    $cancelled = [System.Management.Automation.ErrorRecord]::new(
+        [System.Threading.Tasks.TaskCanceledException]::new('timed out'), 'x', [System.Management.Automation.ErrorCategory]::OperationTimeout, $null)
+    Assert 'timeout is described without a Response' ((Get-PutFailureDescription $cancelled) -cmatch '^TaskCanceledException: ')
+    $http401 = [System.Management.Automation.ErrorRecord]::new(
+        ([System.Exception]::new('x') | Add-Member Response ([pscustomobject]@{ StatusCode = [System.Net.HttpStatusCode]::Unauthorized }) -PassThru),
+        'x', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+    Assert 'HTTP 401 is described with its status' ((Get-PutFailureDescription $http401) -cmatch '^HTTP 401: ')
+    $http500 = [System.Management.Automation.ErrorRecord]::new(
+        ([System.Exception]::new('x') | Add-Member Response ([pscustomobject]@{ StatusCode = 500 }) -PassThru),
+        'x', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+    Assert 'HTTP 500 is described with its status' ((Get-PutFailureDescription $http500) -ceq 'HTTP 500')
 
     $codes = @($ExitCodes.Values)
     Assert 'exit codes are distinct' ((@($codes | Select-Object -Unique)).Count -eq $codes.Count)
@@ -360,10 +395,7 @@ function Start-DemoTraffic {
             try {
                 $response = Invoke-RestMethod @irm
             } catch {
-                $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
-                $why = if ($status -eq 401 -or $status -eq 403) { "HTTP ${status}: the operator token is wrong or has no admin rights" }
-                       elseif ($status -ne 0) { "HTTP $status" }
-                       else { Hide-Secret $_.Exception.Message $knownSecrets }
+                $why = Hide-Secret (Get-PutFailureDescription $_) $knownSecrets
                 Write-Host "error: registering the credential of $id failed: $why" -ForegroundColor Red
                 return $ExitCodes.Register
             }
