@@ -13,7 +13,9 @@
                       /app.js, /style.css -> api-dashboard
                       (Exact only: no `/` Prefix, nothing under /actuator) on the one host, with TLS;
                       images are example.azurecr.io/chargeflow-<module>:bootstrap; every Deployment
-                      mounts the Key Vault CSI volume and runs as ServiceAccount chargeflow; the
+                      except station-simulator mounts the Key Vault CSI volume, runs as ServiceAccount
+                      chargeflow and has the workload identity label; station-simulator has no CSI volume,
+                      no workload identity label and no service account token; the
                       SecretProviderClass syncs Secret chargeflow-backends with its seven keys (the six plus
                       simulator-seed, which feeds STATION_PASSWORD_SEED of station-simulator and
                       DEMO_STATIONS_SEED of session-service, and no AUTH_* or token key reaches the simulator);
@@ -176,6 +178,17 @@ foreach ($d in $deployments) {
     $spec = $d.spec.template.spec
     $image = $spec.containers[0].image
     Check ($image -eq "example.azurecr.io/chargeflow-${n}:bootstrap") "$n image is example.azurecr.io/chargeflow-${n}:bootstrap (got $image)"
+    if ($n -eq 'station-simulator') {
+        # The simulator holds no vault access (ADR 0019): no CSI volume or mount, no workload identity, no
+        # service account token. Its one secret (simulator-seed) arrives through a secretKeyRef.
+        $simCsi = @($spec.volumes | Where-Object { $null -ne $_.csi })
+        Check ($simCsi.Count -eq 0) "$n has no CSI volume"
+        Check (@($spec.containers | ForEach-Object { $_.volumeMounts } | Where-Object { $_.mountPath -like '*secrets-store*' }).Count -eq 0) "$n mounts no secrets store"
+        Check ($null -eq $d.spec.template.metadata.labels.'azure.workload.identity/use') "$n has no azure.workload.identity/use label"
+        Check ($spec.serviceAccountName -ne 'chargeflow') "$n does not run as the workload identity ServiceAccount (got '$($spec.serviceAccountName)')"
+        Check ($spec.automountServiceAccountToken -eq $false) "$n has automountServiceAccountToken: false"
+        continue
+    }
     $csi = @($spec.volumes | Where-Object { $_.csi.driver -eq 'secrets-store.csi.k8s.io' -and $_.csi.readOnly -eq $true -and $_.csi.volumeAttributes.secretProviderClass -eq 'chargeflow-backends' })
     Check ($csi.Count -eq 1) "$n has the read-only Key Vault CSI volume"
     $mount = @($spec.containers[0].volumeMounts | Where-Object { $csi.Count -eq 1 -and $_.name -eq $csi[0].name -and $_.readOnly -eq $true })
@@ -246,6 +259,15 @@ if ($sim) {
     Check ($simC.resources.limits.cpu -eq '500m' -and $simC.resources.limits.memory -eq '384Mi') "station-simulator limits 500m/384Mi (got $($simC.resources.limits.cpu)/$($simC.resources.limits.memory))"
     $simBad = @($simC.env | Where-Object { $_.name -like 'AUTH_*' -or $_.valueFrom.secretKeyRef.key -in 'api-token-sha256', 'demo-token-sha256', 'ocpi-token-sha256' })
     Check ($simBad.Count -eq 0) 'station-simulator has no AUTH_* env and no token secret reference'
+    # Failure injection: occasional disconnects, faults and duplicate messages (values-azure.yaml).
+    Check ($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DISCONNECTPROBABILITY -eq '0.005') "station-simulator disconnect probability is 0.005 (got '$($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DISCONNECTPROBABILITY)')"
+    Check ($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_FAULTPROBABILITY -eq '0.005') "station-simulator fault probability is 0.005 (got '$($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_FAULTPROBABILITY)')"
+    Check ($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DUPLICATEPROBABILITY -eq '0.02') "station-simulator duplicate probability is 0.02 (got '$($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DUPLICATEPROBABILITY)')"
+    # The demo stations seeded by session-service are CF-001..CF-003 (chargeflow.demo-stations.count) and
+    # the smoke test uses CF-004: the simulator (default 3 stations from CF-001) must stay within the three.
+    $simStations = if ($null -eq $simPlain.CHARGEFLOW_SIMULATOR_STATIONS) { 3 } else { [int]$simPlain.CHARGEFLOW_SIMULATOR_STATIONS }
+    $simFirst = if ($null -eq $simPlain.CHARGEFLOW_SIMULATOR_FIRSTSTATIONINDEX) { 1 } else { [int]$simPlain.CHARGEFLOW_SIMULATOR_FIRSTSTATIONINDEX }
+    Check (($simFirst + $simStations - 1) -le 3) "station-simulator stations stay within CF-001..CF-003 (first $simFirst, count $simStations)"
     Check (@($simPlain.PSObject.Properties | Where-Object { $_.Name -like 'AUTH_*' }).Count -eq 0) 'station-simulator ConfigMap has no AUTH_* key'
 }
 $seedHolders = @($deployments | Where-Object { @($_.spec.template.spec.containers | ForEach-Object { $_.env } | Where-Object { $_.name -eq 'DEMO_STATIONS_SEED' }).Count -gt 0 } | ForEach-Object { $_.metadata.name })

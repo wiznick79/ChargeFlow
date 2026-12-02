@@ -16,8 +16,9 @@
 #
 # Secrets come from Key Vault through the CSI driver as the Kubernetes Secret `chargeflow-backends`
 # (keys db-password, redis-key, kafka-jaas, api-token-sha256, ocpi-token-sha256,
-# demo-token-sha256: the read-only demo token, accepted by api-dashboard only). Nothing secret is in
-# this file. Environment values below go through `tpl` (templates/_service.tpl).
+# demo-token-sha256: the read-only demo token, accepted by api-dashboard only; and simulator-seed, only
+# while simulator.enabled). Nothing secret is in this file. Environment values below go through `tpl`
+# (templates/_service.tpl).
 
 azure:
   postgresHost: ""
@@ -117,10 +118,17 @@ services:
       STATION_AUTH_ENABLED: "true"   # OCPP security profile 1 (ADR 0010)
     secretEnv: [*kafkaJaas, *redisKey]
 
-  # In-cluster demo stations (3 stations) connecting to the gateway inside the cluster. Pace: a session
-  # cycle is about 2.3 min (charging plus the 120 s idle between sessions), which gives roughly 1,900
-  # CDRs a day for the 3 stations. Occasional faults keep the anomaly demo alive.
+  # In-cluster demo stations (3 stations: the simulator default, CF-001..CF-003) connecting to the gateway
+  # inside the cluster. Pace: a session cycle is about 2.3 min (charging plus the 120 s idle between
+  # sessions), which gives roughly 1,900 CDRs a day for the 3 stations. The occasional disconnect, fault
+  # and duplicate message exercise the resilience paths; the simulator produces no anomalies (a fault
+  # costs at most one simulated minute of zero energy, and no anomaly rule fires from this traffic).
+  # The station count must equal chargeflow.demo-stations.count of session-service (3, which seeds the
+  # credentials) and stay below the smoke-test station CF-004 (scripts/helm-azure-check.ps1 asserts this).
+  # keyVaultMount: false: no CSI mount, no workload identity, no ServiceAccount token. The pod reads only
+  # simulator-seed, through a secretKeyRef to the Secret the other six pods keep synced (ADR 0019).
   station-simulator:
+    keyVaultMount: false
     env:
       GATEWAY_URL: ws://ocpp-gateway:8080/ocpp
       CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS: 120s

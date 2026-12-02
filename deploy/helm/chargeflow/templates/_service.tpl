@@ -78,6 +78,8 @@ from azure.postgresHost and OCPI_BASE_URL from ingress.host); plain strings are 
 {{- $root := .root }}
 {{- $env := include "chargeflow.env" . | trim }}
 {{- $kv := $root.Values.secrets.keyVault }}
+{{- /* keyVaultMount: false opts a service out of the Key Vault CSI mount and workload identity (hasKey: `default` would swallow false). */}}
+{{- $mountKv := and $kv.enabled (or (not (hasKey $svc "keyVaultMount")) $svc.keyVaultMount) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -108,7 +110,7 @@ spec:
     metadata:
       labels:
         {{- include "chargeflow.labels" . | nindent 8 }}
-        {{- if $kv.enabled }}
+        {{- if $mountKv }}
         azure.workload.identity/use: "true"
         {{- end }}
       annotations:
@@ -117,9 +119,9 @@ spec:
       # Without this, the "redis" Service would inject REDIS_PORT=tcp://..., which Spring reads as
       # the Redis port.
       enableServiceLinks: false
-      {{- if $kv.enabled }}
+      {{- if $mountKv }}
       # Workload identity for the Key Vault CSI volume (ADR 0015): the federated ServiceAccount, with
-      # its token mounted. Without Key Vault the pod gets no token at all.
+      # its token mounted. Without Key Vault (or with keyVaultMount: false) the pod gets no token at all.
       serviceAccountName: {{ $kv.serviceAccountName }}
       automountServiceAccountToken: true
       {{- else }}
@@ -203,7 +205,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp   # Tomcat work dirs and the JVM's hsperfdata
-            {{- if $kv.enabled }}
+            {{- if $mountKv }}
             - name: secrets-store
               mountPath: /mnt/secrets-store   # unused by the app; the mount drives the Secret sync
               readOnly: true
@@ -212,7 +214,7 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
-        {{- if $kv.enabled }}
+        {{- if $mountKv }}
         - name: secrets-store
           csi:
             driver: secrets-store.csi.k8s.io
