@@ -129,7 +129,7 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    ```
 
 3. Start the gateway, the session service, billing, the API and the simulator (five terminals). The
-   `dev` profile seeds the demo cards (`CARD-001`..`CARD-003`; `CARD-BAD` is blocked) and a tariff,
+   `dev` profile seeds the demo cards (`CARD-001`..`CARD-003`, plus `CARD-004` for the smoke test; `CARD-BAD` is blocked) and a tariff,
    and makes the simulator fast, reproducible (fixed seed) and slightly unreliable (random
    disconnects, faults and duplicates):
 
@@ -341,7 +341,7 @@ carries `X-Total-Count` and, when there is more, `Link: <...>; rel="next"`. A ba
 a negative `offset`, an unparsable date) is HTTP 200 with `status_code` 2001.
 
 Locations are operator data in the table `ocpi.station_location` (owned by this service; the `dev`
-profile seeds fictional Berlin addresses for `CF-001`..`CF-003`). A station without a row is not
+profile seeds fictional Berlin addresses for `CF-001`..`CF-003` and the smoke-test station `CF-004`). A station without a row is not
 published, and its CDRs are left out (counted in `ocpi_cdr_skipped_total` and logged at WARN).
 The party identity is `chargeflow.ocpi.country-code` / `party-id` (`OCPI_COUNTRY_CODE`,
 `OCPI_PARTY_ID`), and `OCPI_BASE_URL` sets the public URL used in responses.

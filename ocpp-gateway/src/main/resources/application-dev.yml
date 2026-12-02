@@ -6,6 +6,7 @@ chargeflow:
       - CARD-001
       - CARD-002
       - CARD-003
+      - CARD-004
 
 logging:
   level:

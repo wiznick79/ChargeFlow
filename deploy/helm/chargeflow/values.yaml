@@ -3,7 +3,7 @@
 # under the same host names as in docker-compose.yml (ocpp-gateway, kafka, postgres, redis).
 
 global:
-  # Spring profiles of every service. "dev" loads the demo seed data: cards CARD-001..003 (gateway),
+  # Spring profiles of every service. "dev" loads the demo seed data: cards CARD-001..004 (gateway),
   # tariffs (billing), the local-development DB password and the fast simulator scenario.
   springProfiles: dev
   # startupProbe failureThreshold (period 5 s): 130 x 5 s = 650 s, longer than Flyway's 60 x 10 s retries.
