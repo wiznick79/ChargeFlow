@@ -60,11 +60,14 @@ class SimulatorPropertiesTest {
         assertThat(props(1, 1, "", "").passwordFor("CF-001")).isEmpty();
     }
 
+    /** Binding must not fail on a short seed (Boot's failure analyzer could echo the bound value). */
     @Test
-    void shortSeedIsRejectedWithoutEchoingIt() {
-        assertThatThrownBy(() -> props(1, 1, "", "too-short-seed"))
+    void shortSeedBindsButPasswordDerivationFailsWithoutEchoingIt() {
+        var p = props(1, 1, "", "too-short-seed");
+
+        assertThatThrownBy(() -> p.passwordFor("CF-001"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("stationPasswordSeed")
+                .hasMessageContaining("seed")
                 .hasMessageNotContaining("too-short-seed");
     }
 }

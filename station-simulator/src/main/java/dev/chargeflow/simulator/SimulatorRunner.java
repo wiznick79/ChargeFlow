@@ -29,6 +29,7 @@ public class SimulatorRunner implements SmartLifecycle {
 
     @Override
     public void start() {
+        props.passwordFor(props.stationId(props.firstStationIndex())); // fail fast on a too-short seed
         long baseSeed = props.seed() != null ? props.seed() : System.nanoTime();
         log.info("Starting {} stations against {} (seed {}{})", props.stations(), props.gatewayUrl(), baseSeed,
                 props.seed() != null ? ", deterministic" : "");

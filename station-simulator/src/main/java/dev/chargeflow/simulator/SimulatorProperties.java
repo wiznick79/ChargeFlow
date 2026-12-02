@@ -22,7 +22,9 @@ import java.util.List;
  * simulated stations share this one password, so use it with {@code stations=1} (see the README).
  * Alternatively set {@code stationPasswordSeed} (at least 32 characters): each station then derives its own
  * password from the seed and its id, so any number of stations can authenticate. An explicit
- * {@code stationPassword} takes precedence.
+ * {@code stationPassword} takes precedence. The seed length is not checked while binding (Boot's bind
+ * failure report could echo the value); {@link #passwordFor} and {@link SimulatorRunner#start} fail fast
+ * through {@link StationSecrets#derive}, whose message never contains the seed.
  *
  * <p>Station numbering starts at {@code firstStationIndex} (default 1), so several simulator instances can
  * each be a different station (for example {@code CF-005}, {@code CF-006}).
@@ -70,11 +72,6 @@ public record SimulatorProperties(
         }
         if (firstStationIndex < 1) {
             throw new IllegalArgumentException("firstStationIndex must be >= 1");
-        }
-        if (stationPasswordSeed != null && !stationPasswordSeed.isBlank()
-                && stationPasswordSeed.length() < StationSecrets.MIN_SEED_LENGTH) {
-            throw new IllegalArgumentException(
-                    "stationPasswordSeed must be at least " + StationSecrets.MIN_SEED_LENGTH + " characters");
         }
     }
 

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SimulatorRunnerTest {
 
@@ -62,5 +63,16 @@ class SimulatorRunnerTest {
         var runner = new SimulatorRunner(props(1, 1), Clock.systemUTC());
 
         assertThat(((OcppClient) runner.createStation(0, 1).link()).authorizationHeader()).isNull();
+    }
+
+    @Test
+    void startFailsFastOnAShortSeedWithoutEchoingIt() {
+        var runner = new SimulatorRunner(props(1, 1, "too-short-seed"), Clock.systemUTC());
+
+        assertThatThrownBy(runner::start)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("seed")
+                .hasMessageNotContaining("too-short-seed");
+        assertThat(runner.isRunning()).isFalse();
     }
 }

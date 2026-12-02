@@ -12,6 +12,7 @@ import org.springframework.boot.test.autoconfigure.actuate.observability.AutoCon
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.core.Ordered;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -73,6 +74,16 @@ class DemoStationSeederIT {
         redis.delete(RedisKeys.STATION_SECRETS);
         seeder.run(new DefaultApplicationArguments());
         sync.run(new DefaultApplicationArguments());
+    }
+
+    /**
+     * The tests above re-run seeder and sync by hand, so they cannot catch a wrong startup order: the
+     * seeder must run before the sync, which has no order (Ordered.LOWEST_PRECEDENCE).
+     */
+    @Test
+    void seederRunsBeforeTheCredentialSync() {
+        assertThat(seeder.getOrder()).isLessThan(Ordered.LOWEST_PRECEDENCE);
+        assertThat(sync).isNotInstanceOf(Ordered.class);
     }
 
     private String storedHash(String stationId) {
