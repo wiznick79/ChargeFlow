@@ -54,7 +54,7 @@ public class SimulatorRunner implements SmartLifecycle {
     SimulatedStation createStation(int k, long baseSeed) {
         int number = props.firstStationIndex() + k;
         String id = props.stationId(number);
-        var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.stationPassword());
+        var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.passwordFor(id));
         return new SimulatedStation(id, props, link, clock, baseSeed + number, number - 1);
     }
 

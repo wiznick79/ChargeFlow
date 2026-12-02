@@ -79,6 +79,10 @@ public final class SimulatedStation implements Runnable {
     }
 
     /** The card every session of this station uses. */
+    StationLink link() {
+        return link;
+    }
+
     public String idTag() {
         return idTag;
     }

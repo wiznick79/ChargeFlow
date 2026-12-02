@@ -620,6 +620,7 @@ command-line/environment overrides):
 | `sessions-per-station` | 0 | 0 = run forever |
 | `seed` | unset | Set for a deterministic run |
 | `station-password` | empty | Send HTTP Basic credentials (user = station id) when set |
+| `station-password-seed` | empty | At least 32 characters: derive a different password per station from it (explicit `station-password` wins) |
 | `failure.disconnect-probability` / `fault-probability` / `duplicate-probability` | 0 | Per-tick failure injection |
 
 ## Tests
