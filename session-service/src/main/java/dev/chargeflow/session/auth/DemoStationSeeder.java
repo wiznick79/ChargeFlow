@@ -28,7 +28,8 @@ public class DemoStationSeeder implements ApplicationRunner, Ordered {
             throw new IllegalArgumentException(
                     "chargeflow.demo-stations.seed must be at least " + StationSecrets.MIN_SEED_LENGTH + " characters");
         }
-        if (count < 1 || count > MAX_COUNT) {
+        boolean enabled = seed != null && !seed.isBlank();
+        if (enabled && (count < 1 || count > MAX_COUNT)) {
             throw new IllegalArgumentException("chargeflow.demo-stations.count must be between 1 and " + MAX_COUNT);
         }
         this.jdbc = jdbc;

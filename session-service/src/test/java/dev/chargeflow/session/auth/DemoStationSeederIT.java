@@ -2,6 +2,8 @@ package dev.chargeflow.session.auth;
 
 import dev.chargeflow.common.RedisKeys;
 import dev.chargeflow.common.StationSecrets;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,6 +62,18 @@ class DemoStationSeederIT {
     StationCredentialService credentials;
     @Autowired
     DemoStationSeeder seeder;
+    @Autowired
+    StationCredentialSync sync;
+
+    /** Resets the table and the Redis hash to the freshly started state, so test order does not matter. */
+    @BeforeEach
+    @AfterEach
+    void restoreDerivedState() {
+        jdbc.sql("DELETE FROM station_credential").update();
+        redis.delete(RedisKeys.STATION_SECRETS);
+        seeder.run(new DefaultApplicationArguments());
+        sync.run(new DefaultApplicationArguments());
+    }
 
     private String storedHash(String stationId) {
         return jdbc.sql("SELECT secret_sha256 FROM station_credential WHERE station_id = :id")
@@ -90,7 +104,6 @@ class DemoStationSeederIT {
         Integer rows = jdbc.sql("SELECT count(*) FROM station_credential WHERE station_id = 'CF-001'")
                 .query(Integer.class).single();
         assertThat(rows).isZero();
-        seeder.run(new DefaultApplicationArguments()); // restore for the other tests
     }
 
     @Test
@@ -134,5 +147,11 @@ class DemoStationSeederIT {
     void countOutOfRangeFails() {
         assertThatThrownBy(() -> new DemoStationSeeder(jdbc, SEED, 0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DemoStationSeeder(jdbc, SEED, 11)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void blankSeedIgnoresCount() {
+        new DemoStationSeeder(jdbc, "", 0);
+        new DemoStationSeeder(jdbc, "  ", 99);
     }
 }
