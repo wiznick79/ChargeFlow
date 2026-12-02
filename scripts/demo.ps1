@@ -5,7 +5,8 @@
 .DESCRIPTION
     1. docker compose up (Kafka, Postgres, Redis) and waits until all three are healthy
     2. builds the jars (skip with -SkipBuild if they are current)
-    3. starts gateway, session, billing and API with the "dev" profile, waits for their health endpoints
+    3. starts gateway, session, billing, anomaly, OCPI and API with the "dev" profile, waits for their
+       health endpoints
     4. starts the station simulator (fast, seeded, with a little failure injection)
     5. opens the dashboard at http://localhost:8084
 
@@ -41,7 +42,14 @@ function Wait-Until([string]$What, [scriptblock]$Condition, [int]$TimeoutSeconds
 }
 
 Write-Host '==> Starting infrastructure (Kafka, Postgres, Redis)'
+# docker compose writes its progress ("Network ... Creating", "Container ... Running") to stderr. With
+# $ErrorActionPreference = 'Stop' a merged stderr line is a terminating error, so relax it for this one
+# native call and judge success by the exit code instead.
+$ErrorActionPreference = 'Continue'
 docker compose up -d 2>&1 | Out-Null
+$composeExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($composeExit -ne 0) { throw "docker compose up failed (exit code $composeExit). Is Docker Desktop running?" }
 foreach ($container in 'chargeflow-kafka', 'chargeflow-postgres', 'chargeflow-redis') {
     Wait-Until "$container to be healthy" { (docker inspect -f '{{.State.Health.Status}}' $container 2>$null) -eq 'healthy' }
 }
@@ -70,7 +78,11 @@ function Start-Service([string]$Module, [string[]]$ExtraArgs = @()) {
 
 Write-Host '==> Starting services'
 New-Item -ItemType Directory -Force (Split-Path $pidFile) | Out-Null
-$services = [ordered]@{ 'ocpp-gateway' = 8080; 'session-service' = 8082; 'billing-service' = 8083; 'api-dashboard' = 8084 }
+# anomaly-service starts before api-dashboard: the API reads the anomaly schema that this service migrates.
+$services = [ordered]@{
+    'ocpp-gateway' = 8080; 'session-service' = 8082; 'billing-service' = 8083
+    'anomaly-service' = 8086; 'ocpi-service' = 8085; 'api-dashboard' = 8084
+}
 foreach ($module in $services.Keys) { Start-Service $module | Out-Null }
 foreach ($module in $services.Keys) {
     $port = $services[$module]
@@ -87,6 +99,7 @@ Write-Host ''
 Write-Host 'ChargeFlow is running:'
 Write-Host '    Dashboard   http://localhost:8084'
 Write-Host '    API docs    http://localhost:8084/swagger-ui.html'
+Write-Host '    OCPI        http://localhost:8085/ocpi/versions'
 Write-Host '    Logs        target/demo-logs'
 Write-Host '    Stop with   ./scripts/stop-demo.ps1'
 if (-not $NoBrowser) { Start-Process 'http://localhost:8084' }
