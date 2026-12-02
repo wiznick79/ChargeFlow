@@ -106,6 +106,22 @@ class OcppRequestHandlerTest {
     }
 
     @Test
+    void startTransactionIsAnInternalErrorWhenNoIdCanBeIssued() {
+        var unseeded = new OcppRequestHandler(Clock.fixed(NOW, ZoneOffset.UTC), knownCards::contains,
+                () -> {
+                    throw new TransactionIdUnavailableException("not seeded");
+                }, 60);
+
+        assertThatThrownBy(() -> unseeded.handle(STATION, call("u12", "StartTransaction", """
+                {"connectorId":2,"idTag":"CARD-1","meterStart":1000,"timestamp":"2026-03-01T11:58:00Z"}""")))
+                .isInstanceOfSatisfying(OcppProtocolException.class, e -> {
+                    assertThat(e.code()).isEqualTo(OcppErrorCode.INTERNAL_ERROR);
+                    assertThat(e.getMessage()).contains("please retry");
+                    assertThat(e.uniqueIdOrUnknown()).isEqualTo("u12");
+                });
+    }
+
+    @Test
     void startTransactionWithUnknownCardIsInvalidAndPublishesNothing() {
         var outcome = handler.handle(STATION, call("u7", "StartTransaction", """
                 {"connectorId":1,"idTag":"NOPE","meterStart":0,"timestamp":"2026-03-01T11:58:00Z"}"""));

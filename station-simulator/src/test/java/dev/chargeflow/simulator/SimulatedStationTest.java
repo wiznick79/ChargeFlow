@@ -21,7 +21,7 @@ class SimulatedStationTest {
     }
 
     /** Answers like a happy gateway and records every call. */
-    static final class FakeLink implements StationLink {
+    static class FakeLink implements StationLink {
         final List<Sent> sent = new ArrayList<>();
         final String authorizeStatus;
         boolean connected;
@@ -155,6 +155,31 @@ class SimulatedStationTest {
         FakeLink link = run(props(3, NO_FAILURES), "Invalid", 1);
 
         assertThat(link.actions()).contains("Authorize").doesNotContain("StartTransaction", "MeterValues");
+    }
+
+    /** The gateway answers StartTransaction with a CALLERROR while its counter is unseeded: retry, no crash. */
+    @Test
+    void aCallErrorOnStartTransactionReconnectsAndTheNextSessionSucceeds() {
+        var link = new FakeLink("Accepted") {
+            private boolean rejected;
+
+            @Override
+            public JsonNode call(String action, Object payload, boolean duplicate) {
+                if (action.equals("StartTransaction") && !rejected) {
+                    rejected = true;
+                    super.call(action, payload, duplicate);
+                    throw new OcppCallException("StartTransaction rejected: InternalError retry");
+                }
+                return super.call(action, payload, duplicate);
+            }
+        };
+        var props = propsWithCards(2, "CARD-001");
+
+        new SimulatedStation("CF-001", props, link, CLOCK, 1, d -> { }).run();
+
+        assertThat(link.of("StartTransaction")).hasSize(2);
+        assertThat(link.aborts).isGreaterThanOrEqualTo(1);
+        assertThat(link.of("StopTransaction")).hasSize(1);
     }
 
     @Test

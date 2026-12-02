@@ -142,7 +142,13 @@ public final class OcppRequestHandler {
     private Outcome start(String stationId, UUID eventId, Instant receivedAt, JsonNode payload) {
         StartTransactionRequest request = OcppPayloads.read(payload, StartTransactionRequest.class);
         IdTagInfo info = tagInfo(request.idTag());
-        long transactionId = transactionIds.next();
+        long transactionId;
+        try {
+            transactionId = transactionIds.next();
+        } catch (TransactionIdUnavailableException e) {
+            throw new OcppProtocolException(OcppErrorCode.INTERNAL_ERROR,
+                    "Transaction ids are not available yet, please retry");
+        }
         Optional<StationEvent> event = info.isAccepted()
                 ? Optional.of(new TransactionStarted(eventId, stationId, request.timestamp(), receivedAt,
                 StationEvent.CURRENT_VERSION, transactionId, request.connectorId(), request.idTag(),

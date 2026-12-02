@@ -58,8 +58,8 @@ public class GatewayConfig {
     }
 
     @Bean
-    TransactionIdGenerator transactionIdGenerator(StringRedisTemplate redis) {
-        return new RedisTransactionIdGenerator(redis);
+    TransactionIdGenerator transactionIdGenerator(StringRedisTemplate redis, MeterRegistry meterRegistry) {
+        return new RedisTransactionIdGenerator(redis, meterRegistry);
     }
 
     @Bean

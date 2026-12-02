@@ -53,6 +53,12 @@ class StationAuthIT {
     @Autowired
     StringRedisTemplate redis;
 
+    /** In a deployment session-service seeds the counter; the gateway refuses ids until it exists. */
+    @org.junit.jupiter.api.BeforeEach
+    void seedTransactionCounter() {
+        redis.opsForValue().setIfAbsent(RedisKeys.TRANSACTION_ID, "0");
+    }
+
     private static String sha256Hex(String s) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
     }

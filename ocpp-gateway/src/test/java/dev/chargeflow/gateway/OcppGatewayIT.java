@@ -66,6 +66,12 @@ class OcppGatewayIT {
     @Autowired
     org.springframework.data.redis.core.StringRedisTemplate redis;
 
+    /** In a deployment session-service seeds the counter; the gateway refuses ids until it exists. */
+    @org.junit.jupiter.api.BeforeEach
+    void seedTransactionCounter() {
+        redis.opsForValue().setIfAbsent(dev.chargeflow.common.RedisKeys.TRANSACTION_ID, "0");
+    }
+
     private static KafkaConsumer<String, String> consumer;
     private static final List<ConsumerRecord<String, String>> ALL = new ArrayList<>();
 
