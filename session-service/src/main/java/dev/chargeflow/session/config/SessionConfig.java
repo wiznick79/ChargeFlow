@@ -38,7 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 
 @Configuration
-@EnableScheduling   // CardReconciler, RetentionJob
+@EnableScheduling   // CardReconciler (cron); the seeder and RetentionJob via SessionSchedulingConfig
 @Import(TokenAuthConfig.class)
 @EnableConfigurationProperties(SessionProperties.class)
 public class SessionConfig {
@@ -105,7 +105,7 @@ public class SessionConfig {
     @Bean
     RetentionJob retentionJob(ProcessedEventRetention retention, SessionProperties properties, MeterRegistry metrics) {
         return new RetentionJob(retention, properties.retention().processedEvent(),
-                properties.retention().batchSize(), metrics);
+                properties.retention().batchSize(), properties.retention().maxBatchesPerRun(), metrics);
     }
 
     @Bean
@@ -176,8 +176,9 @@ public class SessionConfig {
     }
 
     @Bean
-    TransactionCounterSeeder transactionCounterSeeder(SessionRepository sessions, StringRedisTemplate redis) {
-        return new TransactionCounterSeeder(sessions, redis);
+    TransactionCounterSeeder transactionCounterSeeder(SessionRepository sessions, StringRedisTemplate redis,
+                                                      SessionProperties properties) {
+        return new TransactionCounterSeeder(sessions, redis, properties.counterSeedHeadroom());
     }
 
     @Bean

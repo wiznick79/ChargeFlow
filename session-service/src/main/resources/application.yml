@@ -9,7 +9,7 @@ spring:
     username: ${DB_USER:chargeflow}
     password: ${DB_PASSWORD:}
     hikari:
-      maximum-pool-size: 12   # 2 listener containers x concurrency 6 (below); Azure overrides both by env (values-azure.yaml)
+      maximum-pool-size: 16   # 2 listener containers x concurrency 6 (below) plus the seeder, retention and admin API; Azure overrides both by env (values-azure.yaml)
   flyway:
     schemas: session
     default-schema: session
@@ -50,7 +50,16 @@ chargeflow:
   session:
     online-ttl: 3m           # a station counts as online for this long after its last message
     kafka-send-timeout: 5s
-    counter-seed-interval: 60s   # how often the Redis transaction id counter is raised to the highest stored id
+    counter-seed-interval: 60s   # how often the Redis transaction id counter is checked (fixed rate); it is only ever raised
+    # A seed sets the counter to the highest stored transaction id plus this headroom (0 stays 0, so a fresh
+    # environment starts at 1). The headroom skips ids the gateway issued whose events are still on Kafka;
+    # ids jump by this much after a Redis loss. ADR 0017.
+    counter-seed-headroom: 100000
+    retention:
+      processed-event: 14d       # how long processed_event rows are kept; 0 disables the job
+      batch-size: 5000
+      interval: 1h               # delay between runs (fixed delay)
+      max-batches-per-run: 100   # at most 100 x 5000 = 500,000 rows per run; an older backlog drains over several runs
     retry:
       max-elapsed: 32s       # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
     cards:

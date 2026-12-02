@@ -24,7 +24,7 @@ class TransactionCounterSeederTest {
         when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
                 .thenThrow(new RedisConnectionFailureException("down"));
 
-        assertThatCode(() -> new TransactionCounterSeeder(sessions, redis).seed()).doesNotThrowAnyException();
+        assertThatCode(() -> new TransactionCounterSeeder(sessions, redis, 100_000).seed()).doesNotThrowAnyException();
     }
 
     @Test
@@ -33,6 +33,6 @@ class TransactionCounterSeederTest {
         when(sessions.maxTransactionId()).thenThrow(new QueryTimeoutException("down"));
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
-        assertThatCode(() -> new TransactionCounterSeeder(sessions, redis).seed()).doesNotThrowAnyException();
+        assertThatCode(() -> new TransactionCounterSeeder(sessions, redis, 100_000).seed()).doesNotThrowAnyException();
     }
 }

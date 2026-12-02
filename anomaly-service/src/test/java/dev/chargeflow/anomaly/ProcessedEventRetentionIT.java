@@ -16,6 +16,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.function.IntConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -55,6 +57,10 @@ class ProcessedEventRetentionIT {
         }
     }
 
+    private static int delete(Duration age, int batchSize) {
+        return retention.deleteOlderThan(age, batchSize, 1000, n -> { });
+    }
+
     private static long count() {
         return jdbc.sql("SELECT count(*) FROM processed_event").query(Long.class).single();
     }
@@ -65,7 +71,7 @@ class ProcessedEventRetentionIT {
         event(13, 1);
         event(0, 1);
 
-        int deleted = retention.deleteOlderThan(Duration.ofDays(14), 2);
+        int deleted = delete(Duration.ofDays(14), 2);
 
         assertThat(deleted).isEqualTo(5);
         assertThat(count()).isEqualTo(2);
@@ -77,7 +83,7 @@ class ProcessedEventRetentionIT {
     void anExactMultipleOfTheBatchSizeStillTerminates() {
         event(15, 4);
 
-        assertThat(retention.deleteOlderThan(Duration.ofDays(14), 2)).isEqualTo(4);
+        assertThat(delete(Duration.ofDays(14), 2)).isEqualTo(4);
         assertThat(count()).isZero();
     }
 
@@ -85,22 +91,30 @@ class ProcessedEventRetentionIT {
     void zeroAgeIsANoOp() {
         event(15, 3);
 
-        assertThat(retention.deleteOlderThan(Duration.ZERO, 2)).isZero();
+        assertThat(delete(Duration.ZERO, 2)).isZero();
         assertThat(count()).isEqualTo(3);
     }
 
     @Test
-    void twoConcurrentRunsDeleteEachRowOnceAndFailNeither() {
-        event(15, 40);
+    void twoConcurrentRunsDeleteEachRowOnceAndFailNeither() throws Exception {
+        event(15, 600);
         event(0, 3);
+        CyclicBarrier start = new CyclicBarrier(2);
 
-        CompletableFuture<Integer> a = CompletableFuture.supplyAsync(
-                () -> retention.deleteOlderThan(Duration.ofDays(14), 5));
-        CompletableFuture<Integer> b = CompletableFuture.supplyAsync(
-                () -> retention.deleteOlderThan(Duration.ofDays(14), 5));
+        CompletableFuture<Integer> a = CompletableFuture.supplyAsync(() -> run(start));
+        CompletableFuture<Integer> b = CompletableFuture.supplyAsync(() -> run(start));
 
-        assertThat(a.join() + b.join()).isEqualTo(40);
+        assertThat(a.get() + b.get()).isEqualTo(600);
         assertThat(count()).isEqualTo(3);
+    }
+
+    private static int run(CyclicBarrier start) {
+        try {
+            start.await();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return delete(Duration.ofDays(14), 5);
     }
 
     @Test
@@ -108,7 +122,10 @@ class ProcessedEventRetentionIT {
         event(15, 3);
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
 
-        new RetentionJob(retention, Duration.ofDays(14), 2, metrics).run();
+        RetentionJob job = new RetentionJob(retention, Duration.ofDays(14), 2, 100, metrics);
+        assertThat(metrics.find("chargeflow.retention.failures").counter()).isNotNull();
+        assertThat(metrics.find("chargeflow.retention.deleted").tag("table", "processed_event").counter()).isNotNull();
+        job.run();
 
         assertThat(metrics.counter("chargeflow.retention.deleted", "table", "processed_event").count())
                 .isEqualTo(3.0);
@@ -120,12 +137,12 @@ class ProcessedEventRetentionIT {
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
         ProcessedEventRetention failing = new ProcessedEventRetention(jdbc) {
             @Override
-            public int deleteOlderThan(Duration age, int batchSize) {
+            public int deleteOlderThan(Duration age, int batchSize, int maxBatches, IntConsumer onBatch) {
                 throw new IllegalStateException("database down");
             }
         };
 
-        new RetentionJob(failing, Duration.ofDays(14), 2, metrics).run();
+        new RetentionJob(failing, Duration.ofDays(14), 2, 100, metrics).run();
 
         assertThat(metrics.counter("chargeflow.retention.failures").count()).isEqualTo(1.0);
     }
@@ -135,9 +152,37 @@ class ProcessedEventRetentionIT {
         event(15, 3);
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
 
-        new RetentionJob(retention, Duration.ZERO, 2, metrics).run();
+        new RetentionJob(retention, Duration.ZERO, 2, 100, metrics).run();
 
         assertThat(count()).isEqualTo(3);
         assertThat(metrics.counter("chargeflow.retention.deleted", "table", "processed_event").count()).isZero();
+    }
+
+    @Test
+    void aRunDeletesAtMostMaxBatchesAndTheNextRunContinues() {
+        event(15, 30);
+        event(0, 4);
+
+        assertThat(retention.deleteOlderThan(Duration.ofDays(14), 5, 2, n -> { })).isEqualTo(10);
+        assertThat(count()).isEqualTo(24);
+        assertThat(retention.deleteOlderThan(Duration.ofDays(14), 5, 2, n -> { })).isEqualTo(10);
+        assertThat(count()).isEqualTo(14);
+    }
+
+    @Test
+    void rowsDeletedBeforeALaterBatchFailsAreStillCounted() {
+        SimpleMeterRegistry metrics = new SimpleMeterRegistry();
+        ProcessedEventRetention failing = new ProcessedEventRetention(jdbc) {
+            @Override
+            public int deleteOlderThan(Duration age, int batchSize, int maxBatches, IntConsumer onBatch) {
+                onBatch.accept(5);
+                throw new IllegalStateException("second batch failed");
+            }
+        };
+
+        new RetentionJob(failing, Duration.ofDays(14), 5, 100, metrics).run();
+
+        assertThat(metrics.counter("chargeflow.retention.deleted", "table", "processed_event").count()).isEqualTo(5.0);
+        assertThat(metrics.counter("chargeflow.retention.failures").count()).isEqualTo(1.0);
     }
 }

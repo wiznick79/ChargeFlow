@@ -21,7 +21,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The seeder against a real Postgres and Redis: the counter is raised to the highest stored id, never lowered. */
+/** The seeder against a real Postgres and Redis: the counter is raised to the highest stored id plus the headroom, never lowered. */
 @Testcontainers
 class TransactionCounterSeederIT {
 
@@ -32,6 +32,7 @@ class TransactionCounterSeederIT {
 
     static StringRedisTemplate redis;
     static JdbcClient jdbc;
+    static final long HEADROOM = 100_000;
     static TransactionCounterSeeder seeder;
     static LettuceConnectionFactory connectionFactory;
 
@@ -50,7 +51,7 @@ class TransactionCounterSeederIT {
         connectionFactory.afterPropertiesSet();
         redis = new StringRedisTemplate(connectionFactory);
         redis.afterPropertiesSet();
-        seeder = new TransactionCounterSeeder(new SessionRepository(jdbc), redis);
+        seeder = new TransactionCounterSeeder(new SessionRepository(jdbc), redis, HEADROOM);
     }
 
     @AfterAll
@@ -79,14 +80,14 @@ class TransactionCounterSeederIT {
     }
 
     @Test
-    void sessionsAndNoKeySeedsTheHighestTransactionId() {
+    void sessionsAndNoKeySeedsTheHighestTransactionIdPlusHeadroom() {
         session("CP-1", 12);
         session("CP-2", 57);
         session("CP-1", 30);
 
         seeder.seed();
 
-        assertThat(redis.opsForValue().get(RedisKeys.TRANSACTION_ID)).isEqualTo("57");
+        assertThat(redis.opsForValue().get(RedisKeys.TRANSACTION_ID)).isEqualTo("100057");
     }
 
     @Test
@@ -100,11 +101,42 @@ class TransactionCounterSeederIT {
     }
 
     @Test
-    void aLowerCounterIsRaised() {
+    void aLowerCounterIsRaisedToTheMaximumPlusHeadroom() {
         session("CP-1", 57);
         redis.opsForValue().set(RedisKeys.TRANSACTION_ID, "10");
 
         seeder.seed();
+
+        assertThat(redis.opsForValue().get(RedisKeys.TRANSACTION_ID)).isEqualTo("100057");
+    }
+
+    @Test
+    void aCounterBetweenTheMaximumAndTheMaximumPlusHeadroomDoesNotJumpOnEveryTick() {
+        session("CP-1", 57);
+        redis.opsForValue().set(RedisKeys.TRANSACTION_ID, "100");
+
+        seeder.seed();
+        seeder.seed();
+
+        assertThat(redis.opsForValue().get(RedisKeys.TRANSACTION_ID)).isEqualTo("100");
+    }
+
+    @Test
+    void aSeededCounterIsNotRaisedAgainByTheNextTick() {
+        session("CP-1", 57);
+
+        seeder.seed();
+        redis.opsForValue().increment(RedisKeys.TRANSACTION_ID);
+        seeder.seed();
+
+        assertThat(redis.opsForValue().get(RedisKeys.TRANSACTION_ID)).isEqualTo("100058");
+    }
+
+    @Test
+    void zeroHeadroomBehavesLikeTheOldScript() {
+        session("CP-1", 57);
+
+        new TransactionCounterSeeder(new SessionRepository(jdbc), redis, 0).seed();
 
         assertThat(redis.opsForValue().get(RedisKeys.TRANSACTION_ID)).isEqualTo("57");
     }

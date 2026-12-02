@@ -29,7 +29,7 @@ import java.time.Duration;
 import java.util.List;
 
 @Configuration
-@EnableScheduling   // RetentionJob
+@EnableScheduling   // RetentionJob, via AnomalySchedulingConfig
 @EnableConfigurationProperties(AnomalyProperties.class)
 public class AnomalyConfig {
 
@@ -90,7 +90,7 @@ public class AnomalyConfig {
     @Bean
     RetentionJob retentionJob(ProcessedEventRetention retention, AnomalyProperties properties, MeterRegistry metrics) {
         return new RetentionJob(retention, properties.retention().processedEvent(),
-                properties.retention().batchSize(), metrics);
+                properties.retention().batchSize(), properties.retention().maxBatchesPerRun(), metrics);
     }
 
     @Bean

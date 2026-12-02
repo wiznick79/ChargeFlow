@@ -125,8 +125,9 @@ services:
     database: true   # gets DB_USER and DB_PASSWORD
     env:
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=session
-      # 2 listener containers (station events, CDR spend) x 6 threads (application.yml) = 12 connections at most.
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "12"
+      # 2 listener containers (station events, CDR spend) x 6 threads (application.yml) = 12 connections at most,
+      # plus headroom for the counter seeder, retention and the admin API.
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "16"
       # Wait for Postgres at startup instead of crashing when the infrastructure comes up later.
       SPRING_FLYWAY_CONNECT_RETRIES: "60"
       SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 10s

@@ -44,6 +44,11 @@ chargeflow:
     overlap-lookback: 48h          # OverlappingCardUse compares only sessions that started at most this long before (bounds the query)
     retry:
       max-elapsed: 32s             # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
+    retention:
+      processed-event: 14d         # how long processed_event rows are kept; 0 disables the job
+      batch-size: 5000
+      interval: 1h                 # delay between runs (fixed delay)
+      max-batches-per-run: 100     # at most 100 x 5000 = 500,000 rows per run; an older backlog drains over several runs
     # Optional LLM explanation of new anomalies (ADR 0014). Off: no HTTP call, no thread, nothing leaves the system.
     explainer:
       enabled: ${CHARGEFLOW_ANOMALY_EXPLAINER_ENABLED:false}
