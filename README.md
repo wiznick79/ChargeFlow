@@ -374,7 +374,8 @@ blind spots are in [ADR 0013](docs/adr/0013-anomaly-rules.md).
 Set a threshold with the matching environment variable, for example `CHARGEFLOW_ANOMALY_MAX_POWER_KW=150`.
 `OVERLAPPING_CARD_USE` only compares sessions that started at most `chargeflow.anomaly.overlap-lookback`
 (48h) before the new one, and lists at most 10 overlapped sessions plus their count in the finding.
-Each simulated station uses one fixed card for its lifetime (`id-tags[stationIndex % id-tags.size()]`), so
+Each simulated station uses one fixed card for its lifetime (`id-tags[(n - 1) % id-tags.size()]` for station
+`CF-<n>`, also when `first-station-index` is not 1), so
 normal simulator traffic raises no findings; with more stations than `id-tags` the simulator logs a
 warning, because shared cards can then overlap.
 

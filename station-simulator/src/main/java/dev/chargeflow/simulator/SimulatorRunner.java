@@ -39,14 +39,23 @@ public class SimulatorRunner implements SmartLifecycle {
         }
         executor = Executors.newVirtualThreadPerTaskExecutor();
         for (int k = 0; k < props.stations(); k++) {
-            int number = props.firstStationIndex() + k;
-            String id = props.stationId(number);
-            var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.stationPassword());
-            var station = new SimulatedStation(id, props, link, clock, baseSeed + number, k);
+            var station = createStation(k, baseSeed);
             stations.add(station);
             executor.submit(station);
         }
         running = true;
+    }
+
+    /**
+     * The k-th station (zero-based) of this simulator instance; it is not started. Its card follows the
+     * station number (CF-002 uses the second id-tag), not k, so simulators that each run one station
+     * (first-station-index = n) do not all use the first card at once.
+     */
+    SimulatedStation createStation(int k, long baseSeed) {
+        int number = props.firstStationIndex() + k;
+        String id = props.stationId(number);
+        var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.stationPassword());
+        return new SimulatedStation(id, props, link, clock, baseSeed + number, number - 1);
     }
 
     @Override

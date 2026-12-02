@@ -49,7 +49,7 @@ public final class SimulatedStation implements Runnable {
         this(stationId, props, link, clock, seed, 0, Thread::sleep);
     }
 
-    /** @param stationIndex zero-based position of the station; it selects the station's card */
+    /** @param stationIndex zero-based station number (CF-001 is 0); it selects the station's card */
     public SimulatedStation(String stationId, SimulatorProperties props, StationLink link, Clock clock, long seed,
                             int stationIndex) {
         this(stationId, props, link, clock, seed, stationIndex, Thread::sleep);
