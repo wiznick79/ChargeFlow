@@ -7,6 +7,8 @@ import dev.chargeflow.anomaly.domain.OverlappingCardUse;
 import dev.chargeflow.anomaly.explain.ExplanationDispatcher;
 import dev.chargeflow.anomaly.messaging.SessionCompletedListener;
 import dev.chargeflow.anomaly.persistence.AnomalyRepository;
+import dev.chargeflow.anomaly.persistence.ProcessedEventRetention;
+import dev.chargeflow.anomaly.persistence.RetentionJob;
 import dev.chargeflow.anomaly.persistence.SeenSessionRepository;
 import dev.chargeflow.anomaly.processing.AnomalyService;
 import dev.chargeflow.common.Topics;
@@ -19,6 +21,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -26,6 +29,7 @@ import java.time.Duration;
 import java.util.List;
 
 @Configuration
+@EnableScheduling   // RetentionJob
 @EnableConfigurationProperties(AnomalyProperties.class)
 public class AnomalyConfig {
 
@@ -76,6 +80,17 @@ public class AnomalyConfig {
     @Bean
     AnomalyRepository anomalyRepository(JdbcClient jdbc) {
         return new AnomalyRepository(jdbc);
+    }
+
+    @Bean
+    ProcessedEventRetention processedEventRetention(JdbcClient jdbc) {
+        return new ProcessedEventRetention(jdbc);
+    }
+
+    @Bean
+    RetentionJob retentionJob(ProcessedEventRetention retention, AnomalyProperties properties, MeterRegistry metrics) {
+        return new RetentionJob(retention, properties.retention().processedEvent(),
+                properties.retention().batchSize(), metrics);
     }
 
     @Bean

@@ -15,6 +15,8 @@ import dev.chargeflow.session.messaging.KafkaSessionCompletedPublisher;
 import dev.chargeflow.session.messaging.SessionCompletedPublisher;
 import dev.chargeflow.session.messaging.StationEventListener;
 import dev.chargeflow.session.persistence.ProcessedEventRepository;
+import dev.chargeflow.session.persistence.ProcessedEventRetention;
+import dev.chargeflow.session.persistence.RetentionJob;
 import dev.chargeflow.session.persistence.SessionRepository;
 import dev.chargeflow.session.processing.EventLatency;
 import dev.chargeflow.session.processing.StationEventProcessor;
@@ -36,7 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 
 @Configuration
-@EnableScheduling   // CardReconciler
+@EnableScheduling   // CardReconciler, RetentionJob
 @Import(TokenAuthConfig.class)
 @EnableConfigurationProperties(SessionProperties.class)
 public class SessionConfig {
@@ -93,6 +95,17 @@ public class SessionConfig {
     @Bean
     ProcessedEventRepository processedEventRepository(JdbcClient jdbc) {
         return new ProcessedEventRepository(jdbc);
+    }
+
+    @Bean
+    ProcessedEventRetention processedEventRetention(JdbcClient jdbc) {
+        return new ProcessedEventRetention(jdbc);
+    }
+
+    @Bean
+    RetentionJob retentionJob(ProcessedEventRetention retention, SessionProperties properties, MeterRegistry metrics) {
+        return new RetentionJob(retention, properties.retention().processedEvent(),
+                properties.retention().batchSize(), metrics);
     }
 
     @Bean
