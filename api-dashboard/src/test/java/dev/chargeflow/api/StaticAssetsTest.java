@@ -41,7 +41,7 @@ class StaticAssetsTest {
     @Test
     void indexHtmlHasTheTokenGateElements() throws IOException {
         String html = read("index.html");
-        for (String id : new String[] {"token-gate", "token-input", "token-error", "sign-out"}) {
+        for (String id : new String[] {"token-gate", "token-form", "token-input", "token-error", "sign-out", "docs-link"}) {
             assertTrue(find("\\sid=\"" + id + "\"", html), "missing element with id " + id);
         }
         assertTrue(html.contains("<title>ChargeFlow</title>"));

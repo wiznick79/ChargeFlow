@@ -50,7 +50,19 @@ function syncAuthControls() {
   document.getElementById("docs-link").hidden = signedIn;
 }
 
+// Whenever the gate shows, nothing fetched with the previous token may stay on screen.
+function clearData() {
+  for (const id of ["stat-online", "stat-sessions", "stat-energy", "stat-revenue"]) {
+    document.getElementById(id).textContent = "–";
+  }
+  for (const id of ["stations", "sessions", "cdrs"]) {
+    document.querySelector("#" + id + " tbody").replaceChildren();
+  }
+  document.getElementById("updated").textContent = "sign-in required";
+}
+
 function showTokenGate(message) {
+  clearData();
   document.getElementById("token-error").textContent = message;
   document.getElementById("token-gate").hidden = false;
   syncAuthControls();
@@ -200,6 +212,7 @@ function renderCdrs(page) {
 async function refresh() {
   if (gateVisible()) return; // waiting for a token: do not hammer the API
   const updated = document.getElementById("updated");
+  const tokenAtStart = getToken();
   try {
     const [summary, stations, sessions, cdrs] = await Promise.all([
       getJson("/api/stats/summary"),
@@ -207,6 +220,8 @@ async function refresh() {
       getJson("/api/sessions?size=10"),
       getJson("/api/cdrs?size=10"),
     ]);
+    // Signed out (or the token changed) while the requests were in flight: drop the result.
+    if (gateVisible() || getToken() !== tokenAtStart) return;
     renderSummary(summary);
     renderStations(stations);
     renderSessions(sessions);
