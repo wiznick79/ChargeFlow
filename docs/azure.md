@@ -5,9 +5,14 @@
 > validate, tflint, checkov, helm template, kubeconform, actionlint, the repository's check scripts).
 > No `terraform plan`/`apply`, `az` or `kubectl` command has been run against a real subscription or
 > cluster. The first person to follow it fills in [Results of the first real apply](#results-of-the-first-real-apply).
+>
+> **Not tested on Azure yet:** the dashboard in the browser through the ingress, the demo token, the
+> production certificate as the first certificate, `scripts/azure-demo-traffic.ps1` and smoke checks 18
+> and 19 ([ADR 0018](adr/0018-azure-dashboard-access.md)). They were added after the first real apply.
 
 This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
-Argo CD, the first image promotion, a station and a card, TLS, and the smoke test. The reference
+Argo CD, the first image promotion, a station and a card, TLS, the smoke test, and showing the
+dashboard with live demo traffic. The reference
 material it builds on is [deploy/terraform/README.md](../deploy/terraform/README.md) (resources,
 variables, outputs, destroy), [ADR 0015](adr/0015-azure-target.md) (Azure services, chart values,
 secrets) and [ADR 0016](adr/0016-gitops-argocd.md) (Argo CD, promotion, ACME).
@@ -24,8 +29,9 @@ GitHub Actions (push to main) --OIDC--> ACR  <--AcrPull-- AKS kubelet
       git main  <--polls--  Argo CD (AKS, namespace argocd)
                               -> cert-manager -> ClusterIssuer letsencrypt -> chart chargeflow
 Internet --443/80--> web application routing NGINX (AKS) --> /ocpp /api /ocpi /admin
+                                                            + / /index.html /app.js /style.css (Exact)
 AKS pods --private endpoints / VNet--> Postgres Flexible, Managed Redis, Event Hubs (Kafka)
-AKS pods --workload identity + CSI--> Key Vault (5 secrets) -> Secret chargeflow-backends
+AKS pods --workload identity + CSI--> Key Vault (6 secrets) -> Secret chargeflow-backends
 ```
 
 The diagram with every component is in [architecture.md](architecture.md#deployment-on-azure).
@@ -41,13 +47,21 @@ The diagram with every component is in [architecture.md](architecture.md#deploym
 | Terraform **1.17.x** (validated with 1.17.2; `required_version = "~> 1.17"`) | Both roots; the provider lock files pin azurerm 4.81.0, random 3.9.1, time 0.14.2, helm 3.3.0, kubernetes 3.6.0 |
 | PowerShell **7.4 or later** (a currently supported release; 7.4 is .NET 8) | the scripts (`#Requires -Version 7.4`): `azure-smoke.ps1` reads the WebSocket handshake status with .NET APIs that do not exist before .NET 7, so 7.2 (.NET 6) cannot run it |
 | kubectl | diagnostics (Docker Desktop ships one; `az aks install-cli` also works) |
-| Docker | `scripts/azure-smoke.ps1` runs k6 in a container |
+| Docker | `scripts/azure-smoke.ps1` runs k6 in a container; `scripts/azure-demo-traffic.ps1` builds the station simulator image and runs it locally (step 11) |
 | Admin rights on the GitHub repository | repository variables, OIDC subject check, branch protection decision |
 | Quota: **4 vCPUs of the DSv5 family** in the region (two `Standard_D2s_v5` nodes), plus room for one more node during a node image upgrade (`max_surge = 1`) | AKS creation fails with a quota error otherwise; see the check below |
 
 Region: the default `location` is `westeurope`. Every check below assumes that; set `location` in
 `deploy/terraform/terraform.tfvars` (git-ignored, copy from `terraform.tfvars.example`) before the
 first apply if you choose another one. It cannot be changed later without recreating everything.
+
+Demo configuration: `deploy/terraform/demo.tfvars.example` holds the values the first real apply needed on
+an Azure for Students subscription (`location = "polandcentral"`, `node_vm_size = "Standard_B2s_v2"`, the
+`github_oidc_subject` placeholder; see [Results](#results-of-the-first-real-apply) for why), and
+`deploy/terraform/addons/demo.tfvars.example` sets `acme_server = "production"` (step 9). Copy each to
+`terraform.tfvars` in the same directory (git-ignored) and fill in the placeholders. With
+`polandcentral` replace `westeurope` in the checks below, and look for the B-series v2 (`Bsv2`) family
+instead of `DSv5` in the quota list (two nodes plus one surge node: 6 vCPUs).
 
 Checks before spending anything (run them yourself):
 
@@ -159,16 +173,20 @@ gh variable set ACR_LOGIN_SERVER --body (terraform -chdir=deploy/terraform outpu
 Setting them does not deploy anything yet; the next push to `main` does (step 7). Until
 `AZURE_CLIENT_ID` is set the ACR steps and the `promote` job are skipped.
 
-## 4. The two operator secrets (before the addons apply)
+## 4. The operator secrets (before the addons apply)
 
-The chart mounts five Key Vault secrets; Terraform wrote three. The token hashes are yours to create
-(they never pass through Terraform, so they are not in any state). **Until both exist every
+The chart mounts six Key Vault secrets; Terraform wrote three. The three token hashes are yours to create
+(they never pass through Terraform, so they are not in any state). **Until all three exist every
 ChargeFlow pod hangs in `ContainerCreating` (`FailedMount`)**, so create them now.
 
 - `api-token-sha256`: the operator token (roles `admin,read`) for `/api/**` (api-dashboard) and
   `/admin/**` (session-service), sent as `Authorization: Bearer <token>`.
 - `ocpi-token-sha256`: the OCPI partner token (role `read`) for `/ocpi/**`, sent as
   `Authorization: Token <base64 of the token>`.
+- `demo-token-sha256`: the read-only demo token (role `read`) for the dashboard in the browser
+  ([ADR 0018](adr/0018-azure-dashboard-access.md)). Only api-dashboard knows it; `/admin` and `/ocpi`
+  answer it with 401. It is the token you type into the page while other people watch, so it must not
+  be the operator token. It is still a long random token: generate it like the others.
 
 Generate each token in the shell without echoing it (the history records the commands, not the
 values), put it in your password manager, and store only its SHA-256 hex in the vault:
@@ -198,7 +216,10 @@ az keyvault secret set --vault-name $kv --name api-token-sha256 --value (Get-Sha
 $ocpiToken = Read-Secret 'OCPI partner token (from the password manager)'
 az keyvault secret set --vault-name $kv --name ocpi-token-sha256 --value (Get-Sha256Hex $ocpiToken) --output none
 
-az keyvault secret list --vault-name $kv --query '[].name' -o tsv   # five names
+$demoToken = Read-Secret 'demo token, read-only (from the password manager)'
+az keyvault secret set --vault-name $kv --name demo-token-sha256 --value (Get-Sha256Hex $demoToken) --output none
+
+az keyvault secret list --vault-name $kv --query '[].name' -o tsv   # six names
 ```
 
 Alternative: `$apiToken = New-ChargeFlowToken` (256 bits from the OS random generator) and hand it to the
@@ -207,8 +228,8 @@ password manager with `Set-Clipboard -Value $apiToken`. Be aware that on Windows
 the entry there; overwriting the clipboard does not remove it. Prefer the prompt above if that is on.
 
 Only the hash appears on the `az` command line; a SHA-256 of a 256-bit random token reveals nothing.
-Keep `$apiToken` and `$ocpiToken` in this session for steps 8 to 11, or read them again later with
-`Read-Secret`.
+Keep `$apiToken`, `$ocpiToken` and `$demoToken` in this session for steps 8 to 11, or read them again
+later with `Read-Secret`.
 
 Rotation (later): set a new hash, then `kubectl -n chargeflow rollout restart deployment` (environment
 variables are read at container start; the CSI driver refreshes the synced Secret every 2 minutes).
@@ -247,8 +268,12 @@ terraform -chdir=deploy/terraform/addons apply tfplan
 terraform -chdir=deploy/terraform/addons output -raw ingress_host     # <dns_label>.westeurope.cloudapp.azure.com
 ```
 
-`acme_server` stays `staging` (default) for now. The apply installs Argo CD 3.6.3 (chart 10.20.2) and the
-root Application, and sets the DNS label on the ingress IP. Argo CD then syncs, in waves:
+For a demo, set `acme_server = "production"` before this apply (`deploy/terraform/addons/demo.tfvars.example`
+copied to `deploy/terraform/addons/terraform.tfvars`, or add `-var 'acme_server=production'` to the plan),
+so the first certificate is already trusted. Without it `acme_server` is `staging` (the variable default);
+staging is also the fallback when production issuance fails (step 9). Do not leave a placeholder for
+`acme_email` in `terraform.tfvars`: a value there takes precedence over `TF_VAR_acme_email`. The apply installs Argo CD
+3.6.3 (chart 10.20.2) and the root Application, and sets the DNS label on the ingress IP. Argo CD then syncs, in waves:
 cert-manager v1.21.3 (-2), the ClusterIssuer `letsencrypt` (-1), and the chart `chargeflow` (0).
 
 Argo CD UI (not public):
@@ -321,7 +346,31 @@ Use a station id the gateway accepts (`CF-` and three or more digits). For the s
 `CF-001`: it has a location row from the dev seed (`ocpi.station_location`), so its CDRs also appear in
 OCPI. A station without a location row is never published through OCPI.
 
-## 9. Let's Encrypt: staging, then production
+The demo traffic script (step 11) registers a new secret for each of its stations `CF-001`..`CF-00N`,
+which replaces `$stationSecret`. Run the smoke test (step 10) first; to run it again later, stop the
+traffic script and issue a new secret with the PUT above.
+
+## 9. Let's Encrypt: production for demos, staging as the fallback
+
+With `acme_server = "production"` from step 6 (the demo configuration) the first certificate is trusted:
+
+```powershell
+kubectl -n chargeflow get certificate                        # chargeflow-tls READY True
+kubectl get challenges -A                                    # empty once issued
+curl.exe -sI "https://$h/api/stations"                       # without -k: trusted, HTTP 401
+```
+
+If the certificate does not become ready, `kubectl -n chargeflow describe certificate chargeflow-tls` and
+`kubectl -n chargeflow describe order` show why. A Let's Encrypt rate limit (the error says `rateLimited`
+or "too many certificates") cannot be waited out during a demo: switch to staging with
+`terraform -chdir=deploy/terraform/addons apply -var 'state_storage_account_name=<account>' -var 'acme_server=staging'`,
+wait until the issuer shows the staging URL (step 1 of the switch below, with the staging URL), then
+`kubectl -n chargeflow delete secret chargeflow-tls`. With staging the browser shows a certificate warning,
+every command below needs `-SkipCertificateCheck` (`-k` for curl), and the demo traffic of step 11 does
+not connect. Unverified: whether `*.cloudapp.azure.com` host names run into Let's Encrypt's per-domain
+limits across repeated deployments (the host name changes with every deployment); record what you see.
+
+With `acme_server = "staging"` (the default without the demo configuration):
 
 ```powershell
 kubectl -n chargeflow get certificate                        # chargeflow-tls READY True (staging)
@@ -379,19 +428,65 @@ pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -DryRun      # what it w
 $s = Read-Host -AsSecureString 'station secret'      # or ConvertTo-SecureString $stationSecret -AsPlainText -Force
 $t = Read-Host -AsSecureString 'operator token'
 $o = Read-Host -AsSecureString 'OCPI token'
-pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -StationSecret $s -ApiToken $t -OcpiToken $o
+$d = Read-Host -AsSecureString 'demo token'
+pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -StationSecret $s -ApiToken $t -OcpiToken $o -DemoToken $d
 ```
 
 (Add `-SkipCertificateCheck` while the certificate is from staging. Instead of the SecureString
-parameters the script also reads `CHARGEFLOW_STATION_SECRET`, `CHARGEFLOW_API_TOKEN` and
-`CHARGEFLOW_OCPI_TOKEN`.) It asserts, with one exit code each: actuator not reachable through the ingress
+parameters the script also reads `CHARGEFLOW_STATION_SECRET`, `CHARGEFLOW_API_TOKEN`,
+`CHARGEFLOW_OCPI_TOKEN` and `CHARGEFLOW_DEMO_TOKEN`. `-DemoToken` is optional: without it check 19 prints
+one SKIP line.) It asserts, with one exit code each: actuator not reachable through the ingress
 (15), unauthenticated `/api/stations` is 401 (16), the OCPP handshake without or with a wrong Basic
-secret is 401 (17), baselines (10), one k6 session of `CF-001` on `CARD-001` over `wss://` (11), `/api/cdrs`
-`totalItems` +1 (12), OCPI `X-Total-Count` +1 (13), no `/api/anomalies` finding for that session (14).
+secret is 401 (17), the dashboard files `/`, `/index.html`, `/app.js` and `/style.css` are 200 without a
+token and `/` is the dashboard page (18), the demo token gets 200 on `/api/stations` and 401 on
+`PUT /admin/stations/CF-001/credential` (19), baselines (10), one k6 session of `CF-001` on `CARD-001`
+over `wss://` (11), `/api/cdrs` `totalItems` +1 (12), OCPI `X-Total-Count` +1 (13), no `/api/anomalies` finding for that session (14).
 The script header documents every option. **If 11 to 13 fail, Event Hubs compatibility is the first
 suspect** (see the checks below and the fallback in ADR 0015).
 
 The smoke adds one real session and CDR (and spends on `CARD-001` if it has a limit).
+
+## 11. Show it: the dashboard with live demo traffic
+
+Needs a trusted (production) certificate: step 9.
+
+1. Open `https://<ingress_host>/` in a browser (`$h` from step 8). The page loads without a token and
+   shows a token form.
+2. Enter the **demo token** (`$demoToken`, from the password manager). The page keeps it in the tab's
+   `sessionStorage` until the tab closes or you press "Sign out", and sends it as a Bearer header on
+   every API call. A rejected token is cleared and the form comes back with "That token was not
+   accepted". Do not type the operator token into the page while other people watch: it can call `/admin`.
+3. Start simulated stations so the page has something to show:
+
+   ```powershell
+   pwsh scripts/azure-demo-traffic.ps1 -Host $h -Stations 3 -DryRun     # the plan, secrets masked, runs nothing
+
+   $t = Read-Host -AsSecureString 'operator token'      # or set CHARGEFLOW_API_TOKEN
+   pwsh scripts/azure-demo-traffic.ps1 -Host $h -Stations 3 -OperatorToken $t
+   ```
+
+   It builds the station simulator image locally (`docker/service.Dockerfile`, `MODULE=station-simulator`;
+   the first build runs Maven inside Docker and can take several minutes), registers a credential for
+   each station `CF-001`..`CF-00N` (`-Stations` 1 to 10, default 3) through
+   `PUT /admin/stations/<id>/credential` with the operator token, and starts one container per station
+   (`chargeflow-demo-CF-00N`, dev profile, the fast demo scenario) against `wss://<host>/ocpp`. The
+   stations show as online once their containers have connected, and sessions follow continuously. It
+   runs until Ctrl+C, then removes the containers; `pwsh scripts/azure-demo-traffic.ps1 -Stop` removes
+   leftovers of an interrupted run.
+
+Things to know:
+
+- **Each run rotates the secrets** of the stations it uses: a secret registered earlier for `CF-001`
+  (step 8, the smoke test) stops working.
+- **Staging certificate:** the script warns that the certificate is not trusted. `-SkipCertificateCheck`
+  only affects the credential PUT; the simulated stations run in containers and cannot connect to a
+  staging certificate.
+- The operator token is used only by the script on your machine. Station secrets stay in memory and
+  reach the containers through an environment variable; nothing is printed or written to a file.
+- The demo token works only on api-dashboard and is read-only; the dashboard page itself is public to
+  anyone with the URL, and the token is the only gate to the data ([ADR 0018](adr/0018-azure-dashboard-access.md)).
+- Exit codes of the script: 2 invalid input, 4 Docker not usable, 5 image build failed, 6 credential
+  registration failed, 7 container start failed (`-SelfTest` exits 3 on a failure).
 
 ## First-apply checks
 
@@ -498,9 +593,17 @@ out of Key Vault or the Secret onto your machine.)
   whether the CSI driver and workload identity still work with it `false` (least privilege); if they do,
   that is a follow-up chart change.
 - [ ] **Key Vault mount**: no `FailedMount` events (`kubectl -n chargeflow get events --field-selector reason=FailedMount`),
-  and `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` lists five keys (do not
+  and `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` lists six keys (do not
   print the values).
-- [ ] **TLS**: staging issued, then production issued; record both times.
+- [ ] **TLS**: record the time to the first certificate and whether it came from production (demo
+  configuration) or staging; with production, record any rate-limit error (repeated deployments on
+  `cloudapp.azure.com`).
+- [ ] **Dashboard in the browser** ([ADR 0018](adr/0018-azure-dashboard-access.md)): smoke checks 18 and 19
+  pass; `https://<ingress_host>/` loads without a certificate warning, shows the token form, accepts the
+  demo token, and "Sign out" brings the form back; the browser's developer console shows no
+  Content-Security-Policy violation.
+- [ ] **Demo traffic**: `azure-demo-traffic.ps1` starts its containers, the stations show as online on
+  the dashboard and sessions and CDRs appear; Ctrl+C removes the containers.
 - [ ] **Event Hubs metrics** after the smoke: `IncomingMessages` and `OutgoingMessages` above zero,
   `ThrottledRequests`, `ServerErrors` and `UserErrors` zero (portal, Event Hubs namespace, Metrics).
 
@@ -508,7 +611,7 @@ out of Key Vault or the Secret onto your machine.)
 
 | Symptom | Look at |
 |---|---|
-| Pod `ContainerCreating` for minutes | `kubectl -n chargeflow describe pod <pod>`: `FailedMount` from the CSI driver means a missing operator secret (step 4), a wrong vault name, or the workload identity (client id annotation on ServiceAccount `chargeflow`, federation subject `system:serviceaccount:chargeflow:chargeflow`, `Key Vault Secrets User`) |
+| Pod `ContainerCreating` for minutes | `kubectl -n chargeflow describe pod <pod>`: `FailedMount` from the CSI driver means a missing operator secret (step 4: `api-token-sha256`, `ocpi-token-sha256` or `demo-token-sha256`; `az keyvault secret list` must show six names), a wrong vault name, or the workload identity (client id annotation on ServiceAccount `chargeflow`, federation subject `system:serviceaccount:chargeflow:chargeflow`, `Key Vault Secrets User`) |
 | `CreateContainerConfigError` for a few seconds | normal on the first rollout: the Secret `chargeflow-backends` appears with the first CSI mount |
 | `ImagePullBackOff` | tag `bootstrap` before the first promotion (step 7); later: the tag in `image-tag.yaml` is missing in ACR, or the kubelet lost `AcrPull` |
 | `CrashLoopBackOff` | `kubectl -n chargeflow logs <pod> --previous`: database (`permission denied`, `too many clients`), Kafka (SASL, `UnsupportedVersion`), Redis (TLS, auth) |
@@ -517,6 +620,12 @@ out of Key Vault or the Secret onto your machine.)
 | Certificate not ready | `kubectl -n chargeflow describe certificate chargeflow-tls`, `kubectl get challenges -A`, `kubectl -n cert-manager logs deploy/cert-manager` |
 | Station rejected | gateway log (`kubectl -n chargeflow logs deploy/ocpp-gateway`): 401 = missing/wrong Basic credentials or no secret for that id; 404 = id does not match `CF-[0-9]{3,}` |
 | Events not processed | consumer logs; Event Hubs namespace metrics (throttling, errors, connections) |
+| `https://<host>/` is 404 (smoke check 18) | the ingress lacks the dashboard routes: `kubectl -n chargeflow get ingress chargeflow -o yaml` must list `/`, `/index.html`, `/app.js`, `/style.css` as `Exact` to api-dashboard; Argo CD may not have synced the chart version that has them |
+| `https://<host>/` is 401 (smoke check 18) | api-dashboard does not have the open paths: `kubectl -n chargeflow exec deploy/api-dashboard -- printenv AUTH_OPEN_PATHS` must print `/actuator/**,/,/index.html,/app.js,/style.css` |
+| The page keeps saying "That token was not accepted" | wrong token, or the vault hash does not match it: `(Get-Sha256Hex $demoToken) -eq (az keyvault secret show --vault-name $kv -n demo-token-sha256 --query value -o tsv)` must print `True` (functions from step 4); after a changed hash, `kubectl -n chargeflow rollout restart deployment api-dashboard` |
+| Demo token gets 200 on `/admin/...` or 403 instead of 401 (smoke check 19) | session-service must not know the demo token: its environment must have no `AUTH_TOKENS_1_*` (`values-azure.yaml`) |
+| Browser certificate warning | staging certificate (step 9: `Get-ServedIssuer $h`); switch to production |
+| Demo stations do not show as online | `docker logs chargeflow-demo-CF-001` while the script runs (the containers are removed when they stop): a TLS/PKIX error means an untrusted (staging) certificate; 401 in the handshake means the secret was rotated after the container started (another run, the smoke test's PUT): stop and start the script again; gateway log as in "Station rejected" |
 
 Logs of everything at once: `kubectl -n chargeflow logs -l app.kubernetes.io/part-of=chargeflow --all-containers --tail=100`.
 
@@ -605,3 +714,7 @@ To be filled in by the person who runs it. Leave nothing invented here: what is 
 | `azure-smoke.ps1` exit code and output summary | PASS, all 11 checks: actuator 404 (x2), unauthenticated `/api/stations` 401, WebSocket without or with a wrong secret 401, k6 session on `CF-001`/`CARD-001` (11 of 11 k6 checks, p95 RTT 1.01 s), `/api/cdrs` 0 to 1, OCPI `X-Total-Count` 0 to 1, no anomaly for the session |
 | What needed a fix (with commit) | `7a0742b`: the `github_oidc_subject` variable (immutable subject format). Not code fixes: the student subscription forced `location = polandcentral` and `node_vm_size = Standard_B2s_v2` (see below); the runbook's `Get-Sha256Hex` needed PowerShell 7 and was made portable |
 | Anything else that differed from this runbook | The student subscription has 0 vCPU quota for every DSv5 family and the older D and B families are restricted for it in all five allowed regions (`NotAvailableForSubscription`), so `Standard_D2s_v5` could not be used. The only unrestricted family with quota was `Bsv2` (limit 10, regional cap 6 vCPUs): two `Standard_B2s_v2` nodes (2 vCPU, 8 GiB, burstable) ran the whole stack, with room for one surge node. `terraform.tfvars` for this run: `location`, `node_vm_size`, `github_oidc_subject`. The `~/.kube/config` on the operator's machine was malformed (`az aks get-credentials` refused to merge), so a separate `--file` kubeconfig was used. The Let's Encrypt production switch was not part of this run. **The dashboard UI cannot be opened on this deployment**: the ingress routes only `/api`, `/ocpi`, `/admin` and `/ocpp` (so `/` is a 404), and api-dashboard requires the bearer token for every path including its static files (401 through a port-forward too), which a browser cannot send on a page load. The data is reachable through `/api` with the token. **Teardown:** the addons destroy took 13 s; the foundation destroy hit the rolling-upgrade block described under Teardown (AKS delete 37+ minutes, then `Failed`, until `az vmss rolling-upgrade cancel` and `az aks delete`), after which the remaining 50 resources were destroyed and the subscription held only the state storage account and the soft-deleted Key Vault |
+
+Since this run, the dashboard is routed and has a token form and a read-only demo token
+([ADR 0018](adr/0018-azure-dashboard-access.md), steps 4, 9 and 11). That is not tested on Azure yet;
+the next real deployment records it here.

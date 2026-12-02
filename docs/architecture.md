@@ -404,7 +404,7 @@ flowchart TB
     subgraph azure["Azure subscription, one region"]
         subgraph rg["resource group chargeflow-rg, VNet 10.40.0.0/16"]
             ACR[("ACR Basic")]
-            KV[("Key Vault, RBAC<br/>db-password, redis-key, kafka-jaas,<br/>api-token-sha256, ocpi-token-sha256")]
+            KV[("Key Vault, RBAC<br/>db-password, redis-key, kafka-jaas,<br/>api-token-sha256, ocpi-token-sha256,<br/>demo-token-sha256")]
             subgraph aks["AKS Free tier, 2 x D2s_v5, subnet aks, Azure CNI overlay + Cilium"]
                 NGINX["web application routing NGINX<br/>public LB, &lt;label&gt;.&lt;region&gt;.cloudapp.azure.com"]
                 subgraph nsargo["ns argocd"]
@@ -439,7 +439,7 @@ flowchart TB
     EMSP --> NGINX
     LE --> NGINX
     NGINX -- "/ocpp" --> GWA
-    NGINX -- "/api" --> APIA
+    NGINX -- "/api; / /index.html /app.js /style.css (Exact)" --> APIA
     NGINX -- "/ocpi" --> OCPIA
     NGINX -- "/admin" --> SESA
     CM -- "certificate chargeflow-tls" --> NGINX
@@ -450,20 +450,24 @@ flowchart TB
 ```
 
 - **Public surface:** one host, two Ingress objects: `/ocpp` (WebSocket, 3600 s proxy timeouts) and
-  `/api`, `/ocpi`, `/admin` (Swagger UI is not routed: use `kubectl port-forward svc/api-dashboard`). No catch-all, so
+  `/api`, `/ocpi`, `/admin`, plus the dashboard files `/`, `/index.html`, `/app.js`, `/style.css` as
+  `Exact` routes to api-dashboard, open without a token; the page asks for one
+  ([ADR 0018](adr/0018-azure-dashboard-access.md)). Swagger UI is not routed: use
+  `kubectl port-forward svc/api-dashboard`. No catch-all (`/` is `Exact` only), so
   `/actuator`, Grafana and Argo CD are not reachable from outside. Port 80 is open for HTTP-01.
 - **Private data plane:** Postgres is VNet-integrated, Managed Redis and Event Hubs have private
   endpoints; none has a public endpoint (`scripts/terraform-policy-check.ps1` enforces it). The API
   server and Key Vault keep public endpoints with Entra RBAC (and an optional IP allow-list for the API
   server).
-- **Secrets:** Terraform writes `db-password`, `redis-key` and `kafka-jaas`; the operator writes the two
-  token hashes. The CSI driver syncs all five into `chargeflow-backends` using the workload identity
+- **Secrets:** Terraform writes `db-password`, `redis-key` and `kafka-jaas`; the operator writes the three
+  token hashes (operator, OCPI partner, read-only demo). The CSI driver syncs all six into `chargeflow-backends` using the workload identity
   federated to `chargeflow/chargeflow`. No secret is in git, values files or Terraform outputs (the
   Terraform state does contain the generated values and lives in an Entra-only storage account).
 - **Delivery:** a push to `main` builds and scans each image, pushes it to GHCR and (with OIDC, no
   stored secret) to ACR, and the `promote` job commits the SHA to `deploy/azure/image-tag.yaml`; Argo CD
   syncs it. CI holds no cluster credentials; rollback is a `git revert`.
-- **Not on Azure:** the station simulator (real stations connect), the observability stack of kind and
+- **Not on Azure:** the station simulator (real stations connect; for demos
+  `scripts/azure-demo-traffic.ps1` runs simulators in local Docker against the public `/ocpp`), the observability stack of kind and
   the in-cluster Kafka, Postgres and Redis (replaced by the managed services; the in-cluster Kafka is the
   documented fallback if Event Hubs fails the smoke test).
 
@@ -502,7 +506,9 @@ them, over a rolling 28 days.
   until the first apply ([azure.md](azure.md), First-apply checks).
 - Authentication is static tokens and per-station secrets (ADR 0010): no per-user identity or audit
   trail, rotation needs a new hash and a restart, no OCPP security profiles 2/3. Grafana on kind is
-  anonymous read-only on 127.0.0.1. The browser dashboard sends no token, so it is not exposed on Azure.
+  anonymous read-only on 127.0.0.1. On Azure the dashboard page is public and asks for a token, which
+  it keeps in page JavaScript (`sessionStorage`), so cross-site scripting would expose it; the mitigations
+  are `textContent`-only rendering and a `default-src 'self'` CSP ([ADR 0018](adr/0018-azure-dashboard-access.md)).
 - **Spend limits are soft** (ADR 0011): checked after billing priced a finished session, a running session
   is never stopped, a fleet can overshoot by one session per card charging at the time, and the Redis card
   set can lag a commit until the next hourly reconcile.

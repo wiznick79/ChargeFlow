@@ -59,7 +59,9 @@ All new values are off by default, and the default render is byte-identical to t
   `/actuator/**` open and springdoc declares no bearer scheme, so a browser would only get 401. Use
   `kubectl port-forward svc/api-dashboard` for Swagger UI.
   api-dashboard's static dashboard page is not exposed: behind the token auth it would not work (its
-  `fetch` calls send no token); use `kubectl port-forward` for it.
+  `fetch` calls send no token); use `kubectl port-forward` for it. Superseded by
+  [ADR 0018](0018-azure-dashboard-access.md): the four dashboard files are now `Exact` routes and the
+  page asks for a token.
   Only `chargeflow` carries `cert-manager.io/cluster-issuer: letsencrypt`, so exactly one Certificate
   owns the shared Secret.
 - **Key Vault sync:** with `secrets.keyVault.enabled` the chart renders a `SecretProviderClass`
@@ -87,6 +89,7 @@ Key Vault secrets (written by Terraform / the operator)
 | `kafka-jaas` | `org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="<Event Hubs connection string>";` | `SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG` | ocpp-gateway, session, billing, anomaly |
 | `api-token-sha256` | SHA-256 hex of the operator token (roles `admin,read`) | `AUTH_TOKENS_0_SHA256` | session, api-dashboard |
 | `ocpi-token-sha256` | SHA-256 hex of the OCPI partner token (role `read`) | `AUTH_TOKENS_0_SHA256` | ocpi |
+| `demo-token-sha256` | SHA-256 hex of the read-only demo token (role `read`; added by [ADR 0018](0018-azure-dashboard-access.md)) | `AUTH_TOKENS_1_SHA256` | api-dashboard |
 
 `DB_PASSWORD` only works because the dev profile does not pin the password: the five database
 services' `application-dev.yml` read `spring.datasource.password: ${DB_PASSWORD:chargeflow}` (a literal
@@ -285,9 +288,9 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   change, not a code change.
 - Every pod mounts a service-account token and the CSI volume when Key Vault is on; with it off, pods
   keep `automountServiceAccountToken: false`.
-- The five Key Vault secrets carry exactly the names above: Terraform writes `db-password`, `redis-key`
-  and `kafka-jaas`; the operator writes `api-token-sha256` and `ocpi-token-sha256` after the first apply,
-  and until then every pod hangs in `ContainerCreating`. The Postgres admin login is `chargeflow`
+- The Key Vault secrets carry exactly the names above (six since ADR 0018): Terraform writes `db-password`,
+  `redis-key` and `kafka-jaas`; the operator writes `api-token-sha256`, `ocpi-token-sha256` and
+  `demo-token-sha256` after the first apply, and until then every pod hangs in `ContainerCreating`. The Postgres admin login is `chargeflow`
   (`db.user`).
 - No data service is reachable from the internet, so diagnostics against Postgres, Redis or Event Hubs
   run from inside the cluster. Task 11 checks from a pod: `nslookup` of the three host names (private

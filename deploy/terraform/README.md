@@ -2,7 +2,7 @@
 
 Terraform for ChargeFlow on Azure (plan Phase 3, ADR 0015). This root creates the foundation (Task 8:
 network, AKS, ACR, Key Vault, the two federated identities) and the data services (Task 9, `data.tf`:
-PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the five Key Vault secrets).
+PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the six Key Vault secrets).
 Argo CD lives in a separate root, [`addons/`](#addons-root-argo-cd) (Task 10, ADR 0016), applied after
 this one; Argo CD then syncs cert-manager, the ClusterIssuer and the chart from `deploy/argocd`.
 The end-to-end runbook is [`docs/azure.md`](../../docs/azure.md).
@@ -57,7 +57,7 @@ pools have to grow.
 
 ### Key Vault secrets
 
-The chart's `SecretProviderClass` reads five secrets (`deploy/helm/chargeflow/values.yaml`,
+The chart's `SecretProviderClass` reads six secrets (`deploy/helm/chargeflow/values.yaml`,
 `secrets.keyVault.objects`). Terraform writes three of them, each from the module that owns the value:
 
 | Secret | Written by | Content |
@@ -67,10 +67,11 @@ The chart's `SecretProviderClass` reads five secrets (`deploy/helm/chargeflow/va
 | `kafka-jaas` | `modules/eventhubs` | `org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="<listen-send connection string>";` |
 | `api-token-sha256` | **operator** | SHA-256 hex of the operator API token (roles `admin,read`) |
 | `ocpi-token-sha256` | **operator** | SHA-256 hex of the OCPI partner token (role `read`) |
+| `demo-token-sha256` | **operator** | SHA-256 hex of the read-only demo token (role `read`, api-dashboard only; ADR 0018) |
 
 ### Operator secrets
 
-The two token hashes are deliberately **not** Terraform resources: they would have to enter as
+The three token hashes are deliberately **not** Terraform resources: they would have to enter as
 variables and would then sit in the plan and the state. The operator generates each token, keeps the
 token itself outside Azure (it is what clients send), and stores only its SHA-256 hex in the vault after
 the first apply (documented here, run by the operator; Task 11 runbook):
@@ -78,9 +79,11 @@ the first apply (documented here, run by the operator; Task 11 runbook):
 ```powershell
 az keyvault secret set --vault-name <key_vault_name> --name api-token-sha256  --value <sha256-hex-of-operator-token>
 az keyvault secret set --vault-name <key_vault_name> --name ocpi-token-sha256 --value <sha256-hex-of-ocpi-partner-token>
+az keyvault secret set --vault-name <key_vault_name> --name demo-token-sha256 --value <sha256-hex-of-demo-token>
 ```
 
-Until both exist, every pod that mounts the CSI volume hangs in `ContainerCreating` (`FailedMount`:
+(The runbook, step 4, does this with hidden prompts so no token is typed on a command line.) Until all
+three exist, every pod that mounts the CSI volume hangs in `ContainerCreating` (`FailedMount`:
 secret not found), so set them before Argo CD syncs the chart. The caller needs `Key Vault Secrets
 Officer` on the vault (granted to whoever ran Terraform).
 
@@ -118,6 +121,13 @@ running cost of an idle demo is driven by the two AKS nodes, the Postgres comput
 SKU and the Event Hubs throughput units; storage and private endpoints are small in comparison.
 
 `terraform.tfvars.example` lists them; a real `terraform.tfvars` is git-ignored.
+
+Two demo examples hold the configuration of an on-demand demo deployment (copy each to `terraform.tfvars`
+in its directory): `demo.tfvars.example` here (`location = "polandcentral"`,
+`node_vm_size = "Standard_B2s_v2"`, purge protection off, the `github_oidc_subject` placeholder, and a
+comment on the Azure for Students region policy and quota seen in the first real apply) and
+`addons/demo.tfvars.example` (`acme_server = "production"`, so the first certificate is trusted;
+[ADR 0018](../../docs/adr/0018-azure-dashboard-access.md)).
 
 ## Outputs
 
@@ -166,7 +176,7 @@ terraform -chdir=deploy/terraform init `
 
 The state contains the generated Postgres password, the Managed Redis access keys and the Event Hubs
 connection strings (sensitive attributes of their resources and of the Key Vault secrets; plan decision
-4), which is why the account is private to Entra principals with a data-plane role. The two token
+4), which is why the account is private to Entra principals with a data-plane role. The three token
 hashes never enter it (see Operator secrets).
 
 ## Order of operations
@@ -182,9 +192,9 @@ hashes never enter it (see Operator secrets).
    with its event hubs, then their private endpoints; the Key Vault secrets last, after
    `time_sleep.key_vault_rbac`. Managed Redis alone can take up to ~45 minutes (the provider's create
    timeout).
-4. Set the two operator secrets (`api-token-sha256`, `ocpi-token-sha256`, see Operator secrets)
-   **before** step 5: Argo CD syncs the chart right after the addons apply, and its pods hang in
-   `ContainerCreating` until both secrets exist.
+4. Set the three operator secrets (`api-token-sha256`, `ocpi-token-sha256`, `demo-token-sha256`, see
+   Operator secrets) **before** step 5: Argo CD syncs the chart right after the addons apply, and its
+   pods hang in `ContainerCreating` until all three exist.
 5. `addons` root: `terraform init` with the same flags but `key=chargeflow-addons.tfstate`, then
    `terraform apply` in `deploy/terraform/addons` (see [Addons root](#addons-root-argo-cd)).
 6. GitHub repository **variables** (Settings > Secrets and variables > Actions > Variables; not
@@ -251,7 +261,7 @@ cluster's client certificate and key and lives in the same private state account
 | `state_storage_account_name` | (required) | the account printed by `scripts/azure-bootstrap.ps1` |
 | `state_container_name`, `foundation_state_key` | `tfstate`, `chargeflow.tfstate` | where this root's state is |
 | `acme_email` | (required) | Let's Encrypt contact; personal, so only in the git-ignored `terraform.tfvars` or `TF_VAR_acme_email` |
-| `acme_server` | `staging` | `production` only after staging issued a certificate (ADR 0016: rate limits; then delete Secret `chargeflow/chargeflow-tls` to reissue); wait until the ClusterIssuer points at production before the certificate is requested (ordering in [docs/azure.md](../../docs/azure.md), the ACME switch) |
+| `acme_server` | `staging` | `production` only after staging issued a certificate (ADR 0016: rate limits; then delete Secret `chargeflow/chargeflow-tls` to reissue); wait until the ClusterIssuer points at production before the certificate is requested (ordering in [docs/azure.md](../../docs/azure.md), the ACME switch). Demo deployments set `production` from the first apply (`addons/demo.tfvars.example`, ADR 0018), with staging as the fallback |
 | `dns_label` | `null` = `chargeflow-<name_suffix>` | public host `<dns_label>.<location>.cloudapp.azure.com` |
 | `argocd_chart_version`, `argocd_apps_chart_version` | `10.20.2`, `2.0.10` | checked 2026-12-01 |
 

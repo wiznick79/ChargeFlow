@@ -40,6 +40,8 @@ demonstration backend: there are no end users, only operators, dashboards and ro
 - A token identifies a client class (`name`), not a person: there is no per-user identity, audit trail
   or fine-grained authorization.
 - The browser dashboard has no login flow; an operator uses it through a client that sends the header.
+  Amended by [ADR 0018](0018-azure-dashboard-access.md): on Azure the four dashboard files are open paths
+  and the page asks for a token (a read-only demo token exists for api-dashboard).
 - Actuator endpoints beyond health are exposed unauthenticated if the service exposes them; the
   exposure list in each service's configuration stays the control for that.
 - OIDC (tokens issued and verified by an identity provider, e.g. Microsoft Entra ID) is the next step

@@ -258,7 +258,7 @@ curl.exe -si -H "Authorization: Token $b64" "https://$h/ocpi/cpo/2.2.1/cdrs?limi
 curl.exe -s -o NUL -w "%{http_code}`n" "https://$h/api/stations"                       # 401
 ```
 
-How the tokens are generated and stored on Azure (Key Vault, only their SHA-256): [docs/azure.md](docs/azure.md#4-the-two-operator-secrets-before-the-addons-apply).
+How the tokens are generated and stored on Azure (Key Vault, only their SHA-256): [docs/azure.md](docs/azure.md#4-the-operator-secrets-before-the-addons-apply).
 
 ## REST API
 
@@ -551,7 +551,8 @@ stations in local Docker against the deployed gateway (needs a trusted certifica
   installs Argo CD.
 - **Chart values**: `deploy/helm/chargeflow/values-azure.yaml` runs the same chart against the managed
   backends, secrets synced from Key Vault into the Secret `chargeflow-backends`, one public HTTPS host
-  (`/ocpp`, `/api`, `/ocpi`, `/admin`; no `/actuator`) with a Let's Encrypt certificate, images from ACR
+  (`/ocpp`, `/api`, `/ocpi`, `/admin`, and the dashboard page at `/` behind an in-page token form,
+  [ADR 0018](docs/adr/0018-azure-dashboard-access.md); no `/actuator`) with a Let's Encrypt certificate, images from ACR
   tagged by `deploy/azure/image-tag.yaml`. Offline check: `./scripts/helm-azure-check.ps1`.
 - **GitOps** ([ADR 0016](docs/adr/0016-gitops-argocd.md)): Argo CD syncs `deploy/argocd` (cert-manager,
   the ClusterIssuer, the chart) from `main`; CI never touches the cluster.
@@ -569,8 +570,9 @@ flowchart LR
 
 `scripts/azure-smoke.ps1 -Host <ingress host> -StationId CF-001 ...` checks a deployment end to end through
 its public host: one real OCPP session over `wss://` with Basic auth, the CDR in `/api/cdrs` and in OCPI,
-no anomaly, and that actuator, unauthenticated API calls and unauthenticated stations are refused
-(`-DryRun` and `-SelfTest` work offline).
+no anomaly, and that actuator, unauthenticated API calls and unauthenticated stations are refused; it
+also checks that the dashboard files load without a token and, with `-DemoToken`, that the demo token is
+read-only (`-DryRun` and `-SelfTest` work offline).
 
 ## Continuous integration
 

@@ -190,7 +190,8 @@ SHA again. A broken chart change is rolled back the same way, by reverting that 
 
 - **Every `terraform apply`** (foundation, data, addons) is a human step; agents and CI run static checks
   only (fmt, init without backend, validate, tflint, checkov, `argocd-check.ps1`, actionlint).
-- Setting the two operator secrets (`api-token-sha256`, `ocpi-token-sha256`) **before** Argo CD syncs the
+- Setting the operator secrets (`api-token-sha256`, `ocpi-token-sha256`, and since ADR 0018
+  `demo-token-sha256`) **before** Argo CD syncs the
   chart (pods hang in `ContainerCreating` until they exist), setting the four GitHub repository variables,
   switching ACME to production, reading and rotating the Argo CD admin password.
 - Until the first promotion, `image-tag.yaml` holds `bootstrap`, which is not an image in ACR: the

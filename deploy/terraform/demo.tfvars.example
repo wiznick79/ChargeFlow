@@ -1,0 +1,26 @@
+# Demo configuration: the values the first real apply needed on an Azure for Students subscription
+# (docs/azure.md, Results of the first real apply). Copy to terraform.tfvars (git-ignored) and fill in the
+# placeholders. Nothing here is secret; the token hashes are never variables (README, "Operator secrets").
+#
+# Azure for Students limits seen on 2026-12-02 (check your own subscription, they can differ):
+# - the policy "Allowed resource deployment regions" permits only polandcentral, germanywestcentral,
+#   switzerlandnorth, norwayeast and francecentral (westeurope is rejected);
+# - 0 vCPU quota for every DSv5 family, and the older D and B families are not available to the
+#   subscription (NotAvailableForSubscription). Bsv2 had quota (regional cap 6 vCPUs): two
+#   Standard_B2s_v2 nodes (2 vCPU, 8 GiB, burstable) ran the whole stack, with room for one surge node.
+
+location     = "polandcentral"
+node_vm_size = "Standard_B2s_v2"
+node_count   = 2
+
+# A throwaway environment that is deployed and destroyed repeatedly: without purge protection the vault
+# can be purged after destroy. Can only be chosen before the first apply (README, Destroy).
+key_vault_purge_protection_enabled = false
+
+# Only when the repository uses GitHub's immutable OIDC subject format (docs/azure.md, section 0):
+# the sub_claim_prefix from `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` plus
+# ":ref:refs/heads/main". Leave it commented out otherwise.
+# github_oidc_subject = "repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main"
+
+# Recommended: your public IP, so the AKS API server is not open to the internet.
+# aks_authorized_ip_ranges = ["<your public IP>/32"]
