@@ -224,12 +224,14 @@ function Get-JsonCount([string] $Body, [string] $Name) {
 }
 
 function Test-RoseByOne($Before, $After) {
-    return ($null -ne $Before) -and ($null -ne $After) -and ([long]$After -eq [long]$Before + 1)
+    $a = 0L; $b = 0L
+    return [long]::TryParse("$After", [ref]$a) -and [long]::TryParse("$Before", [ref]$b) -and ($a -eq $b + 1)
 }
 
 # For the global OCPI count while the in-cluster simulator also produces CDRs.
 function Test-RoseAtLeastOne($Before, $After) {
-    return ($null -ne $Before) -and ($null -ne $After) -and ([long]$After -ge [long]$Before + 1)
+    $a = 0L; $b = 0L
+    return [long]::TryParse("$After", [ref]$a) -and [long]::TryParse("$Before", [ref]$b) -and ($a -ge $b + 1)
 }
 
 # The -DryRun plan line of check 13.
@@ -348,6 +350,8 @@ function Invoke-SelfTest {
     Assert 'at least one: plus four is true' (Test-RoseAtLeastOne 5 9)
     Assert 'at least one: unknown baseline is false' (-not (Test-RoseAtLeastOne $null 6))
     Assert 'at least one: unknown result is false' (-not (Test-RoseAtLeastOne 5 $null))
+    Assert 'by one: non-numeric result is false, not an exception' (-not (Test-RoseByOne 4 'abc'))
+    Assert 'at least one: non-numeric result is false, not an exception' (-not (Test-RoseAtLeastOne 5 ''))
     Assert 'plan line for check 13 is exact by default' ((Get-OcpiPlanLine 'https://h/x' $true $false) -cmatch 'baseline \+ 1;')
     Assert 'plan line for check 13 is relaxed with the simulator' ((Get-OcpiPlanLine 'https://h/x' $true $true) -cmatch 'at least one')
     $idTagParam = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$null).ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'IdTag' }
@@ -704,11 +708,14 @@ if ($k6Ok) {
     }
 
     # ---- 13: OCPI sees it too -----------------------------------------------------------------------
+    $label13 = if ($SimulatorRunning) { 'OCPI X-Total-Count rose by at least one' } else { 'OCPI X-Total-Count rose by one' }
     if ($ocpiAuth -and $null -ne $ocpiBefore) {
         $r = Invoke-SmokeRequest $urls.ocpiCdrs $ocpiAuth
         $total = Get-HeaderValue $r.Headers 'X-Total-Count'
-        $roseOk = if ($SimulatorRunning) { Test-RoseAtLeastOne $ocpiBefore $total } else { Test-RoseByOne $ocpiBefore $total }
-        $label13 = if ($SimulatorRunning) { 'OCPI X-Total-Count rose by at least one' } else { 'OCPI X-Total-Count rose by one' }
+        $roseOk = $false
+        if ($r.Status -eq 200) {
+            $roseOk = if ($SimulatorRunning) { Test-RoseAtLeastOne $ocpiBefore $total } else { Test-RoseByOne $ocpiBefore $total }
+        }
         if ($r.Status -eq 200 -and $roseOk) {
             Add-Result 13 $label13 'PASS' ("$ocpiBefore -> $total" + $(if ($SimulatorRunning) { ' (simulator running: other CDRs may be included)' } else { '' }))
         } else {
@@ -716,7 +723,7 @@ if ($k6Ok) {
             Register-Failure $ExitCodes.OcpiCdrCount
         }
     } else {
-        Add-Result 13 'OCPI X-Total-Count rose by one' 'SKIP' 'no OCPI token or baseline'
+        Add-Result 13 $label13 'SKIP' 'no OCPI token or baseline'
     }
 
     # ---- 14: no anomaly -----------------------------------------------------------------------------
