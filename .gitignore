@@ -20,3 +20,4 @@ target/
 
 # Local project brief (working spec, not published)
 PROJECT_BRIEF.md
+_site/

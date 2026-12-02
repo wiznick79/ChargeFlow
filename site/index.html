@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChargeFlow: an event-driven EV charging backend</title>
+<meta name="description" content="ChargeFlow is an event-driven backend for an EV charging network: OCPP 1.6J, Kafka, PostgreSQL, Redis, OCPI 2.2.1, Kubernetes and Azure. A portfolio project by Nikolaos Perris.">
+<style>
+  :root {
+    --bg:#0e1116; --panel:#161b22; --line:#2a313c; --text:#e6edf3; --muted:#8b98a9;
+    --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --bad:#f85149;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f8fa; --panel:#fff; --line:#d0d7de; --text:#1f2328; --muted:#59636e; --accent:#0969da; }
+  }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  a { color:var(--accent); }
+  code { font-family:var(--mono); font-size:.88em; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 24px; }
+  header.top { border-bottom:1px solid var(--line); position:sticky; top:0; background:color-mix(in srgb,var(--bg) 92%,transparent); backdrop-filter:blur(6px); z-index:5; }
+  header.top .wrap { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; justify-content:space-between; padding-top:10px; padding-bottom:10px; }
+  header.top b { font-size:17px; }
+  nav a { color:var(--muted); text-decoration:none; font-size:14px; margin-right:14px; }
+  nav a:hover { color:var(--text); }
+  .hero { padding:56px 0 28px; }
+  .hero h1 { font-size:clamp(30px,5vw,46px); line-height:1.15; margin:0 0 14px; }
+  .hero p.lead { font-size:19px; color:var(--muted); max-width:760px; margin:0 0 22px; }
+  .btns { display:flex; flex-wrap:wrap; gap:10px; }
+  .btn { display:inline-block; padding:9px 16px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); text-decoration:none; font-size:14px; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn:hover { filter:brightness(1.1); }
+  .notice { border:1px solid var(--warn); border-left-width:4px; border-radius:8px; background:var(--panel); padding:14px 18px; margin:26px 0; }
+  .notice b { color:var(--warn); }
+  .notice p { margin:6px 0 0; }
+  section { padding:34px 0; border-top:1px solid var(--line); }
+  h2 { font-size:26px; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:760px; }
+  .grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  .box h3 { margin:0 0 6px; font-size:16px; }
+  .box p { margin:6px 0; color:var(--muted); font-size:15px; }
+  .box ul { margin:6px 0; padding-left:18px; color:var(--muted); font-size:15px; }
+  .stats { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin:0 0 22px; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { color:var(--muted); font-size:13px; }
+  figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  figure img { display:block; width:100%; height:auto; }
+  figcaption { padding:10px 14px; color:var(--muted); font-size:14px; }
+  .shots { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
+  .shots .wide { grid-column:1/-1; }
+  ol.steps { list-style:none; margin:0; padding:0; counter-reset:s; }
+  ol.steps li { counter-increment:s; display:grid; grid-template-columns:34px 1fr; gap:14px; padding:12px 0; border-bottom:1px solid var(--line); }
+  ol.steps li::before { content:counter(s); width:28px; height:28px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:13px; font-weight:600; }
+  ol.steps li div { color:var(--muted); }
+  ol.steps li b { color:var(--text); }
+  table { border-collapse:collapse; width:100%; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:15px; }
+  th,td { text-align:left; padding:9px 14px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:13px; }
+  tr:last-child td { border-bottom:0; }
+  .pill { display:inline-block; font-size:12px; border-radius:999px; padding:1px 9px; border:1px solid var(--line); color:var(--muted); }
+  .pill.ok { color:var(--ok); border-color:var(--ok); }
+  .pill.bad { color:var(--bad); border-color:var(--bad); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:3px 12px; font-size:13px; color:var(--muted); }
+  pre { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow-x:auto; font:13px/1.5 var(--mono); }
+  footer { border-top:1px solid var(--line); padding:26px 0 40px; color:var(--muted); font-size:14px; }
+  @media (max-width:640px) { .shots { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <b>ChargeFlow</b>
+  <nav>
+    <a href="#what">What it is</a><a href="#arch">Architecture</a><a href="#session">One session</a>
+    <a href="#engineering">Engineering</a><a href="#numbers">Numbers</a><a href="#azure">Azure</a>
+    <a href="#screens">Screenshots</a><a href="#stack">Stack</a>
+  </nav>
+</div></header>
+
+<div class="wrap">
+
+<div class="hero">
+  <h1>An event-driven backend for an EV charging network</h1>
+  <p class="lead">Simulated charging stations speak the public <b>OCPP 1.6J</b> protocol. The backend turns their messages into
+  charging sessions and priced charge detail records, keeps live station state in Redis, and serves a REST API, a dashboard
+  and an <b>OCPI 2.2.1</b> roaming interface. Java 21, Spring Boot, Kafka, PostgreSQL, Redis, Kubernetes, Terraform and Azure.</p>
+  <div class="btns">
+    <a class="btn primary" href="map.html">Open the interactive architecture map</a>
+    <a class="btn" href="https://github.com/wiznick79/ChargeFlow">Source code on GitHub</a>
+    <a class="btn" href="https://github.com/wiznick79/ChargeFlow/tree/main/docs/adr">18 design decision records</a>
+  </div>
+  <div class="notice">
+    <b>The live demo is not running.</b>
+    <p>It runs on Azure (AKS, managed PostgreSQL and Redis, Event Hubs), which costs money while it is up, so it is
+    deployed on request and torn down afterwards. This page and the <a href="map.html">architecture map</a> are permanent.
+    Want to see it live? Get in touch via <a href="https://www.wiznick.net">wiznick.net</a>.</p>
+  </div>
+</div>
+
+<section id="what">
+  <h2>What it is</h2>
+  <p class="sub">A portfolio project built to show how a real event-driven system is designed, tested, deployed and operated, not only that it runs.</p>
+  <div class="stats">
+    <div class="stat"><b>6</b><span>services plus a station simulator</span></div>
+    <div class="stat"><b>18</b><span>architecture decision records</span></div>
+    <div class="stat"><b>3</b><span>runtimes: local, kind, Azure</span></div>
+    <div class="stat"><b>2 s</b><span>event-latency SLO, 99 %</span></div>
+  </div>
+  <div class="grid">
+    <div class="box"><h3>Stations in, money out</h3>
+      <p>A station plugs in a car, the gateway validates the OCPP frames, Kafka carries the events, the session service builds the
+      session, billing prices it into a charge detail record, and the dashboard shows it within seconds.</p></div>
+    <div class="box"><h3>Built to fail safely</h3>
+      <p>Delivery is at-least-once, so every hop is idempotent. Outages wait in Kafka instead of losing events, poison records go to
+      dead-letter topics, and a transactional outbox keeps billing and its announcement consistent.</p></div>
+    <div class="box"><h3>Operated, not just coded</h3>
+      <p>Hardened images, Helm charts, Prometheus, Grafana and Tempo with an SLO, a k6 load test, Terraform and Argo CD for Azure, and a
+      real apply and teardown with the results written down, including what went wrong.</p></div>
+  </div>
+</section>
+
+<section id="arch">
+  <h2>Architecture</h2>
+  <p class="sub">Six services around one Kafka cluster. Entry services take traffic in, processing services react to events, data lives in PostgreSQL and Redis.
+  <a href="map.html">Open the interactive map</a> to click through every box, topic and table.</p>
+  <figure>
+    <svg viewBox="0 0 960 330" role="img" aria-label="Architecture overview: stations and clients, entry services, Kafka, processing services, PostgreSQL and Redis" xmlns="http://www.w3.org/2000/svg" style="display:block;width:100%;height:auto;font-family:system-ui,sans-serif">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b98a9"/></marker></defs>
+      <g font-size="13" fill="#e6edf3" text-anchor="middle">
+        <rect x="10" y="20" width="150" height="56" rx="8" fill="#1d2a44" stroke="#3b5b94"/><text x="85" y="44">Charging station</text><text x="85" y="62" font-size="11" fill="#8b98a9">OCPP 1.6J / WebSocket</text>
+        <rect x="10" y="130" width="150" height="56" rx="8" fill="#1d2a44" stroke="#3b5b94"/><text x="85" y="154">Operator / browser</text><text x="85" y="172" font-size="11" fill="#8b98a9">dashboard, REST</text>
+        <rect x="10" y="240" width="150" height="56" rx="8" fill="#1d2a44" stroke="#3b5b94"/><text x="85" y="264">Roaming partner</text><text x="85" y="282" font-size="11" fill="#8b98a9">OCPI 2.2.1</text>
+
+        <rect x="230" y="20" width="150" height="56" rx="8" fill="#2a2347" stroke="#6a58b8"/><text x="305" y="44">ocpp-gateway</text><text x="305" y="62" font-size="11" fill="#8b98a9">validate, publish</text>
+        <rect x="230" y="130" width="150" height="56" rx="8" fill="#2a2347" stroke="#6a58b8"/><text x="305" y="154">api-dashboard</text><text x="305" y="172" font-size="11" fill="#8b98a9">read-only REST + UI</text>
+        <rect x="230" y="240" width="150" height="56" rx="8" fill="#2a2347" stroke="#6a58b8"/><text x="305" y="264">ocpi-service</text><text x="305" y="282" font-size="11" fill="#8b98a9">Locations, CDRs</text>
+
+        <rect x="450" y="20" width="130" height="56" rx="8" fill="#3b2a14" stroke="#b8791f"/><text x="515" y="44">Kafka</text><text x="515" y="62" font-size="11" fill="#8b98a9">3 topics + DLTs</text>
+
+        <rect x="640" y="10" width="160" height="50" rx="8" fill="#143326" stroke="#2f9e6b"/><text x="720" y="40">session-service</text>
+        <rect x="640" y="72" width="160" height="50" rx="8" fill="#143326" stroke="#2f9e6b"/><text x="720" y="102">billing-service</text>
+        <rect x="640" y="134" width="160" height="50" rx="8" fill="#143326" stroke="#2f9e6b"/><text x="720" y="164">anomaly-service</text>
+
+        <rect x="700" y="230" width="110" height="60" rx="8" fill="#3a1b25" stroke="#c4506f"/><text x="755" y="266">PostgreSQL</text>
+        <rect x="560" y="230" width="110" height="60" rx="8" fill="#3a1b25" stroke="#c4506f"/><text x="615" y="266">Redis</text>
+      </g>
+      <g stroke="#8b98a9" stroke-width="1.6" fill="none" marker-end="url(#ar)">
+        <path d="M160 48 H228"/><path d="M380 48 H448"/><path d="M580 48 H638"/>
+        <path d="M580 60 L638 92"/><path d="M580 66 L638 150"/>
+        <path d="M160 158 H228"/><path d="M160 268 H228"/>
+        <path d="M720 122 V228" stroke-dasharray="4 3"/>
+        <path d="M380 158 C 500 200, 640 215, 700 232" stroke-dasharray="4 3"/>
+        <path d="M380 268 C 460 268, 520 262, 560 262" stroke-dasharray="4 3"/>
+      </g>
+      <text x="10" y="320" font-size="11" fill="#8b98a9">Solid: events. Dashed: reads and writes of state. Billing and session also exchange events through Kafka (CDRs and spend limits).</text>
+    </svg>
+    <figcaption>Simplified. The full map, with topics, tables and failure behaviour, is <a href="map.html">here</a>.</figcaption>
+  </figure>
+</section>
+
+<section id="session">
+  <h2>One charging session, end to end</h2>
+  <p class="sub">What happens between a driver plugging in and a priced record appearing on the dashboard.</p>
+  <ol class="steps">
+    <li><div><b>StartTransaction.</b> The station sends an OCPP message. The gateway validates the frame, checks the card in Redis and allocates a network-wide transaction id.</div></li>
+    <li><div><b>Acknowledged before answered.</b> The gateway publishes the event to Kafka and replies to the station only after Kafka acknowledges, so a reply means "stored".</div></li>
+    <li><div><b>MeterValues and StopTransaction.</b> Readings and the final stop become events on the same partition, keyed by station, so they stay in order.</div></li>
+    <li><div><b>One transaction.</b> The session service records the event id (so replays are ignored), updates the session and publishes <code>SessionCompleted</code> in a single database transaction.</div></li>
+    <li><div><b>Priced.</b> The billing service applies the tariff in force and writes the charge detail record plus an outbox row in one transaction. A relay then announces it.</div></li>
+    <li><div><b>Checked and limited.</b> The anomaly service runs three rules over the session. The session service adds the amount to the card's monthly spend and blocks the card at its limit.</div></li>
+    <li><div><b>Read.</b> The dashboard, REST API and OCPI endpoints read the result from PostgreSQL and Redis. Nothing on the read side writes.</div></li>
+  </ol>
+</section>
+
+<section id="engineering">
+  <h2>Engineering highlights</h2>
+  <p class="sub">The parts I would want a reviewer to look at. Each has a decision record with the alternatives and trade-offs.</p>
+  <div class="grid">
+    <div class="box"><h3>Idempotent at every hop</h3>
+      <p>Event ids derive from station, message id and payload. Consumers insert the id and apply effects in one transaction. One CDR per session by unique constraint. Re-sent station messages get a replayed reply.</p></div>
+    <div class="box"><h3>Failure policy</h3>
+      <p>Transient failures (database or Kafka down) retry without a deadline and pause the listener, so nothing is dead-lettered during an outage. Poison records go straight to a dead-letter topic. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0008-consumer-failure-policy.md">ADR 0008</a></p></div>
+    <div class="box"><h3>Transactional outbox</h3>
+      <p>Billing writes the CDR and its announcement together, and a relay publishes it, so a crash can neither lose the event nor announce something that did not commit. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0004-billing-model.md">ADR 0004</a></p></div>
+    <div class="box"><h3>Security</h3>
+      <p>Hashed static tokens with read and admin roles, per-station secrets over OCPP Basic auth, fleet and card spend limits, and a test that a read token cannot reach the actuator through a path trick on real Tomcat. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0010-authentication.md">ADR 0010</a></p></div>
+    <div class="box"><h3>Roaming and anomalies</h3>
+      <p>A pull-only OCPI 2.2.1 CPO interface (Locations with live status, CDRs) and three fixed anomaly rules that report but never block. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0012-ocpi-slice.md">ADR 0012</a>, <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0013-anomaly-rules.md">ADR 0013</a></p></div>
+    <div class="box"><h3>Tested against the real thing</h3>
+      <p>Integration tests use real PostgreSQL, Redis and Kafka containers (Testcontainers). An end-to-end test launches the actual service jars and the simulator. CI builds, scans images (Trivy) and promotes the image tag.</p></div>
+  </div>
+</section>
+
+<section id="numbers">
+  <h2>Honest numbers</h2>
+  <p class="sub">Measured with k6 on one desktop running a local Kubernetes cluster (kind). The SLO is: 99 % of station events applied within 2 seconds.
+  One run per cell, so this is evidence, not proof. Raw files and the full method are in <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/performance.md">docs/performance.md</a>.</p>
+  <table>
+    <tr><th>Setup</th><th>100 stations</th><th>300 stations</th><th>600 stations</th></tr>
+    <tr><td>3 listener threads</td><td><span class="pill ok">held</span></td><td><span class="pill bad">failed</span> in 2 of 4 runs</td><td><span class="pill bad">failed</span> (SLI 0.09)</td></tr>
+    <tr><td>6 listener threads</td><td>n/a</td><td><span class="pill ok">held</span> (SLI 1)</td><td><span class="pill bad">failed</span> (SLI 0.51)</td></tr>
+  </table>
+  <p class="sub" style="margin-top:12px">The OCPP round trip never came close to its limit (p95 at most 9 ms). The evidence points to the number of consumer threads, not database commit latency, as the bottleneck.
+  I kept the failures in the write-up on purpose.</p>
+</section>
+
+<section id="azure">
+  <h2>Deployed on Azure, then torn down</h2>
+  <p class="sub">The runbook was applied for real on an Azure for Students subscription, twice, and the results are recorded in <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/azure.md">docs/azure.md</a>.</p>
+  <div class="grid">
+    <div class="box"><h3>What ran</h3>
+      <ul><li>AKS with two small burstable nodes, managed PostgreSQL and Redis, Event Hubs as Kafka</li>
+      <li>Argo CD deploying from git; GitHub Actions promoting image tags</li>
+      <li>Ingress with a production Let's Encrypt certificate</li>
+      <li>The dashboard with live traffic from a local simulator, behind a read-only demo token</li></ul></div>
+    <div class="box"><h3>What I learned</h3>
+      <p>The write-up lists what differed from the plan: restricted VM families on the student quota, RBAC propagation delays, a dashboard that could not be opened by a browser until the access model was changed (<a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0018-azure-dashboard-access.md">ADR 0018</a>), and an intermittent AKS delete block.</p></div>
+    <div class="box"><h3>Teardown</h3>
+      <p>Everything is destroyed afterwards (50 resources in one clean run), leaving only the state storage. Hence "deployed on request".</p></div>
+  </div>
+</section>
+
+<section id="screens">
+  <h2>Screenshots</h2>
+  <p class="sub">From the running system (local demo for the dashboard, local Kubernetes with observability for the others).</p>
+  <div class="shots">
+    <figure class="wide"><img src="img/dashboard.jpg" alt="The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue" loading="lazy">
+      <figcaption>The dashboard: four simulated stations, live connector status, sessions, priced CDRs and revenue.</figcaption></figure>
+    <figure><img src="img/grafana-slo-dashboard.png" alt="Grafana dashboard showing the event-latency SLO" loading="lazy">
+      <figcaption>Grafana: the event-latency SLO dashboard.</figcaption></figure>
+    <figure><img src="img/tempo-trace-gateway-session-billing.png" alt="Tempo trace across gateway, session and billing services" loading="lazy">
+      <figcaption>Tempo: one trace from gateway through session to billing.</figcaption></figure>
+  </div>
+</section>
+
+<section id="stack">
+  <h2>Tech stack</h2>
+  <div class="chips" style="margin-bottom:22px">
+    <span class="chip">Java 21</span><span class="chip">Spring Boot 3.5</span><span class="chip">Virtual threads</span>
+    <span class="chip">Apache Kafka (KRaft)</span><span class="chip">PostgreSQL 16</span><span class="chip">Redis</span>
+    <span class="chip">Flyway</span><span class="chip">Testcontainers</span><span class="chip">OCPP 1.6J</span><span class="chip">OCPI 2.2.1</span>
+    <span class="chip">Docker</span><span class="chip">Helm</span><span class="chip">Kubernetes (kind, AKS)</span>
+    <span class="chip">Terraform</span><span class="chip">Argo CD</span><span class="chip">GitHub Actions</span><span class="chip">Trivy</span>
+    <span class="chip">Prometheus</span><span class="chip">Grafana</span><span class="chip">Tempo</span><span class="chip">k6</span>
+  </div>
+  <p class="sub">Want to run it yourself? With JDK 21, Maven and Docker, one command starts everything and opens the dashboard:</p>
+  <pre>git clone https://github.com/wiznick79/ChargeFlow
+cd ChargeFlow
+./scripts/demo.ps1</pre>
+</section>
+
+</div>
+
+<footer><div class="wrap">
+  ChargeFlow is a personal portfolio project by Nikolaos Perris. No real stations, drivers or payments are involved; all data is simulated.
+  <a href="https://github.com/wiznick79/ChargeFlow">GitHub</a> · <a href="https://www.wiznick.net">wiznick.net</a>
+</div></footer>
+</body>
+</html>
