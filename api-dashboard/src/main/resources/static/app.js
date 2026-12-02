@@ -1,12 +1,98 @@
 "use strict";
 
 // Plain JS dashboard: polls the REST API and renders with DOM APIs (textContent only, never
-// innerHTML), so values coming from the API cannot inject markup.
+// HTML strings), so values coming from the API cannot inject markup.
 
 const REFRESH_MS = 3000;
 
+// The bearer token (only needed when the service runs with authentication on) lives in
+// sessionStorage: it is gone when the tab closes and is never sent anywhere but our own API.
+const TOKEN_KEY = "chargeflow.token";
+
+function getToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch (e) {
+    return null;
+  }
+}
+
+function storeToken(token) {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch (e) {
+    // storage blocked: the token only lasts until the next 401
+  }
+}
+
+function clearToken() {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch (e) {
+    // nothing stored
+  }
+}
+
+function authHeaders() {
+  const token = getToken();
+  return token ? { Authorization: "Bearer " + token } : {};
+}
+
+function gateVisible() {
+  return !document.getElementById("token-gate").hidden;
+}
+
+// Sign out is only useful while a token is stored; Swagger is behind the token on Azure and not
+// routed, so its link goes away once a token is in use.
+function syncAuthControls() {
+  const signedIn = getToken() !== null;
+  document.getElementById("sign-out").hidden = !signedIn;
+  document.getElementById("docs-link").hidden = signedIn;
+}
+
+function showTokenGate(message) {
+  document.getElementById("token-error").textContent = message;
+  document.getElementById("token-gate").hidden = false;
+  syncAuthControls();
+  document.getElementById("token-input").focus();
+}
+
+function hideTokenGate() {
+  document.getElementById("token-error").textContent = "";
+  document.getElementById("token-gate").hidden = true;
+  syncAuthControls();
+}
+
+function signOut() {
+  clearToken();
+  showTokenGate("Enter a token to continue");
+}
+
+function submitToken(event) {
+  event.preventDefault();
+  const input = document.getElementById("token-input");
+  const token = input.value.trim();
+  if (token === "") {
+    document.getElementById("token-error").textContent = "Enter a token to continue";
+    return;
+  }
+  storeToken(token);
+  input.value = "";
+  hideTokenGate();
+  refresh();
+}
+
 async function getJson(path) {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
+  const sent = getToken();
+  const response = await fetch(path, { headers: { Accept: "application/json", ...authHeaders() } });
+  if (response.status === 401) {
+    // A response to a request sent before the user submitted a new token must not undo it.
+    if (getToken() === sent) {
+      clearToken();
+      showTokenGate(sent ? "That token was not accepted" : "Enter a token to continue");
+    }
+    throw new Error(path + " -> HTTP 401");
+  }
   if (!response.ok) {
     throw new Error(path + " -> HTTP " + response.status);
   }
@@ -112,6 +198,7 @@ function renderCdrs(page) {
 }
 
 async function refresh() {
+  if (gateVisible()) return; // waiting for a token: do not hammer the API
   const updated = document.getElementById("updated");
   try {
     const [summary, stations, sessions, cdrs] = await Promise.all([
@@ -126,9 +213,12 @@ async function refresh() {
     renderCdrs(cdrs);
     updated.textContent = "updated " + new Date().toLocaleTimeString();
   } catch (e) {
-    updated.textContent = "cannot reach the API (" + e.message + ")";
+    updated.textContent = gateVisible() ? "sign-in required" : "cannot reach the API (" + e.message + ")";
   }
 }
 
+document.getElementById("token-form").addEventListener("submit", submitToken);
+document.getElementById("sign-out").addEventListener("click", signOut);
+syncAuthControls();
 refresh();
 setInterval(refresh, REFRESH_MS);

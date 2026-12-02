@@ -10,12 +10,23 @@
   <header>
     <h1>ChargeFlow</h1>
     <nav>
-      <a href="swagger-ui.html">API docs</a>
+      <a id="docs-link" href="swagger-ui.html">API docs</a>
       <span id="updated" class="muted" aria-live="polite">connecting…</span>
+      <button id="sign-out" type="button" class="link-button" hidden>Sign out</button>
     </nav>
   </header>
 
   <main>
+    <section id="token-gate" class="gate" aria-label="Sign in" hidden>
+      <h2>Access token required</h2>
+      <form id="token-form" class="gate-form">
+        <label for="token-input" class="label">Access token</label>
+        <input id="token-input" type="password" autocomplete="off" spellcheck="false">
+        <button type="submit">Continue</button>
+      </form>
+      <p id="token-error" class="gate-error" role="alert"></p>
+    </section>
+
     <section aria-label="Summary" class="cards" id="summary">
       <div class="card"><span class="label">Stations online</span><strong id="stat-online">–</strong></div>
       <div class="card"><span class="label">Sessions (active / total)</span><strong id="stat-sessions">–</strong></div>
