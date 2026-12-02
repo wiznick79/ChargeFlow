@@ -1,6 +1,7 @@
 package dev.chargeflow.e2e;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.chargeflow.common.RedisKeys;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.MeterValuesReceived;
 import dev.chargeflow.common.event.StationEvent;
@@ -102,6 +103,10 @@ class PipelineE2EIT {
                 VALUES (1, ?, ?, ?, 'EUR', '2026-01-01T00:00:00Z')""", PRICE_PER_KWH, START_FEE, IDLE_FEE_PER_MIN);
         execRedis("sadd", "chargeflow:cards", "CARD-001", "CARD-002", "CARD-003");
 
+        // The gateway refuses StartTransaction until session-service has seeded the id counter.
+        await().alias("transaction id counter is seeded").atMost(Duration.ofSeconds(30))
+                .pollInterval(Duration.ofMillis(500)).until(PipelineE2EIT::transactionCounterExists);
+
         ServiceProcess simulator = launch("station-simulator", logs, List.of(
                 "--chargeflow.simulator.gateway-url=ws://localhost:" + gateway.port() + "/ocpp",
                 "--chargeflow.simulator.stations=" + STATIONS,
@@ -131,6 +136,10 @@ class PipelineE2EIT {
         ServiceProcess process = ServiceProcess.start(module, ServiceProcess.freePort(), logs, all);
         STARTED.add(process);
         return process;
+    }
+
+    private static boolean transactionCounterExists() throws Exception {
+        return REDIS.execInContainer("redis-cli", "exists", RedisKeys.TRANSACTION_ID).getStdout().trim().equals("1");
     }
 
     private static void execRedis(String... command) {
