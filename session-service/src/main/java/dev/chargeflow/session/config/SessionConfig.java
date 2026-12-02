@@ -8,6 +8,7 @@ import dev.chargeflow.session.cards.CardReconciler;
 import dev.chargeflow.session.cards.CardRepository;
 import dev.chargeflow.session.cards.CdrSpendListener;
 import dev.chargeflow.session.cards.SpendRepository;
+import dev.chargeflow.session.auth.DemoStationSeeder;
 import dev.chargeflow.session.auth.StationCredentialService;
 import dev.chargeflow.session.auth.StationCredentialSync;
 import dev.chargeflow.session.live.LiveStationState;
@@ -23,6 +24,7 @@ import dev.chargeflow.session.processing.StationEventProcessor;
 import dev.chargeflow.web.auth.TokenAuthConfig;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -189,5 +191,12 @@ public class SessionConfig {
     @Bean
     StationCredentialSync stationCredentialSync(JdbcClient jdbc, StringRedisTemplate redis) {
         return new StationCredentialSync(jdbc, redis);
+    }
+
+    @Bean
+    DemoStationSeeder demoStationSeeder(JdbcClient jdbc,
+                                        @Value("${chargeflow.demo-stations.seed:}") String seed,
+                                        @Value("${chargeflow.demo-stations.count:3}") int count) {
+        return new DemoStationSeeder(jdbc, seed, count);
     }
 }
