@@ -28,6 +28,9 @@ RUN mkdir /extracted \
 
 FROM eclipse-temurin:21-jre-alpine AS run
 ARG PORT=8080
+# The base image is rebuilt less often than Alpine publishes security fixes, and the CI Trivy gate fails
+# on any fixable HIGH finding, so pull the current package versions into the runtime image.
+RUN apk upgrade --no-cache
 RUN addgroup -g 10001 chargeflow && adduser -u 10001 -G chargeflow -S -H chargeflow
 WORKDIR /app
 COPY --from=build /extracted/dependencies/ ./
