@@ -36,6 +36,9 @@ $chart = 'deploy/helm/chargeflow'
 $azureArgs = @(
     '-f', "$chart/values-azure.yaml", '-f', 'deploy/azure/image-tag.yaml'
     '--set', 'global.imageRegistry=example.azurecr.io'
+    # Pinned on purpose: the promote job rewrites deploy/azure/image-tag.yaml with a commit SHA. This
+    # check validates chart structure with placeholder environment values, not the promoted tag.
+    '--set', 'global.imageTag=bootstrap'
     '--set', 'ingress.host=chargeflow.example.com'
     '--set', 'secrets.keyVault.name=kv'
     '--set', 'secrets.keyVault.tenantId=00000000-0000-0000-0000-000000000000'
