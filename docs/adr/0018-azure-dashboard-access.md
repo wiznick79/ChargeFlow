@@ -61,7 +61,9 @@ repository, an image, a log or Terraform state. The full design is
    `chargeflow.simulator.first-station-index` (default 1) lets each container be a different station
    (`CF-001`..`CF-00N`). The simulator is not an in-cluster workload: it would need a station secret that
    only exists after an `/admin` call, so a bootstrap Job plus a vault write, for something used only
-   while the owner is at the keyboard.
+   while the owner is at the keyboard. **Superseded in part by [ADR 0019](0019-in-cluster-simulator.md):**
+   an optional in-cluster simulator now exists, with station secrets derived from a Key Vault seed (no
+   `/admin` call, no operator token in the cluster). The laptop script stays as the alternative.
 
 ## Rejected
 

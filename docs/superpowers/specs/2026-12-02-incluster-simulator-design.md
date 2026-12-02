@@ -1,6 +1,6 @@
 # In-cluster station simulator for the Azure demo: design
 
-Date: 2026-12-02. Status: awaiting approval. Follow-up to ADR 0018 decision 6 (which listed the
+Date: 2026-12-02. Status: Approved. Follow-up to ADR 0018 decision 6 (which listed the
 in-cluster simulator as out of scope). The decision record will be ADR 0019.
 
 ## Intent

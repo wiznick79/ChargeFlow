@@ -202,7 +202,7 @@ curl -X PUT http://localhost:8082/admin/stations/CF-001/credential
 ```
 
 Start the simulator with `STATION_PASSWORD=<secret>` (property `chargeflow.simulator.station-password`;
-all simulated stations send that one password and each secret is random, so run one station, e.g. `--chargeflow.simulator.stations=1`).
+all simulated stations send that one password and each secret is random, so with this property run one station, e.g. `--chargeflow.simulator.stations=1`). Alternatively set `chargeflow.simulator.station-password-seed` (env `STATION_PASSWORD_SEED`): the simulator then derives one password per station from it (`StationSecrets` in `common`), and session-service stores the matching hashes for `CF-001`..`CF-00N` at startup when `DEMO_STATIONS_SEED` has the same value, so one process can run several authenticated stations without any `PUT .../credential` call ([ADR 0019](docs/adr/0019-in-cluster-simulator.md)).
 With `AUTH_ENABLED=true` on the session service the `/admin` call needs a token with role `admin`.
 
 ### Cards, fleets and monthly spend limits
@@ -558,6 +558,9 @@ stations in local Docker against the deployed gateway (needs a trusted certifica
   (`/ocpp`, `/api`, `/ocpi`, `/admin`, and the dashboard page at `/` behind an in-page token form,
   [ADR 0018](docs/adr/0018-azure-dashboard-access.md); no `/actuator`) with a Let's Encrypt certificate, images from ACR
   tagged by `deploy/azure/image-tag.yaml`. Offline check: `./scripts/helm-azure-check.ps1`.
+- **In-cluster demo stations** ([ADR 0019](docs/adr/0019-in-cluster-simulator.md)): with `simulator.enabled`
+  (on in `values-azure.yaml`) a station-simulator pod runs `CF-001`..`CF-003` against the gateway, with
+  station secrets derived from the Key Vault secret `simulator-seed`. Not yet run on Azure.
 - **GitOps** ([ADR 0016](docs/adr/0016-gitops-argocd.md)): Argo CD syncs `deploy/argocd` (cert-manager,
   the ClusterIssuer, the chart) from `main`; CI never touches the cluster.
 
