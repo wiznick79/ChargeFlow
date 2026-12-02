@@ -181,8 +181,9 @@ function New-ChargeFlowToken {
     [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
     [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')   # 43 chars, base64url
 }
-function Get-Sha256Hex([string] $Text) {
-    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).ToLowerInvariant()
+function Get-Sha256Hex([string] $Text) {      # works in Windows PowerShell 5.1 and in pwsh 7
+    $sha = [Security.Cryptography.SHA256]::Create()
+    (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) | ForEach-Object { $_.ToString('x2') }) -join '')
 }
 
 function Read-Secret([string] $Prompt) {      # typed or pasted, never echoed
@@ -541,6 +542,21 @@ Logs of everything at once: `kubectl -n chargeflow logs -l app.kubernetes.io/par
 2. **Foundation and data.** `terraform -chdir=deploy/terraform destroy`. This deletes the cluster, the
    databases with their backups (take a `pg_dump` from a pod first if the data matters), Redis, Event
    Hubs, ACR with all images, and the vault.
+   **If the AKS delete runs for far longer than the create (the first real teardown ran 37 minutes) and
+   then fails with `ResourceGroupDeletionBlocked`/`OperationNotAllowed`**, Azure was holding a
+   platform-initiated *VM Agent Rolling Upgrade* on the node scale set (it started about 15 minutes after
+   the cluster came up) and refuses to delete the scale set during one. The cluster is left in
+   provisioning state `Failed` with its VMs still billing. Cancel the upgrade and delete again; the
+   waiting `terraform destroy` then continues on its own:
+
+   ```powershell
+   $mc = az aks show -g chargeflow-rg -n chargeflow-aks --query nodeResourceGroup -o tsv
+   $vmss = az vmss list -g $mc --query '[0].name' -o tsv
+   az vmss rolling-upgrade cancel -g $mc -n $vmss
+   az aks delete -g chargeflow-rg -n chargeflow-aks --yes --no-wait
+   ```
+
+   Do not walk away from a destroy that exceeds about 15 minutes: check `az aks show ... --query provisioningState`.
 3. **Key Vault soft delete.** With `key_vault_purge_protection_enabled = true` (default) the vault stays
    soft-deleted for 7 days and cannot be purged early; its name stays taken. The next apply gets a new
    random suffix anyway. `az keyvault list-deleted -o table` shows it.
@@ -573,19 +589,19 @@ To be filled in by the person who runs it. Leave nothing invented here: what is 
 
 | Field | Value |
 |---|---|
-| Date | |
-| Region | |
-| Terraform / az CLI versions | |
-| Foundation + data apply: duration, re-runs needed (KV 403, LinkedAuthorizationFailed, other) | |
-| Addons apply: duration, `NginxIngressController default` as found (prefix, class) | |
-| Time from addons apply to a staging certificate | |
-| Time from switching to production to a trusted certificate | |
-| Event Hubs compatibility verdict (idempotent producer, consumer groups, pause/resume) | |
-| Private DNS: Event Hubs zone used (`servicebus.windows.net` or `eventhubs.azure.net`), Redis, Postgres | |
-| Postgres connections: steady / during a full rollout | |
-| Flyway `CREATE SCHEMA` worked without a GRANT (yes/no) | |
-| Managed Redis `Balanced_B0` + HA + AOF accepted in the region (yes/no) | |
-| GitHub OIDC login and promote push worked (yes/no; branch protection setting) | |
-| `azure-smoke.ps1` exit code and output summary | |
-| What needed a fix (with commit) | |
-| Anything else that differed from this runbook | |
+| Date | 2026-12-02 (an Azure for Students subscription, about 100 USD of credit) |
+| Region | `polandcentral`, chosen because the subscription's "Allowed resource deployment regions" policy permits only polandcentral, germanywestcentral, switzerlandnorth, norwayeast and francecentral. `westeurope` would have been rejected |
+| Terraform / az CLI versions | Terraform 1.17.2, az CLI 2.89.0, Kubernetes 1.36 (AKS default of the region), AKS Free tier |
+| Foundation + data apply: duration, re-runs needed (KV 403, LinkedAuthorizationFailed, other) | 50 resources in about 10 minutes of apply time, one run, no re-runs and no errors. Slowest: Managed Redis 7m19s, AKS 4m32s, Postgres 4m10s, Key Vault 2m35s (plus the 2m RBAC `time_sleep`) |
+| Addons apply: duration, `NginxIngressController default` as found (prefix, class) | 1 import, 2 added, 1 changed: Argo CD 1m04s, root app 2s. Found `controllerNamePrefix: nginx`, `ingressClassName: webapprouting.kubernetes.azure.com`; the in-place update only added the DNS-label annotation. The add-on reports `defaultIngressControllerType: AnnotationControlled` |
+| Time from addons apply to a staging certificate | The root app was created 16:40:32Z and `chargeflow-tls` was `READY True` at 16:41:29Z: under a minute |
+| Time from switching to production to a trusted certificate | Not measured: the run stayed on the staging issuer (the smoke test used `-SkipCertificateCheck`) |
+| Event Hubs compatibility verdict (idempotent producer, consumer groups, pause/resume) | Works for the full pipeline: gateway, session-service and billing-service opened transactional producers (ProducerId assigned) and the consumer groups of session-service, billing-service and anomaly-service got their partitions; one session produced a CDR end to end (smoke checks 11 to 14). Pause/resume and long-run behaviour were not exercised |
+| Private DNS: Event Hubs zone used (`servicebus.windows.net` or `eventhubs.azure.net`), Redis, Postgres | `privatelink.servicebus.windows.net`, `privatelink.redis.azure.net`, `chargeflow.private.postgres.database.azure.com` (the three resolve and carry traffic: all six services were Ready) |
+| Postgres connections: steady / during a full rollout | Not measured |
+| Flyway `CREATE SCHEMA` worked without a GRANT (yes/no) | Yes: every service that owns a schema started and became Ready |
+| Managed Redis `Balanced_B0` + HA + AOF accepted in the region (yes/no) | Yes, in `polandcentral` |
+| GitHub OIDC login and promote push worked (yes/no; branch protection setting) | Yes, on the first push after the variables were set (run 46928433618, about 6 minutes, 7 images in ACR); `main` had no protection or ruleset. The repository uses GitHub's immutable subject format, so `github_oidc_subject` was set (section 0, OIDC subject) |
+| `azure-smoke.ps1` exit code and output summary | PASS, all 11 checks: actuator 404 (x2), unauthenticated `/api/stations` 401, WebSocket without or with a wrong secret 401, k6 session on `CF-001`/`CARD-001` (11 of 11 k6 checks, p95 RTT 1.01 s), `/api/cdrs` 0 to 1, OCPI `X-Total-Count` 0 to 1, no anomaly for the session |
+| What needed a fix (with commit) | `7a0742b`: the `github_oidc_subject` variable (immutable subject format). Not code fixes: the student subscription forced `location = polandcentral` and `node_vm_size = Standard_B2s_v2` (see below); the runbook's `Get-Sha256Hex` needed PowerShell 7 and was made portable |
+| Anything else that differed from this runbook | The student subscription has 0 vCPU quota for every DSv5 family and the older D and B families are restricted for it in all five allowed regions (`NotAvailableForSubscription`), so `Standard_D2s_v5` could not be used. The only unrestricted family with quota was `Bsv2` (limit 10, regional cap 6 vCPUs): two `Standard_B2s_v2` nodes (2 vCPU, 8 GiB, burstable) ran the whole stack, with room for one surge node. `terraform.tfvars` for this run: `location`, `node_vm_size`, `github_oidc_subject`. The `~/.kube/config` on the operator's machine was malformed (`az aks get-credentials` refused to merge), so a separate `--file` kubeconfig was used. The Let's Encrypt production switch was not part of this run. **The dashboard UI cannot be opened on this deployment**: the ingress routes only `/api`, `/ocpi`, `/admin` and `/ocpp` (so `/` is a 404), and api-dashboard requires the bearer token for every path including its static files (401 through a port-forward too), which a browser cannot send on a page load. The data is reachable through `/api` with the token. **Teardown:** the addons destroy took 13 s; the foundation destroy hit the rolling-upgrade block described under Teardown (AKS delete 37+ minutes, then `Failed`, until `az vmss rolling-upgrade cancel` and `az aks delete`), after which the remaining 50 resources were destroyed and the subscription held only the state storage account and the soft-deleted Key Vault |
