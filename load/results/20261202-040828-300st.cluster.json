@@ -1,0 +1,950 @@
+{
+  "parameters": {
+    "stations": 300,
+    "ramp_seconds": 60,
+    "hold_seconds": 300,
+    "k6_image": "grafana/k6:2.4.0",
+    "gateway_url": "ws://chargeflow-control-plane:30080/ocpp",
+    "simulator_scaled_to_zero": true
+  },
+  "start_utc": "2026-12-02T04:08:54.4732701+00:00",
+  "end_utc": "2026-12-02T04:14:56.4981489+00:00",
+  "k6_exit_code": 0,
+  "k6_summary": "20261202-040828-300st.json",
+  "committed_lag_at_k6_end": {
+    "session-service": 0,
+    "session-service-spend": 0,
+    "billing-service": 0
+  },
+  "drained": true,
+  "drain_seconds_after_k6": 12,
+  "stats_before": {
+    "totalEnergyWh": 16583712,
+    "sessions": {
+      "total": 54017,
+      "active": 6,
+      "completed": 54011,
+      "incomplete": 0
+    },
+    "cdrCount": 54011,
+    "revenue": [
+      {
+        "currency": "EUR",
+        "amount": 33835.7
+      }
+    ],
+    "stationsOnline": 3,
+    "stationsKnown": 603
+  },
+  "stats_after": {
+    "totalEnergyWh": 21405012,
+    "sessions": {
+      "total": 70088,
+      "active": 6,
+      "completed": 70082,
+      "incomplete": 0
+    },
+    "cdrCount": 70082,
+    "revenue": [
+      {
+        "currency": "EUR",
+        "amount": 43799.72
+      }
+    ],
+    "stationsOnline": 300,
+    "stationsKnown": 603
+  },
+  "prometheus": {
+    "sli_window": {
+      "query": "(sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"} offset 404s)) / (sum(chargeflow_session_event_latency_seconds_count) - sum(chargeflow_session_event_latency_seconds_count offset 404s))",
+      "result": [
+        {
+          "labels": {},
+          "value": "1"
+        }
+      ]
+    },
+    "events_applied": {
+      "query": "sum(chargeflow_session_event_latency_seconds_count) - sum(chargeflow_session_event_latency_seconds_count offset 404s)",
+      "result": [
+        {
+          "labels": {},
+          "value": "128868"
+        }
+      ]
+    },
+    "events_good": {
+      "query": "sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"}) - sum(chargeflow_session_event_latency_seconds_bucket{le=\"2.0\"} offset 404s)",
+      "result": [
+        {
+          "labels": {},
+          "value": "128868"
+        }
+      ]
+    },
+    "sli_5m_min": {
+      "query": "min_over_time(chargeflow:session_event_latency:good_ratio_5m[404s])",
+      "result": [
+        {
+          "labels": {},
+          "value": "1"
+        }
+      ]
+    },
+    "event_latency_p50_s": {
+      "query": "histogram_quantile(0.50, sum by (le) (increase(chargeflow_session_event_latency_seconds_bucket[404s])))",
+      "result": [
+        {
+          "labels": {},
+          "value": "0.05069431605655922"
+        }
+      ]
+    },
+    "event_latency_p95_s": {
+      "query": "histogram_quantile(0.95, sum by (le) (increase(chargeflow_session_event_latency_seconds_bucket[404s])))",
+      "result": [
+        {
+          "labels": {},
+          "value": "0.09631920050746251"
+        }
+      ]
+    },
+    "event_latency_p99_s": {
+      "query": "histogram_quantile(0.99, sum by (le) (increase(chargeflow_session_event_latency_seconds_bucket[404s])))",
+      "result": [
+        {
+          "labels": {},
+          "value": "0.15496517268997503"
+        }
+      ]
+    },
+    "gateway_messages": {
+      "query": "sum by (outcome) (increase(chargeflow_gateway_messages_total[404s]))",
+      "result": [
+        {
+          "labels": {
+            "outcome": "ok"
+          },
+          "value": "149498.64615384617"
+        },
+        {
+          "labels": {
+            "outcome": "duplicate"
+          },
+          "value": "0"
+        }
+      ]
+    },
+    "gateway_msgs_per_s_peak": {
+      "query": "max_over_time(sum(rate(chargeflow_gateway_messages_total[1m]))[404s:15s])",
+      "result": [
+        {
+          "labels": {},
+          "value": "448.9555555555555"
+        }
+      ]
+    },
+    "stops_per_min_peak": {
+      "query": "max_over_time((sum(rate(chargeflow_gateway_messages_total{action=\"StopTransaction\",outcome=\"ok\"}[1m])) * 60)[404s:15s])",
+      "result": [
+        {
+          "labels": {},
+          "value": "2996"
+        }
+      ]
+    },
+    "stations_connected_max": {
+      "query": "max_over_time(sum(chargeflow_gateway_stations_connected)[404s:15s])",
+      "result": [
+        {
+          "labels": {},
+          "value": "300"
+        }
+      ]
+    },
+    "consumer_lag_max": {
+      "query": "max by (application) (max_over_time(kafka_consumer_fetch_manager_records_lag_max[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0"
+        }
+      ]
+    },
+    "consumer_lag_sum_peak": {
+      "query": "max_over_time(sum by (application) (kafka_consumer_fetch_manager_records_lag)[404s:15s])",
+      "result": [
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0"
+        }
+      ]
+    },
+    "cpu_cores_max": {
+      "query": "max_over_time(sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=~\"chargeflow|observability\",container!=\"\",container!=\"POD\"}[1m]))[404s:15s])",
+      "result": [
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "alertmanager-kps-alertmanager-0"
+          },
+          "value": "0.0004881245827143469"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "prometheus-kps-prometheus-0"
+          },
+          "value": "0.01037333030979356"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "grafana-566c95f479-7d745"
+          },
+          "value": "0.011843835178310301"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "kps-operator-8648fc5875-8xjv8"
+          },
+          "value": "0.0022751755978218124"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "kube-prometheus-stack-kube-state-metrics-5b5b7bc48d-mjvj4"
+          },
+          "value": "0.0009361983545183428"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "tempo-0"
+          },
+          "value": "0.014304455386664729"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "kafka-0"
+          },
+          "value": "0.41728455377313495"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "redis-0"
+          },
+          "value": "0.08217739923333452"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "postgres-0"
+          },
+          "value": "0.3079041249679242"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "api-dashboard-6cc6c9cb74-pv57p"
+          },
+          "value": "0.01080762820156677"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "billing-service-7f5776d9cd-6mv4d"
+          },
+          "value": "0.07471274730778811"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpi-service-66d978db99-5mcjl"
+          },
+          "value": "0.0029704559537849836"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpp-gateway-7649766cb8-jh2bm"
+          },
+          "value": "0.16132469316087758"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "anomaly-service-84689567c9-g75xn"
+          },
+          "value": "0.013035017715209572"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "station-simulator-67f744bc85-r62qq"
+          },
+          "value": "0.002721358985882395"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "session-service-679fcc7d79-q9299"
+          },
+          "value": "0.44617796379351043"
+        }
+      ]
+    },
+    "cpu_cores_avg": {
+      "query": "avg_over_time(sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=~\"chargeflow|observability\",container!=\"\",container!=\"POD\"}[1m]))[404s:15s])",
+      "result": [
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "alertmanager-kps-alertmanager-0"
+          },
+          "value": "0.0003605638846077853"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "prometheus-kps-prometheus-0"
+          },
+          "value": "0.008768202326057545"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "grafana-566c95f479-7d745"
+          },
+          "value": "0.010588110785287349"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "kps-operator-8648fc5875-8xjv8"
+          },
+          "value": "0.0019152214939414927"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "kube-prometheus-stack-kube-state-metrics-5b5b7bc48d-mjvj4"
+          },
+          "value": "0.0006488419705927936"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "tempo-0"
+          },
+          "value": "0.008087546861724923"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "kafka-0"
+          },
+          "value": "0.3239392134250185"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "redis-0"
+          },
+          "value": "0.06275067692191967"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "postgres-0"
+          },
+          "value": "0.23307798823696652"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "api-dashboard-6cc6c9cb74-pv57p"
+          },
+          "value": "0.0033329181982422436"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "billing-service-7f5776d9cd-6mv4d"
+          },
+          "value": "0.05706280955548837"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpi-service-66d978db99-5mcjl"
+          },
+          "value": "0.0024535467446706034"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpp-gateway-7649766cb8-jh2bm"
+          },
+          "value": "0.11494034800314779"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "anomaly-service-84689567c9-g75xn"
+          },
+          "value": "0.012693284679586312"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "station-simulator-67f744bc85-r62qq"
+          },
+          "value": "0.002721358985882395"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "session-service-679fcc7d79-q9299"
+          },
+          "value": "0.31619013334018925"
+        }
+      ]
+    },
+    "cpu_throttled_ratio": {
+      "query": "sum by (namespace, pod) (increase(container_cpu_cfs_throttled_periods_total{namespace=~\"chargeflow|observability\",container!=\"\",container!=\"POD\"}[404s])) / sum by (namespace, pod) (increase(container_cpu_cfs_periods_total{namespace=~\"chargeflow|observability\",container!=\"\",container!=\"POD\"}[404s]))",
+      "result": [
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "kafka-0"
+          },
+          "value": "0.18495132859773744"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "redis-0"
+          },
+          "value": "0.004510480233483683"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "postgres-0"
+          },
+          "value": "0.0027925160569673272"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "api-dashboard-6cc6c9cb74-pv57p"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "billing-service-7f5776d9cd-6mv4d"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpi-service-66d978db99-5mcjl"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpp-gateway-7649766cb8-jh2bm"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "session-service-679fcc7d79-q9299"
+          },
+          "value": "0.012728719172633253"
+        }
+      ]
+    },
+    "memory_working_set_max": {
+      "query": "max_over_time(sum by (namespace, pod) (container_memory_working_set_bytes{namespace=~\"chargeflow|observability\",container!=\"\",container!=\"POD\"})[404s:15s])",
+      "result": [
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "alertmanager-kps-alertmanager-0"
+          },
+          "value": "39436288"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "prometheus-kps-prometheus-0"
+          },
+          "value": "334757888"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "grafana-566c95f479-7d745"
+          },
+          "value": "470048768"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "kps-operator-8648fc5875-8xjv8"
+          },
+          "value": "27820032"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "kube-prometheus-stack-kube-state-metrics-5b5b7bc48d-mjvj4"
+          },
+          "value": "22151168"
+        },
+        {
+          "labels": {
+            "namespace": "observability",
+            "pod": "tempo-0"
+          },
+          "value": "274882560"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "kafka-0"
+          },
+          "value": "867201024"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "redis-0"
+          },
+          "value": "51023872"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "postgres-0"
+          },
+          "value": "361787392"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "api-dashboard-6cc6c9cb74-pv57p"
+          },
+          "value": "252870656"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "billing-service-7f5776d9cd-6mv4d"
+          },
+          "value": "258867200"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpi-service-66d978db99-5mcjl"
+          },
+          "value": "255299584"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "ocpp-gateway-7649766cb8-jh2bm"
+          },
+          "value": "489791488"
+        },
+        {
+          "labels": {
+            "namespace": "chargeflow",
+            "pod": "session-service-679fcc7d79-q9299"
+          },
+          "value": "322052096"
+        }
+      ]
+    },
+    "hikari_active_max": {
+      "query": "max by (application) (max_over_time(hikaricp_connections_active[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "api-dashboard"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "ocpi-service"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "3"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "3"
+        }
+      ]
+    },
+    "hikari_pending_max": {
+      "query": "max by (application) (max_over_time(hikaricp_connections_pending[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "api-dashboard"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "ocpi-service"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0"
+        }
+      ]
+    },
+    "hikari_max": {
+      "query": "max by (application) (hikaricp_connections_max)",
+      "result": [
+        {
+          "labels": {
+            "application": "api-dashboard"
+          },
+          "value": "10"
+        },
+        {
+          "labels": {
+            "application": "ocpi-service"
+          },
+          "value": "10"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "10"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "12"
+        }
+      ]
+    },
+    "hikari_acquire_max_s": {
+      "query": "max by (application) (max_over_time(hikaricp_connections_acquire_seconds_max[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "api-dashboard"
+          },
+          "value": "0.000369751"
+        },
+        {
+          "labels": {
+            "application": "ocpi-service"
+          },
+          "value": "0.000468411"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.000256166"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0.067804604"
+        }
+      ]
+    },
+    "hikari_usage_avg_s": {
+      "query": "sum by (application) (increase(hikaricp_connections_usage_seconds_sum[404s])) / sum by (application) (increase(hikaricp_connections_usage_seconds_count[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "api-dashboard"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "ocpi-service"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.004347649131332764"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0.0039742356068342595"
+        }
+      ]
+    },
+    "listener_avg_s": {
+      "query": "sum by (application) (increase(spring_kafka_listener_seconds_sum[404s])) / sum by (application) (increase(spring_kafka_listener_seconds_count[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.0046012288401468485"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0.005069207305277466"
+        }
+      ]
+    },
+    "listener_max_s": {
+      "query": "max by (application) (max_over_time(spring_kafka_listener_seconds_max[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.316401062"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0.706907684"
+        }
+      ]
+    },
+    "listener_busy_threads_peak": {
+      "query": "max_over_time(sum by (application) (rate(spring_kafka_listener_seconds_sum[1m]))[404s:15s])",
+      "result": [
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.24498916737777782"
+        },
+        {
+          "labels": {
+            "application": "anomaly-service"
+          },
+          "value": "0.0006629383704144592"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "2.333546539333333"
+        }
+      ]
+    },
+    "kafka_send_avg_s": {
+      "query": "sum by (application) (increase(spring_kafka_template_seconds_sum[404s])) / sum by (application) (increase(spring_kafka_template_seconds_count[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "ocpp-gateway"
+          },
+          "value": "0.0018241301225728533"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.001073435923277954"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0.0011070236834770054"
+        }
+      ]
+    },
+    "kafka_send_max_s": {
+      "query": "max by (application) (max_over_time(spring_kafka_template_seconds_max[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "ocpp-gateway"
+          },
+          "value": "0.135895443"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.053302676"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0.195906396"
+        }
+      ]
+    },
+    "gc_pause_max_s": {
+      "query": "max by (application) (max_over_time(jvm_gc_pause_seconds_max[404s]))",
+      "result": [
+        {
+          "labels": {
+            "application": "api-dashboard"
+          },
+          "value": "0.002"
+        },
+        {
+          "labels": {
+            "application": "ocpi-service"
+          },
+          "value": "0.001"
+        },
+        {
+          "labels": {
+            "application": "ocpp-gateway"
+          },
+          "value": "0.058"
+        },
+        {
+          "labels": {
+            "application": "billing-service"
+          },
+          "value": "0.002"
+        },
+        {
+          "labels": {
+            "application": "session-service"
+          },
+          "value": "0.113"
+        }
+      ]
+    },
+    "pod_restarts": {
+      "query": "sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace=\"chargeflow\"}[404s]))",
+      "result": [
+        {
+          "labels": {
+            "pod": "kafka-0"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "pod": "postgres-0"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "pod": "redis-0"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "pod": "api-dashboard-6cc6c9cb74-pv57p"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "pod": "ocpi-service-66d978db99-5mcjl"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "pod": "billing-service-7f5776d9cd-6mv4d"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "pod": "ocpp-gateway-7649766cb8-jh2bm"
+          },
+          "value": "0"
+        },
+        {
+          "labels": {
+            "pod": "session-service-679fcc7d79-q9299"
+          },
+          "value": "0"
+        }
+      ]
+    },
+    "_evaluated_at": 1796184938,
+    "_window": "404s"
+  },
+  "docker_stats": {
+    "chargeflow-control-plane": {
+      "samples": 33,
+      "cpu_percent_max": 162.27,
+      "cpu_percent_avg": 115.7,
+      "mem_usage_last": "5.272GiB / 46.94GiB"
+    },
+    "chargeflow-k6-20261202-040828-300st": {
+      "samples": 27,
+      "cpu_percent_max": 24.81,
+      "cpu_percent_avg": 16.2,
+      "mem_usage_last": "156.2MiB / 46.94GiB"
+    }
+  }
+}

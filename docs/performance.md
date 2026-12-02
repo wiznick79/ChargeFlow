@@ -1,34 +1,30 @@
 # Performance: k6 load test on kind
 
-**These measurements were taken before Phase 3.** Since then session-service runs a second listener container
-(`CdrSpendListener`, group `session-service-spend`, default concurrency 3) that does an extra transaction per CDR
-(advisory lock, spend upsert, evaluation). The per-CDR work of that listener has not been load-tested, and the
-numbers below do not include it. `load-test.ps1` now also waits for that group to drain.
-
-Everything on this page was measured on 2026-12-01 on one desktop and comes from the raw files in
-[`load/results`](../load/results). Measured values are not estimated or extrapolated. Where a
-number is derived from measured ones, the text says so and shows the arithmetic. Decimals shown
-here are **truncated, never rounded up**; the raw values are in the JSON file named in each row.
+Everything on this page was measured on one desktop and comes from the raw files in
+[`load/results`](../load/results). The current numbers are from 2026-12-02 on the Phase 3 build (including the
+second session-service listener, `CdrSpendListener`, group `session-service-spend`). The earlier Phase 2 numbers
+(2026-12-01, before that listener existed) are kept at the end for comparison. Measured values are not estimated
+or extrapolated. Where a number is derived from measured ones, the text says so and shows the arithmetic.
+Decimals shown here are **truncated, never rounded up**; the raw values are in the JSON file named in each row.
 
 ## Headline
 
-**The event-latency SLO (99 % of station events applied within 2 s) held at 100 stations. At 300
-stations it was at its edge: three runs gave SLIs of 0.9952, 0.8688 and 1.0000, so one of the three
-failed. At 600 stations it collapsed to 0.0908.** The OCPP round trip never came close to its
-threshold. The p95 was at most 13 ms and every check passed in every run, so the k6 thresholds
-(which only look at the gateway) passed even when the SLO failed. `load-test.ps1` now also fails on
-the SLI; see [Exit codes](#exit-codes).
+**The event-latency SLO (99 % of station events applied within 2 s) held at 100 stations, failed at 300 stations
+with listener concurrency 3, and failed at 600 stations with both 3 and 6 threads.** The limit is the number of
+session-service listener threads, not Postgres commit latency: doubling the threads from 3 to 6 raised the SLI at
+600 stations from 0.0928 to 0.5134 and at 300 stations from 0.9310 to 1, while the per-event time hardly moved.
+Six threads (one per partition of `ocpp.station-events`) is still not enough for the SLO at 600 stations.
 
-At 600 stations the limit is proven: session-service's three Kafka listener threads were saturated.
-Each thread handles one event at a time, at 4.70 to 6.16 ms per event on average by run, most of it
-while holding a database connection. Peak busy threads were 2.98 of 3, and committed lag was 79,390 events when k6
-stopped. CPU was not the limit: the session-service pod peaked at 0.384 of its 1-CPU limit and the
-whole kind node at 257.28 % of one host CPU (out of 2,400 %).
+| | 300 stations | 600 stations |
+|---|---|---|
+| Concurrency 3 (Hikari pool 10) | SLI 0.9310, failed | SLI 0.0928, failed, 94,188 events behind when k6 ended |
+| Concurrency 6 (Hikari pool 12) | SLI 1, passed | SLI 0.5134, failed, 7,591 events behind when k6 ended |
 
-At 300 stations, the measured peak demand needed only about 62 to 73 % of those three threads (see
-the arithmetic below). The failing run was tipped by a transient stall that was not diagnosed.
-Postgres commit latency and listener concurrency are equal suspects for the per-event cost. See
-[Bottleneck](#bottleneck).
+The OCPP round trip never came close to its threshold: p95 was at most 9 ms and every check passed in every run,
+so the k6 thresholds (which only look at the gateway) passed in all six runs even when the SLO failed. Exit codes
+(see [Exit codes](#exit-codes)) were 98 (SLI below target) for 300 at concurrency 3 and for both 600 runs, and 0
+for the rest. Each configuration at 300 and 600 stations was run once, so see [Bottleneck](#bottleneck) for how
+much the comparison can carry.
 
 ## What the test does
 
@@ -45,8 +41,8 @@ Postgres commit latency and listener concurrency are equal suspects for the per-
   - `StopTransaction`
 
   That is 9 CALLs per session. 8 of them produce a Kafka event; `Authorize` does not.
-- **Scenario.** `ramping-vus`: 0 to N stations over 1 minute, then hold N for 5 minutes. This is the
-  brief's full length; nothing was shortened.
+- **Scenario.** `ramping-vus`: 0 to N stations over 1 minute, then hold N for 5 minutes (`-Duration 5m`,
+  `-Ramp 1m`, the defaults). Same as Phase 2; nothing was shortened.
 - **Metrics and thresholds.** `ocpp_call_rtt_ms` measures CALL sent to CALLRESULT received;
   `sessions_completed` counts sessions. The thresholds are `ocpp_call_rtt_ms p(95) < 500` and
   `checks rate > 0.99`. A check fails on a CALLERROR, a non-Accepted status, a 10 s timeout, or a
@@ -56,13 +52,14 @@ Postgres commit latency and listener concurrency are equal suspects for the per-
   Desktop's host port forwarding.
 - **No other traffic.** `load-test.ps1` scales the `station-simulator` Deployment to 0 before the
   run, waits 20 s, and restores the previous replica count afterwards. It does the same for
-  `anomaly-service` when that Deployment exists: k6 uses one card for every VU, so the service would only
-  report card overlaps and add load on the shared Postgres.
-- **Drain.** After k6 ends, the script waits until both consumer groups (`session-service`,
-  `billing-service`) have **committed** lag 0, read with `kafka-consumer-groups.sh --describe`
-  inside `kafka-0`. It then waits 30 s for a final scrape.
+  `anomaly-service`: k6 uses one card for every VU, so the service would only report card overlaps and add load
+  on the shared Postgres.
+- **Drain.** After k6 ends, the script waits until the three consumer groups (`session-service`,
+  `session-service-spend`, `billing-service`) have **committed** lag 0, read with
+  `kafka-consumer-groups.sh --describe` inside `kafka-0`. It then waits 30 s for a final scrape.
 - **Prometheus window.** The queries cover k6 start to the end of the drain, so events applied
   late still count, as late.
+- **Between runs** the driver waited 6 minutes, so the 5 m rolling SLI of one run does not leak into the next.
 
 ### Exit codes
 
@@ -73,266 +70,262 @@ Postgres commit latency and listener concurrency are equal suspects for the per-
 - otherwise 98 when the window SLI is below `-SloTarget` (default 0.99)
 - otherwise 0
 
-Each case prints a warning. The runs below were made before this was added; all of them exited 0.
-With the current script, 300 (B) and 600 would exit 98.
+Each case prints a warning.
 
 ## Environment
+
+The same desktop as Phase 2.
 
 | | |
 |---|---|
 | CPU | 13th Gen Intel Core i7-13700KF, 16 cores / 24 threads |
 | RAM | 95.8 GB (host, as reported by Windows) |
 | OS | Windows 11 Pro 10.0.26300 |
-| Docker | Docker Desktop 4.101.0, engine 29.10.1, WSL 2.7.3.0, kernel 6.6.114.1-microsoft-standard-WSL2 |
-| Docker / WSL limits | no `.wslconfig`; Docker reports 24 CPUs and 46.94 GiB memory |
-| kind | v0.33.0, one node `kindest/node:v1.37.0` (containerd 2.3.4); no CPU or memory limit on the node container; node capacity 24 CPU, 48068 Mi |
+| Docker | Docker Desktop, engine 29.10.1; Docker reports 24 CPUs and 46.94 GiB memory |
+| kind | v0.33.0, one node (kubelet v1.37.0); no CPU or memory limit on the node container; node capacity 24 CPU, 49,221,648 Ki |
 | k6 | `grafana/k6:2.4.0`, in a container on the same host |
-| Cluster | `./scripts/kind-up.ps1 -WithObservability` with freshly built `:dev` images (commit `66e2271` plus this task's uncommitted files, none of which touch the services) |
-| metrics-server | not installed in kind, so `kubectl top` is unavailable. Per-pod CPU and memory come from Prometheus cAdvisor metrics (`container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`, `container_cpu_cfs_*`). The node and the k6 container come from `docker stats` every 10 s. |
+| Cluster | `./scripts/kind-up.ps1 -WithObservability` with images built from commit `ac39f80` (clean tree), freshly created for these runs; 0 pod restarts in every window |
+| metrics-server | not installed in kind. Per-pod CPU and memory come from Prometheus cAdvisor metrics, the node and the k6 container from `docker stats` every 10 s |
 | Postgres storage | kind's `standard` local-path volume on the node's filesystem inside Docker Desktop's WSL 2 VM |
 
-Chart values in effect (`deploy/helm/chargeflow/values.yaml`, `deploy/helm/chargeflow-infra/values.yaml`):
+Chart values in effect (`deploy/helm/chargeflow/values.yaml` before the `perf` commit that follows these runs,
+`deploy/helm/chargeflow-infra/values.yaml`):
 
 | Pod | Replicas | CPU request / limit | Memory request / limit |
 |---|---|---|---|
 | ocpp-gateway, session-service, billing-service, api-dashboard | 1 each | 100m / 1 | 320Mi / 640Mi (JVM heap 75 % of the limit) |
-| station-simulator | 0 during the runs (1 otherwise) | 50m / 500m | 256Mi / 384Mi |
-| kafka (KRaft, single broker; `ocpp.station-events` has 6 partitions) | 1 | 200m / 1 | 512Mi / 1Gi |
+| station-simulator, anomaly-service | 0 during the runs | | |
+| kafka (KRaft, single broker; `ocpp.station-events` and `billing.cdr-created` have 6 partitions) | 1 | 200m / 1 | 512Mi / 1Gi |
 | postgres 16 | 1 | 100m / 1 | 128Mi / 512Mi |
 | redis 7 | 1 | 50m / 500m | 64Mi / 256Mi |
-| Prometheus | 1 | 100m / none | 400Mi / 1536Mi |
-| Tempo | 1 | 50m / none | 128Mi / 768Mi |
 
-Other settings that matter:
+Settings that differ between the two configurations (session-service only; billing-service stayed at
+concurrency 3 and pool 10 throughout):
 
-- `spring.kafka.listener.concurrency: 3` in session-service and billing-service
-- Hikari default pool of 10
-- Spring profile `dev`, so `dev.chargeflow` logs at DEBUG
-- `tracing.enabled=true` with 10 % sampling
-- ServiceMonitor scrape interval 15 s
+| | Concurrency 3 runs | Concurrency 6 runs |
+|---|---|---|
+| `spring.kafka.listener.concurrency` | 3 (`application.yml` default) | **6** |
+| Hikari `maximum-pool-size` | 10 (Spring default) | **12** |
+| How it was set | chart defaults | `helm upgrade --reuse-values --set services.session-service.env.SPRING_KAFKA_LISTENER_CONCURRENCY=6 --set services.session-service.env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=12`, then waited for the rollout and checked the variables in the pod |
 
-Commands:
+**The override applies to both session-service listeners.** `spring.kafka.listener.concurrency` is a global
+Spring Boot property: both `StationEventListener` (group `session-service`, `ocpp.station-events`) and
+`CdrSpendListener` (group `session-service-spend`, `billing.cdr-created`) use the same container factory and
+neither sets its own `concurrency`. At 6 that is 2 containers x 6 threads = up to 12 database connections, hence
+the pool of 12. The CDR topic carries about one record per session (32,138 at 600 stations against 257,704
+station events), so the spend containers are nearly idle and the extra threads that matter are the station-event
+ones.
+
+Other settings that matter (unchanged from Phase 2): Spring profile `dev` (so `dev.chargeflow` logs at DEBUG),
+`tracing.enabled=true` with 10 % sampling, ServiceMonitor scrape interval 15 s.
+
+Commands (the matrix was driven by a throwaway script that ran these in order with a 6 minute pause after each):
 
 ```powershell
 ./scripts/kind-up.ps1 -WithObservability
-./scripts/load-test.ps1 -Stations 1 -Duration 20s -Ramp 5s
+./scripts/load-test.ps1 -Stations 1 -Duration 20s -Ramp 5s        # smoke
 ./scripts/load-test.ps1 -Stations 100 -Duration 5m
-./scripts/load-test.ps1 -Stations 300 -Duration 5m      # three times, see below
+./scripts/load-test.ps1 -Stations 300 -Duration 5m
+./scripts/load-test.ps1 -Stations 600 -Duration 5m
+helm --kube-context kind-chargeflow upgrade chargeflow deploy/helm/chargeflow -n chargeflow --reuse-values `
+  --set services.session-service.env.SPRING_KAFKA_LISTENER_CONCURRENCY=6 `
+  --set services.session-service.env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=12 --wait
+./scripts/load-test.ps1 -Stations 300 -Duration 5m
 ./scripts/load-test.ps1 -Stations 600 -Duration 5m
 ./scripts/kind-down.ps1
 ```
 
 ## Results
 
-All runs were on the same cluster: installed at 02:05 UTC, never redeployed, 0 pod restarts. They
-ran in this order:
+All runs were on the same cluster, in the order below. The smoke run passed (2 sessions, 17 events, SLI 1).
 
-1. a first 100-station attempt (superseded, see Caveats)
-2. 300 (A)
-3. 100
-4. 300 (B)
-5. 300 (C)
-6. a first 600-station run (superseded)
-7. 1 (smoke)
-8. 600
+| Stations | Concurrency | Run (raw files) | Exit code | Checks failed | RTT p95 / p99 / max (ms) | Sessions completed (k6) | CDRs created | Gateway peak msg/s (1 m rate) | Peak sessions/min | Events applied | **SLI (within 2 s)** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 3 | [`20261202-031325-1st`](../load/results/20261202-031325-1st.json) | 0 | 0 of 20 | 7 / 22 / 26 | 2 | 2 | 0.88 | 5.33 | 17 | 1 |
+| 100 | 3 | [`20261202-032115-100st`](../load/results/20261202-032115-100st.json) | 0 | 0 of 48,440 | 3 / 24 / 71 | 5,360 | 5,360 | 149.73 | 999.99 | 42,980 | **1** (42,980 of 42,980) |
+| 300 | 3 | [`20261202-033441-300st`](../load/results/20261202-033441-300st.json) | **98** | 0 of 145,239 | 7 / 37 / 109 | 16,071 | 16,071 | 449.4 | 3,005.33 | 128,868 | **0.9310** (119,978 of 128,868) |
+| 600 | 3 | [`20261202-034807-600st`](../load/results/20261202-034807-600st.json) | **98** | 0 of 290,514 | 8 / 37 / 83 | 32,146 | 32,146 | 897.11 | 5,981.33 | 257,768 | **0.0928** (23,941 of 257,768) |
+| 300 | 6 | [`20261202-040828-300st`](../load/results/20261202-040828-300st.json) | 0 | 0 of 145,239 | 8 / 38 / 137 | 16,071 | 16,071 | 448.95 | 2,996 | 128,868 | **1** (128,868 of 128,868) |
+| 600 | 6 | [`20261202-042153-600st`](../load/results/20261202-042153-600st.json) | **98** | 0 of 290,442 | 9 / 38 / 81 | 32,138 | 32,138 | 897.04 | 5,985.33 | 257,704 | **0.5134** (132,316 of 257,704) |
 
-| Stations | Run (raw files) | k6 thresholds | Checks failed | RTT p95 / p99 / max (ms) | Sessions completed (k6) | CDRs created | Gateway peak msg/s (1 m rate) | Peak sessions/min (1 m rate of StopTransaction × 60) | Events applied | **SLI (≤ 2 s)** |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | [`20261201-042034-1st`](../load/results/20261201-042034-1st.json) | pass | 0 of 20 | 2 / 2 / 2 | 2 | 2 | 0.42 | 2.66 | 17 | 1 (17 of 17) |
-| 100 | [`20261201-022852-100st`](../load/results/20261201-022852-100st.json) | pass | 0 of 48,395 | 3 / 23 / 71 | 5,355 | 5,355 | 149.73 | 999.99 | 42,940 | **1** (42,940 of 42,940) |
-| 300 (A) | [`20261201-022025-300st`](../load/results/20261201-022025-300st.json) | pass | 0 of 145,230 | 13 / 27 / 93 | 16,070 | 16,070 | 448.48 | 2,993.33 | 128,760 | **0.9952** (128,150 of 128,760) |
-| 300 (B) | [`20261201-023620-300st`](../load/results/20261201-023620-300st.json) | pass | 0 of 145,239 | 6 / 28 / 124 | 16,071 | 16,071 | 449.11 | 2,999.99 | 128,868 | **0.8688** (111,972 of 128,868) |
-| 300 (C) | [`20261201-040205-300st`](../load/results/20261201-040205-300st.json) | pass | 0 of 145,185 | 8 / 28 / 371 | 16,065 | 16,065 | 449.75 | 2,998.66 | 128,820 | **1** (128,820 of 128,820) |
-| 600 | [`20261201-042232-600st`](../load/results/20261201-042232-600st.json) | pass | 0 of 290,550 | 11 / 29 / 88 | 32,150 | 32,150 | 897.86 | 6,001.33 | 257,800 | **0.0908** (23,429 of 257,800) |
+(Each row's `.cluster.json` sits next to its k6 summary.)
 
-- **k6 rates.** Averaged over the whole run (361 to 362 s, ramp and tail included), `ws_msgs_sent`
-  was 134.05 msg/s at 100 stations, 402.17 to 403.41 at 300 and 804.84 at 600. k6 session rates
-  over the same time were 14.83/s, 44.50 to 44.63/s and 89.05/s.
-- **Events applied and the SLI** are exact counter differences between k6 start and the end of the
-  drain, summed over the session-service pod. The counters are
-  `chargeflow_session_event_latency_seconds_count` and its `le="2.0"` bucket, computed as
-  `x - x offset W`, not `increase()`. Check: events applied equals k6 answered CALLs
-  (`ws_msgs_received`) minus one `Authorize` per k6 session in every run except 300 (A). For
-  example, at 600: 289,950 - 32,150 = 257,800. For 300 (A): 144,930 - 16,070 = 128,860, against
-  128,760 applied.
-- **Nothing lost.** CDRs created equals completed sessions in every run (`/api/stats/summary`
-  before and after), and `sessions.active` was the same before and after each run. Nothing was
-  lost or dead-lettered, only late.
-- **Committed lag.** It was recorded from the 1-station smoke on, after the drain check was fixed
-  (see Caveats): 0 at 1 station, and **79,390** at 600 stations, which took **222 s** to drain.
-- **Client-side lag.** `kafka_consumer_fetch_manager_records_lag_max` peaked at:
-
-  | | 100 | 300 (A) | 300 (B) | 300 (C) | 600 |
-  |---|---|---|---|---|---|
-  | `records_lag_max` | 0 | 0 | 231 | 0 | 15,082 |
-  | summed per-partition `records_lag` | 0 | 0 | 276 | 0 | 62,441 |
-
-  This metric counts from the fetch position, so it under-reports lag. It is what the Grafana
-  panel shows.
-- **Event latency quantiles** are `histogram_quantile` estimates (linear interpolation inside a
-  bucket), in seconds:
+- **Events applied and the SLI** are exact counter differences between k6 start and the end of the drain, summed
+  over the session-service pod, from `chargeflow_session_event_latency_seconds_count` and its `le="2.0"` bucket,
+  as in Phase 2. The 300 and 600 station runs again apply exactly the events k6 caused (for example 128,868 at 300
+  stations in both configurations).
+- **Nothing lost.** CDRs created equals completed sessions in every run. Nothing was lost or dead-lettered, only
+  late.
+- **Event latency quantiles** (`histogram_quantile` estimates, seconds). The buckets are 0.1, 0.25, 0.5, 1, 2, 5 s
+  and +Inf; "5" is the largest finite bucket bound, meaning "more than 2 s", not a measured 5 s:
 
   | | p50 | p95 | p99 |
   |---|---|---|---|
-  | 100 | 0.050 | 0.096 | 0.181 |
-  | 300 (A) | 0.059 | 0.524 | 1.744 |
-  | 300 (B) | 0.067 | 5 | 5 |
-  | 300 (C) | 0.077 | 0.242 | 0.466 |
-  | 600 | 5 | 5 | 5 |
+  | 100, c3 | 0.050 | 0.095 | 0.099 |
+  | 300, c3 | 0.063 | 3.06 | 5 |
+  | 600, c3 | 5 | 5 | 5 |
+  | 300, c6 | 0.050 | 0.096 | 0.154 |
+  | 600, c6 | 1.57 | 5 | 5 |
 
-  The buckets are 0.1, 0.25, 0.5, 1, 2, 5 s and +Inf. "5" is the largest finite bucket bound,
-  which Prometheus returns when the quantile lies above it. It means "more than 2 s", not a measured
-  5 s.
+- **Committed lag when k6 ended, and time to drain** (read with `kafka-consumer-groups.sh`):
+
+  | | `session-service` | `session-service-spend` | `billing-service` | Drain time after k6 |
+  |---|---|---|---|---|
+  | 100, c3 | 0 | 0 | 0 | 13 s |
+  | 300, c3 | 0 | 0 | 0 | 12 s |
+  | 600, c3 | **94,188** | 4 | 1 | **294 s** |
+  | 300, c6 | 0 | 0 | 0 | 12 s |
+  | 600, c6 | **7,591** | 3 | 0 | **47 s** |
+
+  The 300-station c3 run shows 0 at the moment k6 ended, but it had a backlog during the run: client-side
+  `records_lag_max` peaked at 110 (summed per partition 156) and the SLI failed. Client-side lag counts from the
+  fetch position and under-reports; peaks for the other runs were 0 (100, c3), 0 (300, c6), 17,195 / 79,241
+  (600, c3) and 3,700 / 5,386 (600, c6) for max / summed.
 
 ## CPU and memory per pod
 
-Each cell shows, over the evaluation window (k6 start to the end of the drain):
+Over the evaluation window (k6 start to the end of the drain): average / maximum of the 1 m CPU rate sampled every
+15 s in cores, the share of CFS periods in which the container was throttled, and the maximum working-set memory.
+Truncated to 0.001 core, 0.1 % and 1 MiB. Raw values are `cpu_cores_avg`, `cpu_cores_max`, `cpu_throttled_ratio`
+and `memory_working_set_max` in the `.cluster.json` files.
 
-- the average and maximum of the 1 m CPU rate, sampled every 15 s, in cores
-- the share of CFS periods in which the container was throttled
-- the maximum working-set memory
-
-Truncated to 0.001 core, 0.1 % and 1 MiB. The raw values are `cpu_cores_avg`, `cpu_cores_max`,
-`cpu_throttled_ratio` and `memory_working_set_max` in the `.cluster.json` files.
-
-| Pod (limit) | 100 | 300 (B, failed) | 300 (C, passed) | 600 |
-|---|---|---|---|---|
-| ocpp-gateway (1 CPU, 640Mi) | 0.060 / 0.095 cores, 0.0 %, 366 MiB | 0.124 / 0.174, 0.0 %, 394 | 0.101 / 0.152, 0.0 %, 398 | 0.123 / 0.254, 0.0 %, 542 |
-| session-service (1, 640Mi) | 0.116 / 0.154, 0.0 %, 293 | 0.248 / 0.333, 0.0 %, 302 | 0.214 / 0.285, 0.0 %, 313 | 0.272 / 0.384, 0.0 %, 349 |
-| billing-service (1, 640Mi) | 0.031 / 0.039, 0.0 %, 239 | 0.071 / 0.094, 0.0 %, 240 | 0.062 / 0.083, 0.0 %, 247 | 0.085 / 0.119, 0.0 %, 248 |
-| api-dashboard (1, 640Mi) | 0.004 / 0.010, 0.0 %, 240 | 0.004 / 0.021, 0.0 %, 242 | 0.002 / 0.005, 0.0 %, 251 | 0.002 / 0.007, 0.0 %, 254 |
-| kafka (1, 1Gi) | 0.236 / 0.279, 15.2 %, 648 | 0.289 / 0.343, 16.4 %, 687 | 0.257 / 0.309, 15.3 %, 801 | 0.323 / 0.435, 22.8 %, 832 |
-| postgres (1, 512Mi) | 0.087 / 0.115, 0.0 %, 139 | 0.214 / 0.281, 0.2 %, 171 | 0.194 / 0.266, 0.1 %, 203 | 0.280 / 0.402, 0.2 %, 287 |
-| redis (0.5, 256Mi) | 0.043 / 0.056, 0.5 %, 45 | 0.081 / 0.100, 1.0 %, 55 | 0.068 / 0.092, 0.5 %, 45 | 0.096 / 0.144, 2.2 %, 93 |
-
-Observability pods at 600 stations: Prometheus 0.008 / 0.011 cores, 307 MiB; Grafana 0.010 / 0.012,
-444 MiB; Tempo 0.013 / 0.041, 371 MiB.
-
-**The machine (`docker stats`, 100 % = one host CPU, out of 2,400 %):**
-
-| | 100 | 300 (A) | 300 (B) | 300 (C) | 600 |
+| Pod (limit) | 100, c3 | 300, c3 | 600, c3 | 300, c6 | 600, c6 |
 |---|---|---|---|---|---|
-| kind node, peak CPU | 109.74 % | 246.8 % | 192.34 % | 208.79 % | 257.28 % |
-| k6 container, peak CPU | 10.25 % | 25.71 % | 22.95 % | 23.87 % | 45.83 % |
-| kind node memory at the last sample | 4.343 GiB | 4.172 GiB | 4.422 GiB | 4.541 GiB | 4.987 GiB |
-| k6 memory at the last sample | 59.34 MiB | (container already gone) | 144.2 MiB | 146 MiB | 272.3 MiB |
+| session-service (1 CPU, 640Mi) | 0.150 / 0.271, 0.4 %, 298 MiB | 0.276 / 0.359, 0.2 %, 306 | 0.293 / 0.452, 0.0 %, 351 | 0.316 / 0.446, 1.2 %, 307 | **0.402 / 0.583, 0.2 %, 362** |
+| postgres (1, 512Mi) | 0.087 / 0.110, 0.0 %, 122 | 0.236 / 0.296, 0.1 %, 170 | 0.292 / 0.446, 0.3 %, 247 | 0.233 / 0.307, 0.2 %, 345 | 0.408 / 0.539, 0.6 %, 368 |
+| kafka (1, 1Gi) | 0.245 / 0.336, 16.3 %, 529 | 0.290 / 0.420, 17.5 %, 639 | 0.369 / 0.545, 26.5 %, 734 | 0.323 / 0.417, 18.4 %, 827 | 0.364 / 0.484, 20.8 %, 860 |
+| ocpp-gateway (1, 640Mi) | 0.084 / 0.197, 0.2 %, 282 | 0.120 / 0.177, 0.0 %, 342 | 0.111 / 0.260, 0.0 %, 431 | 0.114 / 0.161, 0.0 %, 467 | 0.176 / 0.263, 0.0 %, 481 |
+| billing-service (1, 640Mi) | 0.051 / 0.094, 0.0 %, 242 | 0.065 / 0.084, 0.0 %, 243 | 0.071 / 0.108, 0.0 %, 245 | 0.057 / 0.074, 0.0 %, 246 | 0.090 / 0.121, 0.0 %, 249 |
 
-The memory figures are **at the last sample, not peaks**: the sampler kept only the last memory
-reading. Docker reports 46.94 GiB available. **The machine was not the limit.**
+**Concurrency 6 at 600 stations kept session-service at a peak of 0.583 of its 1-CPU limit** (average 0.402,
+throttled in 0.2 % of periods). Postgres peaked at 0.539 cores. The kind node peaked at 269.94 % of one host CPU
+(out of 2,400 %) and the k6 container at 47.48 %, so the machine was not the limit. Kafka was throttled in 16 to 26
+% of periods in every run, as in Phase 2, at an average use of at most 0.369 cores.
 
 ## Bottleneck
 
-Evidence from the `.cluster.json` files (300 (A) predates these queries). Values are truncated to
-two decimals of a millisecond or thread, and three decimals of a core:
+Evidence from the `.cluster.json` files. "Listener time" and "listener threads busy" come from
+`spring_kafka_listener_seconds*`, which counts both session-service listener containers; the CDR spend container
+handles about one record per 8 station events, so it is a small part of the totals. Values are truncated.
 
-| | 100 | 300 (B, failed) | 300 (C, passed) | 600 |
-|---|---|---|---|---|
-| Listener time per record, avg (`spring_kafka_listener_seconds`) | 5.23 ms | 5.52 ms | 4.70 ms | 6.16 ms |
-| DB connection held per use, avg (`hikaricp_connections_usage_seconds`) | 4.00 ms | 4.30 ms | 3.51 ms | 4.92 ms |
-| Slowest single record (max of `spring_kafka_listener_seconds_max`) | 1.235 s | 1.235 s | 1.222 s | 0.310 s |
-| Listener threads busy, peak 1 m average (of 3) | 0.76 | **2.98** | 1.94 | **2.98** |
-| Hikari active max / pending max / acquire max | 3 / 0 / 0.42 ms | 3 / 0 / 0.42 ms | 3 / 0 / 0.32 ms | 3 / 0 / 0.31 ms |
-| session-service CPU max (limit 1) / throttled | 0.154 / 0.0 % | 0.333 / 0.0 % | 0.285 / 0.0 % | 0.384 / 0.0 % |
-| Committed lag when k6 ended | not recorded | not recorded | not recorded | 79,390 |
-| SLI | 1 | 0.8688 | 1 | 0.0908 |
+| | 100, c3 | 300, c3 | 600, c3 | 300, c6 | 600, c6 |
+|---|---|---|---|---|---|
+| Listener time per record, avg | 4.83 ms | 5.31 ms | 6.92 ms | 5.06 ms | 7.02 ms |
+| DB connection held per use, avg (`hikaricp_connections_usage_seconds`) | 3.72 ms | 4.20 ms | 5.78 ms | 3.97 ms | 5.87 ms |
+| Slowest single record | 0.797 s | 1.033 s | 1.036 s | 0.706 s | 0.602 s |
+| Listener threads busy, peak 1 m average | 0.76 | 3.35 | 3.46 | 2.33 | 6.46 |
+| Threads available (both containers) | 6 | 6 | 6 | 12 | 12 |
+| Hikari active max / pool max / pending max | 3 / 10 / 0 | 5 / 10 / 0 | 6 / 10 / 0 | 3 / 12 / 0 | 8 / 12 / 0 |
+| Hikari acquire max | 0.45 ms | 0.31 ms | 2.22 ms | 67.8 ms | 4.34 ms |
+| session-service CPU max (limit 1) | 0.271 | 0.359 | 0.452 | 0.446 | 0.583 |
+| Committed lag when k6 ended (`session-service`) | 0 | 0 | 94,188 | 0 | 7,591 |
+| SLI | 1 | 0.9310 | 0.0928 | 1 | 0.5134 |
 
-**How the work is done.** session-service handles events one at a time per listener thread, with
-`concurrency: 3` threads sharing the 6 partitions of `ocpp.station-events`. An event costs 4.70 to
-6.16 ms of listener time on average (by run), and 3.51 to 4.92 ms of that is spent holding a
-Postgres connection, which is the event's database transaction.
+(A busy figure above the thread count of the station-event container, such as 3.35 with 3 threads, is possible
+because the metric also contains the spend container and is a 1 m rate of seconds accumulated per completion, not
+a count of occupied threads. Read the busy figures as "saturated or not", not to two digits. The 67.8 ms acquire
+maximum in the 300 / c6 run is a one-off, with nothing pending; it is not explained here.)
 
-**Proven at 600 stations.** The listener threads were saturated. The derived demand needs about 4.9
-threads:
+**How the work is done.** Each listener thread handles one event at a time. An event costs 4.83 to 7.02 ms of
+listener time on average (by run), of which 3.72 to 5.87 ms is spent holding a Postgres connection, which is the
+event's database transaction. Per-event time rises with load (4.83 ms at 100 stations to about 7 ms at 600),
+whatever the thread count.
 
-- events per second: 897.86 gateway msg/s peak × 8/9 (Authorize makes no event) = 798 events/s
-- busy threads needed: 798 events/s × 6.16 ms ≈ 4.9
+**Conclusion: the limit was the number of listener threads, and 6 is the most this topic layout allows.**
 
-Only 3 threads exist. The measured busy figure was 2.98 of 3, committed lag reached 79,390, and the
-SLI fell to 0.0908.
+- *At 600 stations with 3 threads, demand exceeded capacity.* Events per second at peak: 897.11 gateway msg/s
+  x 8/9 (`Authorize` makes no event) = 797 events/s. Three threads at 6.92 ms each can do at most 3 / 0.00692 =
+  433 events/s. The backlog was 94,188 events when k6 ended and took 294 s to drain; SLI 0.0928.
+- *At 600 stations with 6 threads, capacity is about equal to demand.* Six threads at 7.02 ms can do at most 6 /
+  0.00702 = 854 events/s against 797 needed, 93 % busy. Throughput roughly doubled, the backlog at k6 end fell
+  from 94,188 to 7,591, the drain from 294 s to 47 s, and the SLI rose from 0.0928 to 0.5134. It still failed the
+  SLO: at 93 % utilisation any partition imbalance or hiccup builds a queue. What caused the remaining queue was
+  not diagnosed. Kafka was CFS-throttled in 20.8 % of periods but its average send times (1.4 to 1.8 ms) did not
+  show it as the limit.
+- *At 300 stations the SLI went from 0.9310 to 1, and the threads were not saturated on average either way.*
+  Demand is 449.4 x 8/9 = 399 events/s. Three threads at 5.31 ms are 399 x 0.00531 = 2.12 busy, 70 % of capacity;
+  six threads at 5.06 ms are 399 x 0.00506 = 2.02 busy, 33 %. The c3 run failed at 70 % average utilisation with a
+  client-side lag peak of 156 records, which is a transient backlog like Phase 2's failed 300 run (B), and the
+  extra headroom at c6 absorbed it. Across Phase 2 and now, 300 stations at concurrency 3 passed twice (0.9952,
+  1) and failed twice (0.8688, 0.9310). At concurrency 6 there is one run, a pass. That is consistent with
+  headroom, not proof of a pass rate.
+- *Postgres commit latency did not scale with concurrency.* Doubling the threads, and with them the concurrent
+  transactions (Hikari active max 6 to 8), changed the per-event cost by about +1.5 % at 600 stations (listener time
+  6.92 to 7.02 ms, connection held 5.78 to 5.87 ms) and -4.7 % at 300 stations (5.31 to 5.06 ms, 4.20 to 3.97
+  ms). If commits had queued on the WAL fsync of the shared volume, the per-event time would have risen with
+  concurrency. Postgres stayed at 0.539 cores peak.
+- *Commit latency is still the per-thread floor.* 3.72 to 5.87 ms of every event is a database transaction, so the
+  ceiling of 6 threads is about 854 events/s on this machine. **No WAL or fsync metrics were collected**, so how
+  much of that is fsync is not measured; the statement above is that it does not get worse with 6 concurrent
+  committers up to this load.
+- *Six is the cap for this layout.* `ocpp.station-events` has 6 partitions and a partition is read by one thread,
+  so more than 6 threads for the group gain nothing. Going beyond about 600 stations on this machine needs more
+  partitions as well as threads, or a cheaper event transaction.
 
-**Not proven at 300 stations.** By the same arithmetic, peak demand was about 449 × 8/9 = 399
-events/s. That is 399 × 4.70 ms ≈ 1.87 busy threads in run C and 399 × 5.52 ms ≈ 2.20 in run B,
-roughly 62 to 73 % of the three threads. Run B's peak of 2.98 busy threads is therefore not
-steady-state demand above capacity. It was a transient backlog: something stalled processing for
-a while, and the threads then ran flat out to catch up (client lag peaked at 276 records). What
-stalled was not identified. The single slowest record took about 1.2 s in runs 100, B and C alike,
-so one slow record does not explain B on its own.
+**Ruled out** (at every load):
 
-**Ruled out** (at every load, for the per-event cost):
+- **CPU.** session-service peaked at 0.583 of its 1-CPU limit and was throttled in at most 1.2 % of periods.
+- **The connection pool.** Pending connections were 0 in every run; acquiring one took at most 4.34 ms, except
+  the one-off 67.8 ms noted above. Hikari active reached 8 of 12 at 600 / c6.
+- **The gateway.** RTT p95 was at most 9 ms and the gateway used at most 0.263 cores.
+- **The machine.** See the CPU section.
 
-- **CPU.** session-service never used more than 0.384 of its 1-CPU limit and was not throttled.
-- **The connection pool.** At most 3 of 10 connections were active, one per listener thread.
-  Nothing waited for a connection, and acquiring one took at most 0.42 ms.
-- **The gateway.** RTT p95 was at most 13 ms, and the gateway used at most 0.254 cores.
+**Limits of this comparison.** One run per cell at 300 and 600 stations; 600 stations at 6 threads is a partial
+improvement, not a pass; fsync was not measured; the per-event numbers include the CDR spend container.
+Concurrency 6 was chosen from this evidence for session-service (see below); billing-service and anomaly-service
+stay at 3 and were not tested at 6.
 
-**Not ruled out, equal suspects for the per-event cost:**
+**What was changed from this.** The session-service default `spring.kafka.listener.concurrency` is now 6 and the
+kind chart sets the Hikari pool to 12 (commit `perf(session): listener concurrency 6, Hikari pool 12 on kind`).
+`values-azure.yaml` pins session-service to concurrency 3: the Azure pool is 3 and Postgres B_Standard_B1ms allows
+35 user connections, so concurrency 6 there needs a matching Hikari pool and a review of `postgres_sku_name`
+first (Terraform was not touched; ADR 0015 is not updated).
 
-- **Postgres commit latency.** 3.51 to 4.92 ms of each event is spent holding a connection. That
-  is mostly the transaction and its commit (WAL fsync) on a local-path volume inside the WSL 2 VM.
-  No Postgres metrics (WAL or commit timings) were collected. Postgres used at most 0.402 of its
-  1-CPU limit.
-- **Listener concurrency.** Three serial threads put a hard ceiling of 3 ÷ per-event time on
-  throughput, whatever the per-event time is.
-- **Kafka.** The broker was CFS-throttled in 15.2 to 22.8 % of periods in every run, even at 100
-  stations where the SLI was 1, at an average use of at most 0.323 of its 1-CPU limit. Average Kafka
-  send times stayed between 0.761 and 1.707 ms, so it did not show up as the limit, but it is not
-  excluded as the cause of run B's stall.
+## Phase 2 results (2026-12-01, before the CDR spend listener)
 
-**Next measurement (not run).** Two runs would separate the suspects:
+For comparison; raw files are `load/results/20261201-*`. These ran at concurrency 3, pool 10, on commit `66e2271`,
+before `CdrSpendListener` existed.
 
-1. 300 and 600 stations with `spring.kafka.listener.concurrency: 6`. The topic already has 6
-   partitions; with more partitions, more threads would also help. If per-event time stays near the
-   values above and the SLI holds at 600, concurrency was the limit. If per-event time rises with
-   concurrency, Postgres commit latency was.
-2. The same load with Postgres commit and WAL timings collected (`pg_stat_wal`, or a
-   postgres-exporter). This would show how much of the 3.51 to 4.92 ms is fsync.
+| Stations | Run | SLI (within 2 s) | Events applied | Peak busy threads (of 3) | Listener time per record |
+|---|---|---|---|---|---|
+| 1 | [`20261201-042034-1st`](../load/results/20261201-042034-1st.json) | 1 | 17 | | |
+| 100 | [`20261201-022852-100st`](../load/results/20261201-022852-100st.json) | 1 | 42,940 | 0.76 | 5.23 ms |
+| 300 (A) | [`20261201-022025-300st`](../load/results/20261201-022025-300st.json) | 0.9952 | 128,760 | | |
+| 300 (B) | [`20261201-023620-300st`](../load/results/20261201-023620-300st.json) | 0.8688 | 128,868 | 2.98 | 5.52 ms |
+| 300 (C) | [`20261201-040205-300st`](../load/results/20261201-040205-300st.json) | 1 | 128,820 | 1.94 | 4.70 ms |
+| 600 | [`20261201-042232-600st`](../load/results/20261201-042232-600st.json) | 0.0908 | 257,800 | 2.98 | 6.16 ms |
 
-Neither was run; no number here should be read as the result of either.
+At 600 stations the Phase 2 run left 79,390 events uncommitted when k6 stopped and took 222 s to drain; session-service
+peaked at 0.384 of its CPU limit. The current c3 numbers are close (SLI 0.0928, 94,188 events, 294 s), with a
+somewhat higher per-event time (6.92 against 6.16 ms) after the second listener container was added to the same
+timer and pod.
+
+Phase 2 caveats that still stand for those files:
+
+- **300 (A) ran with an earlier version of the k6 script.** Unique ids restarted at 1 in every k6 run, so about
+  5,569 `Authorize` CALLs (gateway `duplicate` outcome, from Prometheus `increase()`) were answered from the reply
+  cache. `Authorize` produces no event, so the event load was the same. The script now prefixes ids with a random
+  string per VU. Its `.cluster.json` also lacks the listener and Hikari timing queries.
+- **Superseded runs**, committed in [`load/results/superseded`](../load/results/superseded): the first 100-station
+  attempt (`20261201-021234-100st`, before the unique-id fix; window SLI 1) and the first 600-station run
+  (`20261201-040949-600st`), which waited for client-side `records_lag` and so was evaluated mid-drain; the drain
+  check now reads committed lag. Its hand evaluation (`...post-drain.json`) was also mid-drain (SLI 0.0975).
+- The Phase 2 runs predate the exit codes 97 and 98 and all exited 0.
 
 ## Caveats
 
-- **One machine, one replica of everything.** k6 and the cluster share the host. These numbers say
-  where this deployment breaks on this machine, not what production would do.
-- **Run order and the rolling SLI.** `sli_5m_min` in the JSON is the minimum of the `good_ratio_5m`
-  recording rule over the window. That 5 m rule also covers up to 5 minutes before the window, so
-  after a loaded run it carries that run's bad events into the next window:
-  - The 100-station run shows 0.9715 because it started 2.5 minutes after run 300 (A) ended.
-  - The smoke shows 0 because it followed the first 600-station run.
-
-  The SLI column above is computed from counter differences inside the window only and is not
-  affected.
-- **300 (A) ran with an earlier version of the k6 script.** In that version, unique ids restarted
-  at 1 in every k6 run. The gateway remembers replies per station, unique id and payload, so
-  `Authorize` CALLs whose ids had been used before were answered from the reply cache instead of
-  being processed. Their number is about 5,569: the gateway's `duplicate` outcome over the window,
-  from Prometheus `increase()`, which extrapolates (raw value 5,569.19). `Authorize` produces no
-  event, so the event load was the same, but the run is not identical to the others. The script now
-  prefixes ids with a random string per VU. The `.cluster.json` of 300 (A) also lacks the listener
-  and Hikari timing queries, which were added after it.
-- **Superseded runs, committed for completeness in
-  [`load/results/superseded`](../load/results/superseded), not cited above:**
-  - **The first 100-station attempt** (`20261201-021234-100st`) ran with the k6 script before the
-    unique-id fix and the listener and Hikari queries were added. Its window SLI (the same
-    counter-difference query) was 1.
-  - **The first 600-station run** (`20261201-040949-600st`, 04:09 to 04:16 UTC):
-    - Problem: the script then waited for client-side `records_lag` to reach 0. That happened while
-      tens of thousands of fetched events were still unprocessed, so its `.cluster.json` was taken
-      mid-drain.
-    - Fix: the drain check now reads committed lag from Kafka, and the 600-station row above is the
-      rerun with that check.
-    - A hand evaluation of the first run
-      ([`20261201-040949-600st.post-drain.json`](../load/results/superseded/20261201-040949-600st.post-drain.json))
-      was also taken mid-drain, at 04:19:13 UTC. At 04:19:48 committed lag was still about 3,500.
-      That evaluation gives SLI 0.0975 (23,622 of 242,068 applied events within 2 s).
-    - 15,630 events were still unapplied then: gateway `ok` minus `Authorize` in the same file is
-      289,828 - 32,130 = 257,698, against 242,068 applied.
-    - The file's note originally said "after" the drain. That annotation was wrong and has been
-      corrected; the values are unchanged.
-- **The legacy summary format.** k6's `--summary-export` writes
-  `"thresholds": {"p(95)<500": false}`. In this format `false` means the threshold was not crossed,
-  so it passed. The `k6_exit_code` of 0 in each `.cluster.json` confirms it.
-- **The window start.** The window for Prometheus queries starts at k6 start, and counter values are
-  those of the last scrape (15 s interval) before it, so up to 15 s before the start can be
-  included. The simulator is scaled down 20 s before k6 starts for that reason. The 1-station smoke
-  has exactly 17 events (one BootNotification plus 2 × 8), which shows that nothing else was
-  counted.
+- **One machine, one replica of everything.** k6 and the cluster share the host. These numbers say where this
+  deployment breaks on this machine, not what production would do.
+- **Rolling SLI.** `sli_5m_min` in the JSON is the minimum of the 5 m `good_ratio_5m` recording rule over the
+  window, which also covers up to 5 minutes before it. The 6 minute pause between runs avoided that carry-over this
+  time. The SLI column above is computed from counter differences inside the window and is not affected either way.
+- **The legacy summary format.** k6's `--summary-export` writes `"thresholds": {"p(95)<500": false}`. In this
+  format `false` means the threshold was not crossed, so it passed. The `k6_exit_code` of 0 in each `.cluster.json`
+  confirms it.
+- **The window start.** The window for Prometheus queries starts at k6 start, and counter values are those of the
+  last scrape (15 s interval) before it, so up to 15 s before the start can be included. The 1-station smoke has
+  exactly 17 events (one BootNotification plus 2 x 8), which shows that nothing else was counted.
+- **Concurrency is not recorded in the result JSON.** The `parameters` block of `.cluster.json` does not contain the
+  listener concurrency or pool size; the table in [Environment](#environment) and the file names are the record.
+  The comment in `load-test.ps1` that says each service runs concurrency 3 describes the chart default at the time
+  of the Phase 2 runs.

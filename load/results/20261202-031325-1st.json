@@ -1,0 +1,143 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "websocket connected": {
+                "passes": 1,
+                "fails": 0,
+                "name": "websocket connected",
+                "path": "::websocket connected",
+                "id": "b42476f5215121addbda6bdc3b2e1bf5"
+            },
+            "BootNotification accepted": {
+                "name": "BootNotification accepted",
+                "path": "::BootNotification accepted",
+                "id": "c03f8eb9b6cf2e8eb71c6bb4b3125714",
+                "passes": 1,
+                "fails": 0
+            },
+            "Authorize accepted": {
+                "id": "277a32b01ad6212570b0ccaadc942b23",
+                "passes": 2,
+                "fails": 0,
+                "name": "Authorize accepted",
+                "path": "::Authorize accepted"
+            },
+            "StartTransaction accepted": {
+                "passes": 2,
+                "fails": 0,
+                "name": "StartTransaction accepted",
+                "path": "::StartTransaction accepted",
+                "id": "e67cda5be6b7f8b2872a4fffe6697cb1"
+            },
+            "MeterValues accepted": {
+                "name": "MeterValues accepted",
+                "path": "::MeterValues accepted",
+                "id": "9f4b2b45876585bd5442fc690e8448bb",
+                "passes": 12,
+                "fails": 0
+            },
+            "StopTransaction accepted": {
+                "id": "906092f1de3b586c605e5ea6c420d5b5",
+                "passes": 2,
+                "fails": 0,
+                "name": "StopTransaction accepted",
+                "path": "::StopTransaction accepted"
+            }
+        }
+    },
+    "metrics": {
+        "ws_msgs_sent": {
+            "rate": 0.7999590947316582,
+            "count": 20
+        },
+        "vus_max": {
+            "value": 1,
+            "min": 1,
+            "max": 1
+        },
+        "data_received": {
+            "count": 1043,
+            "rate": 41.717866790255975
+        },
+        "iteration_duration": {
+            "med": 10000.065371,
+            "p(90)": 11698.1507078,
+            "p(95)": 11910.411374899999,
+            "p(99)": 12080.21990858,
+            "max": 12122.672042,
+            "count": 2,
+            "avg": 10000.065371,
+            "min": 7877.4587
+        },
+        "ws_connecting": {
+            "med": 4.763914,
+            "p(90)": 4.763914,
+            "p(95)": 4.763914,
+            "p(99)": 4.763914,
+            "max": 4.763914,
+            "count": 1,
+            "avg": 4.763914,
+            "min": 4.763914
+        },
+        "ws_msgs_received": {
+            "count": 19,
+            "rate": 0.7599611399950753
+        },
+        "data_sent": {
+            "count": 4118,
+            "rate": 164.7115776052484
+        },
+        "iterations": {
+            "count": 2,
+            "rate": 0.07999590947316582
+        },
+        "checks": {
+            "passes": 20,
+            "fails": 0,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "ocpp_call_rtt_ms": {
+            "count": 19,
+            "avg": 5.631578947368421,
+            "min": 2,
+            "med": 5,
+            "p(90)": 5.199999999999999,
+            "p(95)": 7.999999999999957,
+            "p(99)": 22.400000000000006,
+            "max": 26,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "vus": {
+            "value": 1,
+            "min": 0,
+            "max": 1
+        },
+        "sessions_completed": {
+            "rate": 0.07999590947316582,
+            "count": 2
+        },
+        "ws_session_duration": {
+            "p(95)": 12122.402416,
+            "p(99)": 12122.402416,
+            "max": 12122.402416,
+            "count": 1,
+            "avg": 12122.402416,
+            "min": 12122.402416,
+            "med": 12122.402416,
+            "p(90)": 12122.402416
+        },
+        "ws_sessions": {
+            "count": 1,
+            "rate": 0.03999795473658291
+        }
+    }
+}

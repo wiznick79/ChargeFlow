@@ -1,0 +1,143 @@
+{
+    "metrics": {
+        "vus_max": {
+            "value": 600,
+            "min": 600,
+            "max": 600
+        },
+        "iteration_duration": {
+            "min": 1000.023026,
+            "med": 8202.129984,
+            "p(90)": 337566.623049,
+            "p(95)": 343680.9946114,
+            "p(99)": 349696.68586924,
+            "max": 355722.462055,
+            "count": 1569,
+            "avg": 126411.45771634979
+        },
+        "iterations": {
+            "count": 1569,
+            "rate": 4.346232988003093
+        },
+        "checks": {
+            "passes": 290514,
+            "fails": 0,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "ws_connecting": {
+            "max": 35.747522,
+            "count": 600,
+            "avg": 1.398993340000001,
+            "min": 0.822833,
+            "med": 1.1810085,
+            "p(90)": 1.4066125,
+            "p(95)": 1.5526722499999999,
+            "p(99)": 2.475312199999988
+        },
+        "ws_msgs_sent": {
+            "count": 290514,
+            "rate": 804.7428491247487
+        },
+        "ws_session_duration": {
+            "p(90)": 349451.62903340004,
+            "p(95)": 349633.03972575004,
+            "p(99)": 349737.54222432995,
+            "max": 355722.197348,
+            "count": 600,
+            "avg": 322966.9166048981,
+            "min": 295233.385158,
+            "med": 325434.45685099997
+        },
+        "sessions_completed": {
+            "count": 32146,
+            "rate": 89.04653003973705
+        },
+        "ws_sessions": {
+            "count": 600,
+            "rate": 1.6620393835575882
+        },
+        "ws_msgs_received": {
+            "count": 289914,
+            "rate": 803.080809741191
+        },
+        "data_sent": {
+            "count": 61868750,
+            "rate": 171380.4985191309
+        },
+        "data_received": {
+            "count": 13297735,
+            "rate": 36835.598803520275
+        },
+        "ocpp_call_rtt_ms": {
+            "med": 2,
+            "p(90)": 3,
+            "p(95)": 8,
+            "p(99)": 37,
+            "max": 83,
+            "count": 289914,
+            "avg": 2.825358554605849,
+            "min": 0,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "vus": {
+            "value": 369,
+            "min": 9,
+            "max": 600
+        }
+    },
+    "root_group": {
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "websocket connected": {
+                "passes": 600,
+                "fails": 0,
+                "name": "websocket connected",
+                "path": "::websocket connected",
+                "id": "b42476f5215121addbda6bdc3b2e1bf5"
+            },
+            "BootNotification accepted": {
+                "name": "BootNotification accepted",
+                "path": "::BootNotification accepted",
+                "id": "c03f8eb9b6cf2e8eb71c6bb4b3125714",
+                "passes": 600,
+                "fails": 0
+            },
+            "Authorize accepted": {
+                "fails": 0,
+                "name": "Authorize accepted",
+                "path": "::Authorize accepted",
+                "id": "277a32b01ad6212570b0ccaadc942b23",
+                "passes": 32146
+            },
+            "StartTransaction accepted": {
+                "id": "e67cda5be6b7f8b2872a4fffe6697cb1",
+                "passes": 32146,
+                "fails": 0,
+                "name": "StartTransaction accepted",
+                "path": "::StartTransaction accepted"
+            },
+            "MeterValues accepted": {
+                "name": "MeterValues accepted",
+                "path": "::MeterValues accepted",
+                "id": "9f4b2b45876585bd5442fc690e8448bb",
+                "passes": 192876,
+                "fails": 0
+            },
+            "StopTransaction accepted": {
+                "passes": 32146,
+                "fails": 0,
+                "name": "StopTransaction accepted",
+                "path": "::StopTransaction accepted",
+                "id": "906092f1de3b586c605e5ea6c420d5b5"
+            }
+        },
+        "name": ""
+    }
+}
