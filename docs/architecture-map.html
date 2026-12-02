@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChargeFlow architecture map</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b98a9;
+    --client: #1d2a44; --client-b: #3b5b94;
+    --entry: #2a2347; --entry-b: #6a58b8;
+    --msg: #3b2a14; --msg-b: #b8791f;
+    --svc: #143326; --svc-b: #2f9e6b;
+    --data: #3a1b25; --data-b: #c4506f;
+    --accent: #58a6ff; --warn: #d29922; --ok: #3fb950; --bad: #f85149;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fa; --panel: #ffffff; --line: #d0d7de; --text: #1f2328; --muted: #59636e;
+      --client: #e6efff; --client-b: #6f95d8;
+      --entry: #eee9ff; --entry-b: #8a78d6;
+      --msg: #fff1dc; --msg-b: #d89a3d;
+      --svc: #e1f5ea; --svc-b: #3fae7c;
+      --data: #fde7ee; --data-b: #d9708a;
+      --accent: #0969da;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; justify-content: space-between;
+           padding: 20px 24px 12px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 20px; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  nav button { background: var(--panel); color: var(--muted); border: 1px solid var(--line); border-radius: 6px;
+               padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  nav button:hover { color: var(--text); }
+  nav button[aria-selected="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  main { padding: 20px 24px 48px; max-width: 1280px; margin: 0 auto; }
+  section[hidden] { display: none; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+
+  /* layered map */
+  .layer { display: grid; grid-template-columns: 110px 1fr; gap: 12px; align-items: stretch; }
+  .layer > .name { color: var(--muted); font-size: 12px; text-align: right; padding-top: 12px; }
+  .row { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .arrow { margin: 6px 0 6px 122px; color: var(--muted); font-size: 12px; }
+  .arrow::before { content: "\2193  "; }
+  .card { border: 1px solid; border-radius: 8px; padding: 10px 12px; cursor: pointer; text-align: left;
+          color: var(--text); font: inherit; background: var(--panel); }
+  .card:hover, .card[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .card b { display: block; font-size: 13px; }
+  .card span { display: block; font-size: 12px; color: var(--muted); }
+  .card code, .chip { font-family: var(--mono); font-size: 11px; }
+  .t-client { background: var(--client); border-color: var(--client-b); }
+  .t-entry { background: var(--entry); border-color: var(--entry-b); }
+  .t-msg { background: var(--msg); border-color: var(--msg-b); }
+  .t-svc { background: var(--svc); border-color: var(--svc-b); }
+  .t-data { background: var(--data); border-color: var(--data-b); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 122px; }
+  .chip { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+  #detail { margin: 18px 0 0 122px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  #detail h3 { margin: 0 0 6px; font-size: 14px; }
+  #detail dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 8px 0 0; }
+  #detail dt { color: var(--muted); }
+  #detail dd { margin: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 18px 0 0 122px; color: var(--muted); font-size: 12px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; border: 1px solid; vertical-align: -1px; }
+
+  /* generic */
+  table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--panel) 80%, var(--bg)); }
+  tr:last-child td { border-bottom: 0; }
+  code { font-family: var(--mono); font-size: 12px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .box h3 { margin: 0 0 6px; font-size: 14px; }
+  .box p { margin: 6px 0; }
+  .box ul { margin: 6px 0; padding-left: 18px; }
+  .pill { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); }
+  .pill.warn { color: var(--warn); border-color: var(--warn); }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow-x: auto; font: 12px/1.5 var(--mono); margin: 8px 0; }
+  h4 { margin: 20px 0 8px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+
+  /* session timeline */
+  ol.steps { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+  ol.steps li { counter-increment: s; display: grid; grid-template-columns: 34px 170px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  ol.steps li::before { content: counter(s); width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 600; }
+  .actor { font-weight: 600; }
+  .actor small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+  @media (max-width: 760px) {
+    .layer { grid-template-columns: 1fr; } .layer > .name { text-align: left; padding: 0; }
+    .arrow, .chips, #detail, .legend { margin-left: 0; }
+    ol.steps li { grid-template-columns: 34px 1fr; } ol.steps li > :last-child { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>ChargeFlow architecture</h1>
+    <p>An event-driven EV-charging backend: stations speak OCPP in, Kafka carries the events, Postgres and Redis hold the state.</p>
+  </div>
+  <nav role="tablist" id="tabs">
+    <button role="tab" data-tab="map" aria-selected="true">System map</button>
+    <button role="tab" data-tab="session" aria-selected="false">One charging session</button>
+    <button role="tab" data-tab="data" aria-selected="false">Messaging and data</button>
+    <button role="tab" data-tab="fail" aria-selected="false">When things break</button>
+    <button role="tab" data-tab="run" aria-selected="false">Run and deploy</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ============================ SYSTEM MAP ============================ -->
+<section id="map">
+  <h2>System map</h2>
+  <p class="sub">Seven services around one Kafka cluster. Click any box for what it does, what it owns and who it talks to.</p>
+
+  <div class="layer"><div class="name">Clients</div>
+    <div class="row">
+      <button class="card t-client" data-id="station"><b>Charging station</b><span>OCPP 1.6J over WebSocket</span></button>
+      <button class="card t-client" data-id="operator"><b>Operator / browser</b><span>Dashboard, REST, admin calls</span></button>
+      <button class="card t-client" data-id="partner"><b>Roaming partner (eMSP)</b><span>Polls OCPI Locations and CDRs</span></button>
+      <button class="card t-client" data-id="simulator"><b>station-simulator <code>:8081</code></b><span>Fake stations for demos and tests</span></button>
+    </div>
+  </div>
+  <div class="arrow">WebSocket (Basic auth) · HTTPS REST (Bearer token) · OCPI (Token)</div>
+
+  <div class="layer"><div class="name">Entry services</div>
+    <div class="row">
+      <button class="card t-entry" data-id="gateway"><b>ocpp-gateway <code>:8080</code></b><span>WebSocket server, validates OCPP, publishes events</span></button>
+      <button class="card t-entry" data-id="api"><b>api-dashboard <code>:8084</code></b><span>Read-only REST API and the dashboard UI</span></button>
+      <button class="card t-entry" data-id="ocpi"><b>ocpi-service <code>:8085</code></b><span>OCPI 2.2.1 CPO interface, pull only</span></button>
+    </div>
+  </div>
+  <div class="arrow">publish normalized events · the API and OCPI only read</div>
+
+  <div class="layer"><div class="name">Kafka</div>
+    <div class="row">
+      <button class="card t-msg" data-id="t1"><b><code>ocpp.station-events</code></b><span>key: stationId · 6 partitions</span></button>
+      <button class="card t-msg" data-id="t2"><b><code>session.completed</code></b><span>key: sessionId · 6 partitions</span></button>
+      <button class="card t-msg" data-id="t3"><b><code>billing.cdr-created</code></b><span>key: sessionId · 6 partitions</span></button>
+      <button class="card t-msg" data-id="dlt"><b>Dead-letter topics <code>*.dlt</code></b><span>Poison records, with the exception attached</span></button>
+    </div>
+  </div>
+  <div class="arrow">consumer groups read in order per station</div>
+
+  <div class="layer"><div class="name">Processing</div>
+    <div class="row">
+      <button class="card t-svc" data-id="session"><b>session-service <code>:8082</code></b><span>Builds sessions, live state, cards, limits, <code>/admin</code></span></button>
+      <button class="card t-svc" data-id="billing"><b>billing-service <code>:8083</code></b><span>Prices sessions into CDRs, outbox relay</span></button>
+      <button class="card t-svc" data-id="anomaly"><b>anomaly-service <code>:8086</code></b><span>Three rules over finished sessions</span></button>
+    </div>
+  </div>
+  <div class="arrow">one database transaction per event · idempotent at every hop</div>
+
+  <div class="layer"><div class="name">Data</div>
+    <div class="row">
+      <button class="card t-data" data-id="pg"><b>PostgreSQL</b><span>Schemas: session, billing, anomaly, ocpi</span></button>
+      <button class="card t-data" data-id="redis"><b>Redis</b><span>Live station state, card set, tx counter, dedupe</span></button>
+    </div>
+  </div>
+
+  <div class="chips">
+    <span class="chip">Java 21</span><span class="chip">Spring Boot 3.5</span><span class="chip">Kafka (KRaft)</span>
+    <span class="chip">Flyway</span><span class="chip">Virtual threads</span><span class="chip">Helm</span><span class="chip">Terraform</span><span class="chip">Argo CD</span>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--client);border-color:var(--client-b)"></i>client</span>
+    <span><i style="background:var(--entry);border-color:var(--entry-b)"></i>entry service</span>
+    <span><i style="background:var(--msg);border-color:var(--msg-b)"></i>messaging</span>
+    <span><i style="background:var(--svc);border-color:var(--svc-b)"></i>processing service</span>
+    <span><i style="background:var(--data);border-color:var(--data-b)"></i>data store</span>
+  </div>
+
+  <div id="detail" aria-live="polite"></div>
+</section>
+
+<!-- ============================ SESSION ============================ -->
+<section id="session" hidden>
+  <h2>One charging session, end to end</h2>
+  <p class="sub">What happens between a driver plugging in and a priced record appearing on the dashboard.</p>
+  <ol class="steps">
+    <li><div class="actor">Station → Gateway<small>StartTransaction</small></div>
+        <div>The station sends an OCPP <code>StartTransaction</code>. The gateway checks the frame, looks up the card in Redis and allocates a network-wide <code>transactionId</code> (Redis <code>INCR</code>).</div></li>
+    <li><div class="actor">Gateway → Kafka<small>ocpp.station-events</small></div>
+        <div>The gateway publishes <code>TransactionStarted</code> keyed by station and <b>waits for Kafka's acknowledgement</b> before replying. A reply to the station therefore means "stored".</div></li>
+    <li><div class="actor">Station → Gateway<small>MeterValues, every few minutes</small></div>
+        <div>Energy and power readings become <code>MeterValuesReceived</code> events on the same partition, so they stay in order.</div></li>
+    <li><div class="actor">Station → Gateway<small>StopTransaction</small></div>
+        <div>The final meter reading becomes <code>TransactionStopped</code>.</div></li>
+    <li><div class="actor">Session service<small>consumes the station's events in order</small></div>
+        <div>In <b>one database transaction</b> it records the event id (so a replay is ignored), updates the session row and publishes <code>SessionCompleted</code>. After the commit it refreshes the live state in Redis.</div></li>
+    <li><div class="actor">Billing service<small>session.completed</small></div>
+        <div>Prices the energy with the tariff in force and writes the <b>charge detail record</b> (unique per session) plus an <b>outbox row</b> in the same transaction. A relay then publishes <code>billing.cdr-created</code>.</div></li>
+    <li><div class="actor">Anomaly service<small>session.completed, own consumer group</small></div>
+        <div>Runs three rules (implausible power, the same card at two stations at once, a long session with no energy) and stores a finding. A slow rule can never delay billing.</div></li>
+    <li><div class="actor">Session service<small>billing.cdr-created</small></div>
+        <div>Adds the amount to the card's (or fleet's) monthly spend. At the limit the card is removed from the Redis card set, so the gateway rejects it on the next start.</div></li>
+    <li><div class="actor">API and OCPI<small>read side</small></div>
+        <div>The dashboard, <code>/api/**</code> and the OCPI endpoints read the result from Postgres and Redis. Nothing there writes.</div></li>
+  </ol>
+</section>
+
+<!-- ============================ DATA ============================ -->
+<section id="data" hidden>
+  <h2>Messaging and data</h2>
+  <p class="sub">Which topic carries what, and where each service keeps its state. One Postgres instance, one schema per owning service.</p>
+
+  <h4>Kafka topics</h4>
+  <table>
+    <tr><th>Topic</th><th>Key</th><th>Producer</th><th>Consumer</th></tr>
+    <tr><td><code>ocpp.station-events</code></td><td>stationId</td><td>ocpp-gateway</td><td>session-service</td></tr>
+    <tr><td><code>session.completed</code></td><td>sessionId</td><td>session-service</td><td>billing-service, anomaly-service (separate groups)</td></tr>
+    <tr><td><code>billing.cdr-created</code></td><td>sessionId</td><td>billing-service (outbox)</td><td>session-service (card spend limits)</td></tr>
+    <tr><td><code>*.dlt</code></td><td>original key</td><td>the consumers' error handlers</td><td>an operator, by hand</td></tr>
+  </table>
+
+  <h4>Postgres schemas</h4>
+  <table>
+    <tr><th>Schema</th><th>Owner</th><th>Main tables</th></tr>
+    <tr><td><code>session</code></td><td>session-service</td><td><code>charging_session</code>, <code>processed_event</code>, <code>auth_card</code>, <code>fleet</code>, <code>card_spend</code>, <code>cdr_applied</code>, <code>station_credential</code></td></tr>
+    <tr><td><code>billing</code></td><td>billing-service</td><td><code>tariff</code> (versioned), <code>charge_detail_record</code>, <code>outbox</code></td></tr>
+    <tr><td><code>anomaly</code></td><td>anomaly-service</td><td><code>anomaly</code>, <code>seen_session</code>, <code>processed_event</code></td></tr>
+    <tr><td><code>ocpi</code></td><td>ocpi-service</td><td><code>station_location</code> (address and position per station)</td></tr>
+  </table>
+  <p class="sub" style="margin-top:8px">The API and OCPI services also read the other schemas, read-only, on purpose (<a href="adr/0005-read-api-and-dashboard.md" style="color:var(--accent)">ADR 0005</a>); tests build those tables from the owners' own migrations so drift breaks the build.</p>
+
+  <h4>Redis keys</h4>
+  <table>
+    <tr><th>Key</th><th>What it holds</th></tr>
+    <tr><td><code>chargeflow:cards</code></td><td>Accepted RFID tags. The gateway authorizes against this set.</td></tr>
+    <tr><td><code>chargeflow:station-secrets</code></td><td>SHA-256 of each station's secret, read by the gateway on every handshake.</td></tr>
+    <tr><td><code>chargeflow:transaction-id</code></td><td>Counter for transaction ids. session-service seeds it from Postgres (plus a headroom of 100,000) every 60 s and never lowers it; the gateway refuses to issue ids while it is missing. <a href="adr/0017-transaction-counter-and-retention.md" style="color:var(--accent)">ADR 0017</a></td></tr>
+    <tr><td><code>chargeflow:station:{id}</code> and <code>:online</code></td><td>Live state per station; the online flag is a 3-minute lease renewed by every message.</td></tr>
+    <tr><td><code>chargeflow:ocpp:reply:*</code></td><td>The gateway's remembered replies (10 min) so a re-sent message is answered, not re-processed.</td></tr>
+  </table>
+</section>
+
+<!-- ============================ FAIL ============================ -->
+<section id="fail" hidden>
+  <h2>When things break</h2>
+  <p class="sub">Delivery is at-least-once. Each hop makes duplicates harmless, and outages wait in Kafka instead of losing events.</p>
+
+  <div class="grid">
+    <div class="box"><h3>Idempotent at every hop</h3>
+      <ul>
+        <li>Station re-sends: reply replay from Redis, nothing published twice.</li>
+        <li>Event ids are derived from station, message id and payload, so a re-publish carries the same id.</li>
+        <li>Consumers insert the event id and apply the effects in <b>one transaction</b>.</li>
+        <li>One CDR per session (unique constraint).</li>
+      </ul></div>
+    <div class="box"><h3>Failure policy</h3>
+      <ul>
+        <li><b>Transient</b> (database or Kafka down): retried without a deadline, the listener pauses. Nothing is dead-lettered during an outage.</li>
+        <li><b>Poison</b> (unparsable, contradictory): straight to the <code>.dlt</code> topic.</li>
+        <li><b>Unknown</b>: retried for about 32 s, then dead-lettered so one bad record cannot block a partition.</li>
+      </ul></div>
+    <div class="box"><h3>Housekeeping</h3>
+      <ul>
+        <li>Hourly retention deletes <code>processed_event</code> rows older than 14 days and published outbox rows older than 7 days, in capped batches.</li>
+        <li>Card limits are re-evaluated hourly (UTC) so last month's limits clear at midnight.</li>
+        <li>The transaction counter is re-seeded every minute.</li>
+      </ul></div>
+  </div>
+
+  <h4>If a component is down</h4>
+  <table>
+    <tr><th>Down</th><th>What happens</th></tr>
+    <tr><td>Kafka</td><td>The gateway answers <code>InternalError</code> and stations retry. Consumers pause. Billing keeps its outbox rows and publishes them on recovery.</td></tr>
+    <tr><td>Redis</td><td>The gateway cannot authorize or deduplicate, so it answers <code>InternalError</code>. Sessions keep being processed (live state heals later). Station API endpoints fail.</td></tr>
+    <tr><td>Postgres</td><td>session and billing consumers pause and retry. Events wait in Kafka. The API fails.</td></tr>
+    <tr><td>session-service</td><td>Events pile up in Kafka and are processed on return. Billing sees nothing new.</td></tr>
+    <tr><td>billing-service</td><td><code>session.completed</code> accumulates; CDRs appear after recovery.</td></tr>
+    <tr><td>anomaly-service</td><td>Findings appear after recovery. Billing is unaffected.</td></tr>
+    <tr><td>ocpi-service</td><td>Partners retry their polling. Nothing else is affected.</td></tr>
+    <tr><td>A station</td><td>Its online flag expires after the TTL. Sessions stay <code>ACTIVE</code> until a stop arrives.</td></tr>
+  </table>
+
+  <h4>Known limits worth knowing</h4>
+  <div class="grid">
+    <div class="box"><h3>Soft spend limits</h3><p>Checked after a session is priced. A running session is never stopped.</p></div>
+    <div class="box"><h3>Static tokens</h3><p>Hashed, off by default locally, on in the Azure values. No per-user identity.</p></div>
+    <div class="box"><h3>Azure not applied yet</h3><p>The Terraform, Argo CD and chart code is verified statically only. The first real apply follows <code>docs/azure.md</code>.</p></div>
+  </div>
+</section>
+
+<!-- ============================ RUN ============================ -->
+<section id="run" hidden>
+  <h2>Run and deploy</h2>
+  <p class="sub">The same services run in three places. Start with the local demo.</p>
+
+  <div class="grid">
+    <div class="box"><h3>1. Local demo <span class="pill ok">start here</span></h3>
+      <p>Docker runs Kafka, Postgres and Redis; the six services and a simulator run as local jars.</p>
+<pre>./scripts/demo.ps1
+./scripts/stop-demo.ps1            # stop the services
+./scripts/stop-demo.ps1 -Infra -Volumes   # also remove Docker data</pre>
+      <p>Needs JDK 21, Maven 3.9+ and Docker. Logs: <code>target/demo-logs</code>.</p></div>
+    <div class="box"><h3>2. Kubernetes (kind)</h3>
+      <p>Every service as a hardened image, deployed with Helm onto a local kind cluster; optional Prometheus, Grafana and Tempo with an SLO (99 % of events within 2 s).</p>
+<pre>./scripts/kind-up.ps1 -WithObservability
+./scripts/kind-smoke.ps1
+./scripts/kind-down.ps1</pre></div>
+    <div class="box"><h3>3. Azure <span class="pill warn">not applied yet</span></h3>
+      <p>Terraform creates AKS, managed Postgres and Redis and Event Hubs (Kafka). Argo CD deploys from git; GitHub Actions builds, scans (Trivy) and promotes the image tag.</p>
+      <p>Runbook: <code>docs/azure.md</code>.</p></div>
+  </div>
+
+  <h4>Where to look once the demo is running</h4>
+  <table>
+    <tr><th>URL</th><th>What it is</th></tr>
+    <tr><td><code>http://localhost:8084</code></td><td>Dashboard: stations, live sessions, CDRs, revenue</td></tr>
+    <tr><td><code>http://localhost:8084/swagger-ui.html</code></td><td>REST API docs (try <code>/api/stations</code>, <code>/api/sessions</code>, <code>/api/cdrs</code>, <code>/api/anomalies</code>)</td></tr>
+    <tr><td><code>http://localhost:8085/ocpi/versions</code></td><td>OCPI 2.2.1 entry point (locations at <code>/ocpi/cpo/2.2.1/locations</code>)</td></tr>
+    <tr><td><code>http://localhost:8082/admin/cards</code></td><td>Cards, fleets and spend limits (admin calls)</td></tr>
+    <tr><td><code>http://localhost:808x/actuator/health</code></td><td>Health of each service (8080, 8082 to 8086)</td></tr>
+    <tr><td><code>http://localhost:8090</code></td><td>Kafka UI, after <code>docker compose --profile ui up -d</code></td></tr>
+  </table>
+
+  <h4>Testing</h4>
+  <table>
+    <tr><th>Command</th><th>Covers</th></tr>
+    <tr><td><code>mvn verify</code></td><td>Unit tests, integration tests against real Postgres, Redis and Kafka containers, and the end-to-end test that runs the real jars and the simulator. Docker must be running.</td></tr>
+    <tr><td><code>./scripts/kind-smoke.ps1</code></td><td>The deployed chart on kind: rollouts, a charging session, restarts.</td></tr>
+    <tr><td><code>./scripts/load-test.ps1 -Stations 300</code></td><td>k6 load test against kind with the SLO as the pass mark. Results: <code>docs/performance.md</code>.</td></tr>
+  </table>
+</section>
+
+</main>
+
+<script>
+const D = {
+  station: ["Charging station", "A physical charge point (or the simulator). Speaks the supported subset of OCPP 1.6J over a WebSocket.",
+    {Talks_to: "ocpp-gateway", Credential: "HTTP Basic: user = station id, password = a per-station secret (when auth is on)"}],
+  operator: ["Operator / browser", "A person or script using the dashboard, the REST API or the admin endpoints.",
+    {Talks_to: "api-dashboard (read), session-service /admin (cards, fleets, station secrets)", Credential: "Bearer token, role read or admin (when auth is on)"}],
+  partner: ["Roaming partner (eMSP)", "Another company that polls this network's locations and charge detail records.",
+    {Talks_to: "ocpi-service", Credential: "OCPI Token scheme, role read"}],
+  simulator: ["station-simulator", "Fake stations for demos, tests and load. Seeded, so runs repeat; the dev profile injects disconnects, faults and duplicate messages.",
+    {Port: "8081", Talks_to: "ocpp-gateway over OCPP"}],
+  gateway: ["ocpp-gateway", "The only service stations connect to. Validates each OCPP frame, checks the card and the station's secret, answers the station and publishes a normalized event. Replies only after Kafka acknowledges.",
+    {Port: "8080", Publishes: "ocpp.station-events", Uses: "Redis (cards, station secrets, transaction counter, reply dedupe)", Owns: "no database"}],
+  api: ["api-dashboard", "Read-only REST API (stations, sessions, CDRs, anomalies), OpenAPI docs and the static dashboard.",
+    {Port: "8084", Reads: "Redis, Postgres session, billing and anomaly schemas (read-only)", Owns: "nothing"}],
+  ocpi: ["ocpi-service", "The CPO side of OCPI 2.2.1: versions, Locations with live EVSE status, and CDRs. Pull only, no push or credentials handshake.",
+    {Port: "8085", Owns: "Postgres ocpi (station locations)", Reads: "billing and session schemas, Redis"}],
+  t1: ["ocpp.station-events", "Every station message as a normalized event (booted, status, started, meter values, stopped, heartbeat). Keyed by station, so one station's events stay in order.",
+    {Partitions: "6", Producer: "ocpp-gateway", Consumer: "session-service"}],
+  t2: ["session.completed", "One event per finished session, with energy and times.",
+    {Partitions: "6", Producer: "session-service", Consumer: "billing-service and anomaly-service (separate consumer groups)"}],
+  t3: ["billing.cdr-created", "One event per priced session, published from billing's outbox.",
+    {Partitions: "6", Producer: "billing-service", Consumer: "session-service (card spend limits)"}],
+  dlt: ["Dead-letter topics", "Records that cannot be processed (unparsable or contradictory) land here with the exception, instead of blocking their partition. Outages never dead-letter good events.",
+    {Topics: "ocpp.station-events.dlt, session.completed.dlt, billing.cdr-created.dlt"}],
+  session: ["session-service", "Builds sessions from station events in order, keeps live station state, announces finished sessions and owns cards, fleets, monthly spend limits and station credentials.",
+    {Port: "8082", Consumes: "ocpp.station-events, billing.cdr-created", Publishes: "session.completed", Owns: "Postgres session; Redis live state, card set, station secrets; seeds the transaction counter"}],
+  billing: ["billing-service", "Prices each finished session with the tariff in force into one charge detail record. A transactional outbox guarantees the announcement is never lost or sent for something that did not commit.",
+    {Port: "8083", Consumes: "session.completed", Publishes: "billing.cdr-created", Owns: "Postgres billing"}],
+  anomaly: ["anomaly-service", "Runs three fixed rules over finished sessions: implausible power, one card at two stations at once, a long session without energy. Reports findings, never blocks anything. An optional LLM explainer is off by default.",
+    {Port: "8086", Consumes: "session.completed", Owns: "Postgres anomaly"}],
+  pg: ["PostgreSQL", "One instance with one schema per owning service. Each service creates its tables with its own Flyway migrations.",
+    {Schemas: "session, billing, anomaly, ocpi", Local: "docker compose", Azure: "PostgreSQL Flexible Server, private"}],
+  redis: ["Redis", "State that must be fast and shared: live station status, the accepted-card set, station secret hashes, the transaction-id counter and the gateway's reply cache. A derived view, updated after the database commit.",
+    {Local: "docker compose", Azure: "Azure Managed Redis"}]
+};
+
+function show(id) {
+  const [title, text, facts] = D[id];
+  const dl = Object.entries(facts).map(([k, v]) => `<dt>${k.replace("_", " ")}</dt><dd>${v}</dd>`).join("");
+  document.getElementById("detail").innerHTML = `<h3>${title}</h3><div>${text}</div><dl>${dl}</dl>`;
+  document.querySelectorAll(".card").forEach(c => c.setAttribute("aria-pressed", c.dataset.id === id));
+}
+document.querySelectorAll(".card").forEach(c => c.addEventListener("click", () => show(c.dataset.id)));
+show("gateway");
+
+function tab(name) {
+  document.querySelectorAll("main > section").forEach(s => s.hidden = s.id !== name);
+  document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
+  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+}
+document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => tab(b.dataset.tab)));
+const start = location.hash.slice(1);
+if (document.getElementById(start)) tab(start);
+</script>
+</body>
+</html>

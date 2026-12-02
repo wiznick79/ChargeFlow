@@ -3,7 +3,8 @@
 ChargeFlow is an event-driven backend for an EV charging network. Stations speak a subset of the public
 OCPP 1.6J protocol over WebSocket; everything after the gateway is Kafka events, Postgres and Redis.
 This document explains how the pieces fit and why they are built the way they are. Individual decisions
-are recorded in [docs/adr](adr).
+are recorded in [docs/adr](adr). For a quick visual overview open the interactive
+[architecture map](architecture-map.html) (one HTML file, no server needed).
 
 ## System overview
 

@@ -9,6 +9,10 @@ records (CDRs), keeps live station state in Redis, and exposes a REST API and a 
 
 Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
 
+**Want the picture first?** Open [docs/architecture-map.html](docs/architecture-map.html) in a browser:
+an interactive system map, a walk through one charging session, the topics and tables, what happens
+when a component is down, and how to run it. It is one self-contained file (no server needed).
+
 ![The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue](docs/img/dashboard.jpg)
 
 > **Status:** Phases 1 and 2 are complete; Phase 3 is built but **not yet applied to Azure**.
@@ -55,10 +59,12 @@ With JDK 21, Maven and Docker installed, from a PowerShell prompt in the reposit
 ./scripts/demo.ps1
 ```
 
-This starts Kafka, Postgres and Redis, builds the project, starts the gateway, session service,
-billing service, API and a simulator with four stations, and opens the dashboard at
+This starts Kafka, Postgres and Redis, builds the project, starts the gateway, session, billing,
+anomaly, OCPI and API services and a simulator with four stations, and opens the dashboard at
 http://localhost:8084. Within a minute you will see stations connect, sessions start and finish,
-and priced CDRs and revenue accumulate. The simulator is seeded, so runs are reproducible, and it
+and priced CDRs and revenue accumulate. The simulator has four stations but the dev profile seeds
+three cards, so one card is used at two stations and the anomaly rule `OVERLAPPING_CARD_USE` reports
+it (`/api/anomalies`); `-Stations 3` avoids that. The simulator is seeded, so runs are reproducible, and it
 injects a few disconnects, faults and duplicate messages to exercise the failure handling. The API
 docs are at http://localhost:8084/swagger-ui.html.
 
