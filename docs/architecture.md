@@ -140,7 +140,7 @@ message always carries the same id.
 | Schema.table | Purpose |
 |---|---|
 | `session.charging_session` | One row per transaction, natural key `(station_id, transaction_id)`; status `ACTIVE` / `COMPLETED` / `INCOMPLETE` |
-| `session.processed_event` | Idempotency ledger of consumed event ids; rows older than 14 days are deleted hourly |
+| `session.processed_event` | Idempotency ledger of consumed event ids; rows older than 14 days are deleted hourly (at most 500,000 per run) |
 | `session.auth_card` | Source of truth for RFID cards: status (`ACCEPTED`, `BLOCKED`, `LIMIT_REACHED`), owner, fleet, monthly limit; eligible cards are synced to Redis |
 | `session.fleet` | Fleets of cards with a shared monthly limit |
 | `session.card_spend` | Spend per card, UTC calendar month and currency |
@@ -149,7 +149,7 @@ message always carries the same id.
 | `ocpi.station_location` | Address, position and time zone per station (the OCPI location); a station without a row is not published |
 | `anomaly.seen_session` | Sessions the anomaly rules have evaluated (the overlap rule reads it); not pruned yet |
 | `anomaly.anomaly` | One finding per session and rule, `UNIQUE (session_id, rule)`; `detail` is JSONB |
-| `anomaly.processed_event` | Idempotency ledger of consumed event ids; rows older than 14 days are deleted hourly |
+| `anomaly.processed_event` | Idempotency ledger of consumed event ids; rows older than 14 days are deleted hourly (at most 500,000 per run) |
 | `billing.tariff` | Immutable, versioned price lists (`valid_from`) |
 | `billing.charge_detail_record` | One row per session, `UNIQUE (session_id)`; stores the price breakdown and tariff version |
 | `billing.outbox` | Announcements waiting to be relayed to Kafka; rows published more than 7 days ago are deleted hourly |
@@ -160,7 +160,7 @@ message always carries the same id.
 |---|---|
 | `chargeflow:cards` | Set of accepted RFID tags (neither blocked nor over a spend limit) |
 | `chargeflow:station-secrets` | Hash station id -> SHA-256 hex of its secret, written by session-service, read by the gateway |
-| `chargeflow:transaction-id` | Counter for network-wide transaction ids. Created and raised (never lowered) by session-service from `max(transaction_id)` in Postgres at startup and every 60 s; the gateway only increments it while it exists and answers `InternalError` while it is missing ([ADR 0017](adr/0017-transaction-counter-and-retention.md)) |
+| `chargeflow:transaction-id` | Counter for network-wide transaction ids. Created and raised (never lowered) by session-service to `max(transaction_id)` in Postgres plus a headroom of 100000 (0 stays 0) at startup and every 60 s; the gateway only increments it while it exists and answers `InternalError` while it is missing ([ADR 0017](adr/0017-transaction-counter-and-retention.md)) |
 | `chargeflow:stations` | Set of station ids ever seen |
 | `chargeflow:station:{id}` | Hash: status, last heartbeat, active session id, latest power and energy, per-connector status/session/power |
 | `chargeflow:station:{id}:online` | Flag with a TTL (3 minutes by default), refreshed by every message |
@@ -518,8 +518,9 @@ them, over a rolling 28 days.
   pods starting at once could clobber each other's temp key. Replicas are 1 everywhere today.
 - **Partial retention** (ADR 0017): `processed_event` (session, anomaly; 14 days) and published `outbox`
   rows (billing; 7 days) are pruned hourly. Retention of `cdr_applied`, `card_spend`, `seen_session` and
-  `anomaly` still does not exist, so those tables only grow. Billing's job deletes at most
-  `max-batches-per-run` (100) batches of 5,000 per run, and session and anomaly loop until caught up.
+  `anomaly` still does not exist, so those tables only grow. Each job deletes at most `max-batches-per-run`
+  (100) batches of 5,000, so 500,000 rows per run: an old backlog drains over several hourly runs, and a
+  long run cannot starve the outbox relay (billing) or the counter seeder (session).
 - **OCPI is a pull-only CPO slice** (ADR 0012): no credentials registration, no push, no Sessions,
   Tariffs or Tokens modules; locations are operator data and stations without one are not published.
 - **Demo seed data is on everywhere**, Azure included (`springProfiles: dev`: cards `CARD-001..003`,
@@ -530,12 +531,15 @@ them, over a rolling 28 days.
   and therefore scales anomaly-service to 0.
 - Alert `severity: page` has no Alertmanager receiver configured (the null receiver), so alerts
   fire but nobody is paged; on Azure there is no Prometheus stack or Azure Monitor alerting at all.
-- **Transaction ids come from a Redis counter, bounded by a seed** (ADR 0017). session-service raises the
-  counter to `max(transaction_id)` in Postgres at startup and every minute, and the gateway refuses
-  StartTransaction (`InternalError`) while the key is missing, so a lost key cannot restart ids at 1. Two
-  residuals remain: on a new environment the gateway cannot issue ids until session-service has started
-  once, and after a partial rollback (key present but lower, as a Managed Redis failover can cause, ADR 0015)
-  ids can repeat for at most one seed interval (60 s). The seed's `max(transaction_id)` is a sequential
+- **Transaction ids come from a Redis counter, seeded with headroom** (ADR 0017). session-service raises the
+  counter to `max(transaction_id)` in Postgres plus a headroom (100000) at startup and every minute, and the
+  gateway refuses StartTransaction (`InternalError`) while the key is missing, so a lost key cannot restart ids
+  at 1. After a Redis loss the counter restarts 100000 above the stored maximum, which covers ids issued but
+  not yet stored as long as the Kafka backlog holds fewer than the headroom in StartTransaction events. Residuals:
+  a backlog bigger than the headroom, the up to 60 s before the next seed after a partial rollback (key present
+  but lower, as a Managed Redis failover can cause, ADR 0015), and on a new environment the gateway cannot issue
+  ids until session-service has started once. Ids jump by the headroom after a loss (OCPP int32 leaves room for
+  about 21,000 such incidents). The seed's `max(transaction_id)` is a sequential
   scan, because `charging_session.transaction_id` has no index; that is fine at current volumes and
   should get an index if the table reaches tens of millions of rows.
 - **Single region, no zone redundancy** on Azure: one AKS system pool of two nodes (Free tier, no SLA),
@@ -546,7 +550,7 @@ them, over a rolling 28 days.
   replication factor 1 (ADR 0009). The gateway keeps each station's WebSocket in memory
   (`ConnectionRegistry`), so more gateway replicas spread stations but do not share them.
 - Event throughput is bounded by session-service's serial listener threads
-  (`spring.kafka.listener.concurrency`, default 6 with a Hikari pool of 12; Azure pins 3 with a pool of 3)
+  (`spring.kafka.listener.concurrency`, default 6 with a Hikari pool of 16 on kind; Azure pins 3 with a pool of 3)
   times the per-event cost, which is mostly one database transaction.
   - On the test machine, 3 threads were saturated at 600 stations and 6 threads (one per partition, the
     most the topic allows) reached an SLI of 0.5134, still failing the SLO. At 300 stations with 3 threads

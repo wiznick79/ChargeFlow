@@ -503,7 +503,7 @@ docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool 
 A k6 script drives the gateway with virtual OCPP stations; results and the hardware they were measured
 on are in [docs/performance.md](docs/performance.md). The current numbers are from the Phase 3 build, including
 the CDR spend listener (`session-service-spend`). On kind, session-service runs 6 listener threads and a
-Hikari pool of 12; Azure pins 3 and 3 ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
+Hikari pool of 16 (the load-test numbers were measured with 12); Azure pins 3 and 3 ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
 
 ```powershell
 ./scripts/kind-up.ps1 -WithObservability
@@ -658,9 +658,9 @@ Phase 2 makes the services run on Kubernetes and makes them observable:
 - Helm charts and kind ([ADR 0009](docs/adr/0009-kubernetes-packaging.md))
 - CI image builds with Trivy scans and a kind smoke test
 - a k6 load test with published, measured numbers ([docs/performance.md](docs/performance.md))
-- a seeded transaction-id counter (session-service raises it to the highest stored id at startup and every
-  minute; the gateway answers `InternalError` while the key is missing) and hourly retention of
-  `processed_event` (14 days) and published `outbox` rows (7 days)
+- a seeded transaction-id counter (session-service raises it to the highest stored id plus a headroom of
+  100000 at startup and every minute; the gateway answers `InternalError` while the key is missing) and hourly
+  retention of `processed_event` (14 days) and published `outbox` rows (7 days), at most 500,000 rows per run
   ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md))
 
 Phase 3 makes it a networked product and puts it on Azure:
@@ -682,8 +682,9 @@ session-service's three serial Kafka listener threads at 600 stations. With 6 th
 SLI rose from 0.0928 to 0.5134 at 600 stations and from 0.9310 to 1 at 300, with the per-event time hardly
 changing: the evidence points to the thread count, not Postgres commit latency (one run per cell, evidence
 not proof), and 600 stations still fails the SLO. Retention of `cdr_applied`, `card_spend`, `seen_session` and
-`anomaly` does not exist yet, and after a partial Redis rollback transaction ids can repeat for at most one
-minute ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
+`anomaly` does not exist yet, and after a Redis loss transaction ids restart 100000 above the stored maximum,
+which leaves a residual only for a Kafka backlog bigger than that or the one minute before the next seed
+([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
 
 M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E ✅
 

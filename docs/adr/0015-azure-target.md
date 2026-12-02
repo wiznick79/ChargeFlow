@@ -165,7 +165,7 @@ longer be created by existing customers since 2026-10-01 and retires on 2028-09-
 Microsoft's retirement FAQ. These dates are taken from the plan and not re-checked here. Managed Redis
 listens with TLS on port 10000; the services use access-key auth (`SPRING_DATA_REDIS_PASSWORD`). Its
 availability and persistence differ from the AOF of the kind StatefulSet; see "Terraform data
-services" below (the Redis transaction counter is made safe against a lost or rolled-back key by [ADR 0017](0017-transaction-counter-and-retention.md), which bounds the remaining exposure to one minute; the operator records acceptance of that window in [azure.md](../azure.md)).
+services" below (the Redis transaction counter is made safe against a lost or rolled-back key by [ADR 0017](0017-transaction-counter-and-retention.md), which seeds the counter with a headroom of 100000 above the stored maximum and so bounds the remaining exposure to a Kafka backlog bigger than the headroom and the one-minute seed interval; the operator records acceptance of that residual in [azure.md](../azure.md)).
 
 ### Terraform foundation (Task 8)
 
@@ -251,9 +251,11 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   flushed second. For the transaction-id counter (`chargeflow:transaction-id`, an `INCR`) a lost
   increment means the counter goes back and hands out an id that a stored session already has: exactly
   the risk in [architecture.md, Known limits](../architecture.md#known-limits). [ADR 0017](0017-transaction-counter-and-retention.md)
-  closes it: session-service raises the counter to the highest stored id at startup and every minute, and
-  the gateway refuses ids while the key is missing, so a lost increment can repeat an id for at most one
-  seed interval (60 s). The operator records acceptance of that window in [azure.md](../azure.md).
+  closes it: session-service raises the counter to the highest stored id plus a headroom of 100000 at
+  startup and every minute, and the gateway refuses ids while the key is missing, so after a loss the
+  counter restarts 100000 above the stored maximum and skips ids still waiting on Kafka. What remains is a
+  backlog bigger than the headroom and the seed interval (60 s) after a partial rollback. The operator records
+  acceptance of that residual in [azure.md](../azure.md).
 - **Event Hubs Standard, 1 throughput unit, TLS 1.2 minimum**, one event hub per topic of `Topics.java`
   plus the `.dlt` topic of each consumed topic: `ocpp.station-events`, `session.completed`,
   `billing.cdr-created` with 6 partitions (the partition count of the services' `NewTopic` beans and of
@@ -295,7 +297,7 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   `postgres_sku_name` first.
 - The Redis transaction counter is less durable on Managed Redis than on kind's single AOF Redis
   (replica-only AOF, failover can lose the last writes); see "Terraform data services" and
-  [ADR 0017](0017-transaction-counter-and-retention.md) for the one-minute bound.
+  [ADR 0017](0017-transaction-counter-and-retention.md) for the headroom and the residual.
 - **Azure pins session-service listener concurrency to 3.** The application default is now 6 (ADR 0017), but
   the pool is 3 on Azure, so `values-azure.yaml` pins `SPRING_KAFKA_LISTENER_CONCURRENCY` to 3 (and the pool
   to 3). `postgres_sku_name` and the pool must be reviewed together before raising either.

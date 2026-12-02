@@ -278,6 +278,9 @@ stay at 3 and were not tested at 6.
 
 **What was changed from this.** The session-service default `spring.kafka.listener.concurrency` is now 6 and the
 kind chart sets the Hikari pool to 12 (commit `perf(session): listener concurrency 6, Hikari pool 12 on kind`).
+After the final review the kind default was raised to 16 (2 containers x 6 threads, plus the counter seeder,
+retention and the admin API need headroom); the load-test numbers in this document were measured with 12 and
+are unchanged.
 `values-azure.yaml` pins session-service to concurrency 3: the Azure pool is 3 and Postgres B_Standard_B1ms allows
 35 user connections, so concurrency 6 there needs a matching Hikari pool and a review of `postgres_sku_name`
 first (Terraform was not touched; ADR 0015 is not updated).

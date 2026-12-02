@@ -450,27 +450,36 @@ out of Key Vault or the Secret onto your machine.)
 - [ ] **Managed Redis `Balanced_B0` + HA + AOF** was accepted in the region (the apply succeeded with
   those values), and the transaction-id counter: Managed Redis writes the AOF on the replica only, so a
   failover can lose the last increments of `chargeflow:transaction-id`. session-service raises the counter
-  to the highest stored id every minute (`chargeflow.session.counter-seed-interval`), so after such a
-  failover ids can repeat for at most one minute, not indefinitely ([ADR 0017](adr/0017-transaction-counter-and-retention.md),
-  [architecture.md, Known limits](architecture.md#known-limits)). Record whether you accept that one-minute
-  window for the demo.
+  to the highest stored id plus a headroom of 100000 (`chargeflow.session.counter-seed-headroom`) every minute
+  (`chargeflow.session.counter-seed-interval`), so after a loss the counter restarts 100000 above the stored
+  maximum. That covers ids issued but not yet stored as long as the Kafka backlog holds fewer than the headroom
+  in StartTransaction events; the residual is a bigger backlog and the up to one minute before the next seed
+  after a partial rollback ([ADR 0017](adr/0017-transaction-counter-and-retention.md),
+  [architecture.md, Known limits](architecture.md#known-limits)). Ids jump by the headroom after a loss. Record
+  whether you accept that residual for the demo.
 - [ ] **The transaction counter is seeded and the gateway serves ids.** The gateway answers StartTransaction
   with `InternalError` until session-service has started once and written `chargeflow:transaction-id`. After
-  the first rollout, session-service has logged the seed (or the key exists: `EXISTS chargeflow:transaction-id`
-  is 1 through a Redis client in the cluster), a station can start a transaction, and the gateway metric
+  the first rollout the key exists (`EXISTS chargeflow:transaction-id` is 1 through a Redis client in the
+  cluster), a station can start a transaction, and the gateway metric
   `chargeflow_gateway_transaction_id_unavailable_total` (Prometheus name of
-  `chargeflow.gateway.transaction.id.unavailable`) stops increasing.
+  `chargeflow.gateway.transaction.id.unavailable`, registered at 0 when the gateway starts) stops increasing.
+  The seed log line (`Transaction id counter raised above the highest stored transaction id`) appears only when
+  a seed wrote the key; no such line with an existing key is fine (the key was already at or above the maximum).
+  **Reading metrics on Azure:** there is no Prometheus stack. Every service exposes `health`, `info`, `metrics`
+  and `prometheus` under `/actuator` on its service port, so port-forward to the service (`svc/<service>`, port
+  from `values.yaml`) and read `/actuator/prometheus`, or `/actuator/metrics/<name>` for one meter (for example
+  `/actuator/metrics/chargeflow.gateway.transaction.id.unavailable`).
 - [ ] **The first retention run completed.** session-service, anomaly-service and billing-service run
-  their retention job right after startup and then hourly (ADR 0017). In billing-service the metric
-  `chargeflow.retention.deleted{table="outbox"}` exists after the first run (it reads 0 until a published
-  row is 7 days old) and `chargeflow.retention.failures` is registered at 0. In session-service and
-  anomaly-service `chargeflow.retention.deleted{table="processed_event"}` appears only after the first row is
-  older than 14 days, and `chargeflow.retention.failures` appears only after a failed run, so on a new
-  database check those two for the absence of the log line `processed_event retention failed`. Any
-  `retention failed` warning in a pod log (for example a missing privilege on the new indexes) is a
-  finding to record.
+  their retention job right after startup and then hourly (ADR 0017); each run deletes at most 500,000 rows
+  (100 batches of 5,000), so an old backlog drains over several runs. In all three services both
+  `chargeflow.retention.deleted` (`table="outbox"` in billing-service, `table="processed_event"` in
+  session-service and anomaly-service) and `chargeflow.retention.failures` are registered at 0 when the service
+  starts (read them as described above); `deleted` stays 0 until a row is 14 days (7 for the outbox) old.
+  `failures` must stay 0. Also check the pod logs for the failure warnings: `processed_event retention failed`
+  (session-service and anomaly-service) and `outbox retention failed` (billing-service). Any such warning (for
+  example a missing privilege on the new indexes) is a finding to record.
 - [ ] **Concurrency pin.** On Azure session-service runs with `SPRING_KAFKA_LISTENER_CONCURRENCY=3` and a
-  Hikari pool of 3 (`values-azure.yaml`; the application default is 6 with a pool of 12). The pods'
+  Hikari pool of 3 (`values-azure.yaml`; the application default is 6 with a pool of 16 on kind). The pods'
   environment shows both. Raising either needs `postgres_sku_name` and the pool reviewed together first
   (ADR 0017); the connection check above must be repeated with the new numbers.
 - [ ] **D2s_v5 quota** was enough (no quota error), including the surge node of a node image upgrade.
