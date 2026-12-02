@@ -142,7 +142,8 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ $name }}-config
-          {{- if or $svc.database $svc.secretEnv }}
+          {{- $demoSeed := and $svc.demoStationSeed $root.Values.simulator.enabled }}
+          {{- if or $svc.database $svc.secretEnv $demoSeed }}
           env:
             {{- if $svc.database }}
             - name: DB_PASSWORD
@@ -158,6 +159,14 @@ spec:
                   name: {{ .secretName }}
                   key: {{ .key }}
                   optional: {{ .optional | default false }}
+            {{- end }}
+            {{- if $demoSeed }}
+            # Seeds the demo stations' credentials; the in-cluster simulator derives the same passwords.
+            - name: DEMO_STATIONS_SEED
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $kv.syncedSecretName }}
+                  key: simulator-seed
             {{- end }}
           {{- end }}
           # Generous: a cold JVM on a busy laptop node, or Flyway waiting for Postgres, takes a while.

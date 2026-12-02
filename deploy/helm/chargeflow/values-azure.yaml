@@ -53,7 +53,7 @@ db:
   secretKey: db-password
 
 simulator:
-  enabled: false   # real stations connect through the ingress
+  enabled: true   # in-cluster demo stations; needs the Key Vault secret simulator-seed (runbook step 4)
 
 ingress:
   enabled: true
@@ -88,7 +88,11 @@ x-secret-env:
     name: AUTH_TOKENS_1_SHA256
     secretName: chargeflow-backends
     key: demo-token-sha256
-  anthropic: &anthropic   # unchanged from values.yaml (lists are replaced, not merged)
+  simulatorSeed: &simulatorSeed   # station-simulator only: derives the station passwords (no token)
+    name: STATION_PASSWORD_SEED
+    secretName: chargeflow-backends
+    key: simulator-seed
+  anthropic: &anthropic  # unchanged from values.yaml (lists are replaced, not merged)
     name: ANTHROPIC_API_KEY
     secretName: anthropic
     key: api-key
@@ -113,7 +117,23 @@ services:
       STATION_AUTH_ENABLED: "true"   # OCPP security profile 1 (ADR 0010)
     secretEnv: [*kafkaJaas, *redisKey]
 
+  # In-cluster demo stations (3 stations) connecting to the gateway inside the cluster. Pace: a session
+  # cycle is about 2.3 min (charging plus the 120 s idle between sessions), which gives roughly 1,900
+  # CDRs a day for the 3 stations. Occasional faults keep the anomaly demo alive.
+  station-simulator:
+    env:
+      GATEWAY_URL: ws://ocpp-gateway:8080/ocpp
+      CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS: 120s
+      CHARGEFLOW_SIMULATOR_FAILURE_DISCONNECTPROBABILITY: "0.005"
+      CHARGEFLOW_SIMULATOR_FAILURE_FAULTPROBABILITY: "0.005"
+      CHARGEFLOW_SIMULATOR_FAILURE_DUPLICATEPROBABILITY: "0.02"
+    secretEnv: [*simulatorSeed]
+    resources:   # small Azure nodes
+      requests: { cpu: 50m, memory: 256Mi }
+      limits: { cpu: 500m, memory: 384Mi }
+
   session-service:
+    demoStationSeed: true   # DEMO_STATIONS_SEED from simulator-seed (only while simulator.enabled)
     env:
       <<: *dbPool
       # session-service's default listener concurrency is 6 (docs/performance.md), which needs a pool of about 12 (16 with the kind default, to leave room for the seeder, retention and admin).
