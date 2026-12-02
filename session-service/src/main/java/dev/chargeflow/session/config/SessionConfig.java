@@ -2,6 +2,7 @@ package dev.chargeflow.session.config;
 
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.session.CardSync;
+import dev.chargeflow.session.TransactionCounterSeeder;
 import dev.chargeflow.session.cards.CardLimits;
 import dev.chargeflow.session.cards.CardReconciler;
 import dev.chargeflow.session.cards.CardRepository;
@@ -159,6 +160,11 @@ public class SessionConfig {
     @Bean
     CardReconciler cardReconciler(CardRepository cards, CardLimits limits, CardSync cardSync) {
         return new CardReconciler(cards, limits, cardSync);
+    }
+
+    @Bean
+    TransactionCounterSeeder transactionCounterSeeder(SessionRepository sessions, StringRedisTemplate redis) {
+        return new TransactionCounterSeeder(sessions, redis);
     }
 
     @Bean

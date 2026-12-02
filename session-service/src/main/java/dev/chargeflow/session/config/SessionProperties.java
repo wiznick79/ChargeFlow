@@ -9,6 +9,7 @@ import java.time.Duration;
 public record SessionProperties(
         @DefaultValue("3m") Duration onlineTtl,
         @DefaultValue("5s") Duration kafkaSendTimeout,
+        @DefaultValue("60s") Duration counterSeedInterval,
         @DefaultValue Retry retry) {
 
     /** @param maxElapsed how long a failure that is not transient is retried before it is dead-lettered */

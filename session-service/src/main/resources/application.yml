@@ -48,6 +48,7 @@ chargeflow:
   session:
     online-ttl: 3m           # a station counts as online for this long after its last message
     kafka-send-timeout: 5s
+    counter-seed-interval: 60s   # how often the Redis transaction id counter is raised to the highest stored id
     retry:
       max-elapsed: 32s       # non-transient failures are retried this long, then dead-lettered (outages wait indefinitely)
     cards:

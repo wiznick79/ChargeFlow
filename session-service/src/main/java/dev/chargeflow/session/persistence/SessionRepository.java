@@ -40,6 +40,13 @@ public class SessionRepository {
                 .optional();
     }
 
+    /** The highest transaction id stored, 0 for an empty table. */
+    public long maxTransactionId() {
+        return jdbc.sql("SELECT COALESCE(MAX(transaction_id), 0) FROM charging_session")
+                .query(Long.class)
+                .single();
+    }
+
     public void insert(ChargingSession s) {
         jdbc.sql("""
                         INSERT INTO charging_session (%s)
