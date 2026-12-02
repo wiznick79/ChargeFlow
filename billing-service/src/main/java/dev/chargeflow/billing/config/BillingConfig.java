@@ -3,6 +3,7 @@ package dev.chargeflow.billing.config;
 import dev.chargeflow.billing.messaging.KafkaOutboxPublisher;
 import dev.chargeflow.billing.messaging.OutboxPublisher;
 import dev.chargeflow.billing.messaging.OutboxRelay;
+import dev.chargeflow.billing.messaging.RetentionJob;
 import dev.chargeflow.billing.messaging.SessionCompletedListener;
 import dev.chargeflow.billing.persistence.CdrRepository;
 import dev.chargeflow.billing.persistence.OutboxRepository;
@@ -98,5 +99,10 @@ public class BillingConfig {
     OutboxRelay outboxRelay(TransactionTemplate tx, OutboxRepository outbox, OutboxPublisher publisher,
                             MeterRegistry metrics, BillingProperties properties) {
         return new OutboxRelay(tx, outbox, publisher, metrics, properties.outbox().batchSize());
+    }
+
+    @Bean
+    RetentionJob retentionJob(OutboxRepository outbox, BillingProperties properties, MeterRegistry metrics) {
+        return new RetentionJob(outbox, properties.retention().outbox(), properties.retention().batchSize(), metrics);
     }
 }

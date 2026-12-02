@@ -2,6 +2,7 @@ package dev.chargeflow.billing.persistence;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 
+import java.time.Duration;
 import java.util.Optional;
 
 public class OutboxRepository {
@@ -42,6 +43,39 @@ public class OutboxRepository {
 
     public void markPublished(long id) {
         jdbc.sql("UPDATE outbox SET published_at = now() WHERE id = :id").param("id", id).update();
+    }
+
+    /**
+     * Deletes published rows whose {@code published_at} is older than {@code age}, a bounded batch at a
+     * time so no statement holds locks for long. Unpublished rows are never touched. Rows locked by a
+     * concurrent run (another replica) are skipped.
+     *
+     * @param age       zero (or negative) deletes nothing
+     * @param batchSize the most rows one DELETE removes; the loop stops after a batch that removed fewer
+     * @return the number of rows deleted
+     */
+    public int deletePublishedBefore(Duration age, int batchSize) {
+        if (age.isZero() || age.isNegative()) {
+            return 0;
+        }
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException("batchSize must be positive");
+        }
+        double seconds = age.toMillis() / 1000.0;
+        int total = 0;
+        int batch;
+        do {
+            batch = jdbc.sql("DELETE FROM outbox WHERE ctid IN ("
+                            + "SELECT ctid FROM outbox"
+                            + " WHERE published_at IS NOT NULL"
+                            + " AND published_at < now() - make_interval(secs => :secs)"
+                            + " LIMIT :batch FOR UPDATE SKIP LOCKED)")
+                    .param("secs", seconds)
+                    .param("batch", batchSize)
+                    .update();
+            total += batch;
+        } while (batch >= batchSize);
+        return total;
     }
 
     public long countUnpublished() {
