@@ -96,6 +96,7 @@ repository, an image, a log or Terraform state. The full design is
   registered earlier for one of them (for example for the smoke test) stops working.
 - Let's Encrypt production has rate limits per registered domain. Whether `cloudapp.azure.com` host names
   run into them across repeated deployments (the host name changes on every deployment) is not known.
-- **Not verified on Azure yet:** the browser path through the real ingress, production certificate
-  issuance on `cloudapp.azure.com`, the traffic script against the real gateway, and smoke checks 18 and 19.
-  The next real deployment records them in [azure.md](../azure.md).
+- **Verified on Azure** (2026-12-02, [azure.md](../azure.md), Results of the second real apply): the
+  browser path through the real ingress, production certificate issuance on `cloudapp.azure.com`, the
+  traffic script against the real gateway, and smoke checks 18 and 19. **Still not verified:** the
+  staging fallback of step 9 and Let's Encrypt rate limits across many repeated deployments.

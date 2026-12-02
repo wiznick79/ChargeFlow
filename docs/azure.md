@@ -5,10 +5,12 @@
 > passed all 11 checks it had then; see
 > [Results of the first real apply](#results-of-the-first-real-apply) for what differed and what needed a fix.
 >
-> **Not run on Azure yet:** the dashboard in the browser through the ingress, the demo token, a
-> production Let's Encrypt certificate, `scripts/azure-demo-traffic.ps1` and smoke checks 18 and 19
-> ([ADR 0018](adr/0018-azure-dashboard-access.md)). They were added after the first real apply and are
-> checked statically only (helm template, the scripts' self-tests, the repository's check scripts).
+> **The demo dashboard has been run too** (2026-12-02, second apply): the page in a browser through the
+> ingress with a production Let's Encrypt certificate, the read-only demo token, `scripts/azure-demo-traffic.ps1`
+> with three stations, and smoke checks 18 and 19 all worked; see
+> [Results of the second real apply](#results-of-the-second-real-apply-the-demo-dashboard)
+> ([ADR 0018](adr/0018-azure-dashboard-access.md)). Still not run on Azure: the staging fallback of step 9
+> and Let's Encrypt rate limits across many repeated deployments.
 
 This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
 Argo CD, the first image promotion, a station and a card, TLS, the smoke test, and showing the
@@ -455,17 +457,19 @@ class `webapprouting.kubernetes.azure.com`), and check that `nslookup $h` return
 ```powershell
 pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -DryRun      # what it will send, secrets masked
 
-$s = Read-Host -AsSecureString 'station secret'      # or ConvertTo-SecureString $stationSecret -AsPlainText -Force
-$t = Read-Host -AsSecureString 'operator token'
-$o = Read-Host -AsSecureString 'OCPI token'
-$d = Read-Host -AsSecureString 'demo token'
-pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -StationSecret $s -ApiToken $t -OcpiToken $o -DemoToken $d
+$env:CHARGEFLOW_STATION_SECRET = $stationSecret    # from step 8
+$env:CHARGEFLOW_API_TOKEN      = $apiToken         # from step 4 (or Read-Secret)
+$env:CHARGEFLOW_OCPI_TOKEN     = $ocpiToken
+$env:CHARGEFLOW_DEMO_TOKEN     = $demoToken
+pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001
 ```
 
-(Add `-SkipCertificateCheck` while the certificate is from staging. Instead of the SecureString
-parameters the script also reads `CHARGEFLOW_STATION_SECRET`, `CHARGEFLOW_API_TOKEN`,
-`CHARGEFLOW_OCPI_TOKEN` and `CHARGEFLOW_DEMO_TOKEN`. `-DemoToken` is optional: without it check 19 prints
-one SKIP line.) It asserts, with one exit code each: actuator not reachable through the ingress
+(Add `-SkipCertificateCheck` while the certificate is from staging. Use the environment variables, not the
+`-StationSecret`/`-ApiToken`/`-OcpiToken`/`-DemoToken` SecureString parameters, when you start the script
+with `pwsh ...` from a PowerShell prompt: `pwsh` is a separate process and a SecureString cannot be
+passed to it as an argument. Running the script in the same session (`& ./scripts/azure-smoke.ps1 ...`) should accept them; that was not tried.
+The variables exist only in the current terminal session; close it when you are done. `CHARGEFLOW_DEMO_TOKEN`
+is optional: without it check 19 prints one SKIP line.) It asserts, with one exit code each: actuator not reachable through the ingress
 (15), unauthenticated `/api/stations` is 401 (16), the OCPP handshake without or with a wrong Basic
 secret is 401 (17), the dashboard files `/`, `/index.html`, `/app.js` and `/style.css` are 200 without a
 token and `/` is the dashboard page (18), the demo token gets 200 on `/api/stations` and 401 on
@@ -491,9 +495,12 @@ Needs a trusted (production) certificate: step 9.
    ```powershell
    pwsh scripts/azure-demo-traffic.ps1 -Host $h -Stations 3 -DryRun     # the plan, secrets masked, runs nothing
 
-   $t = Read-Host -AsSecureString 'operator token'      # or set CHARGEFLOW_API_TOKEN
-   pwsh scripts/azure-demo-traffic.ps1 -Host $h -Stations 3 -OperatorToken $t
+   $env:CHARGEFLOW_API_TOKEN = $apiToken      # the operator token, as for the smoke test
+   pwsh scripts/azure-demo-traffic.ps1 -Host $h -Stations 3
    ```
+
+   (Same reason as step 10: started as `pwsh ...` the script cannot receive `-OperatorToken` as a
+   SecureString argument, so it reads the environment variable.)
 
    It builds the station simulator image locally (`docker/service.Dockerfile`, `MODULE=station-simulator`;
    the first build runs Maven inside Docker and can take several minutes), registers a credential for
@@ -746,5 +753,24 @@ To be filled in by the person who runs it. Leave nothing invented here: what is 
 | Anything else that differed from this runbook | The student subscription has 0 vCPU quota for every DSv5 family and the older D and B families are restricted for it in all five allowed regions (`NotAvailableForSubscription`), so `Standard_D2s_v5` could not be used. The only unrestricted family with quota was `Bsv2` (limit 10, regional cap 6 vCPUs): two `Standard_B2s_v2` nodes (2 vCPU, 8 GiB, burstable) ran the whole stack, with room for one surge node. `terraform.tfvars` for this run: `location`, `node_vm_size`, `github_oidc_subject`. The `~/.kube/config` on the operator's machine was malformed (`az aks get-credentials` refused to merge), so a separate `--file` kubeconfig was used. The Let's Encrypt production switch was not part of this run. **The dashboard UI cannot be opened on this deployment**: the ingress routes only `/api`, `/ocpi`, `/admin` and `/ocpp` (so `/` is a 404), and api-dashboard requires the bearer token for every path including its static files (401 through a port-forward too), which a browser cannot send on a page load. The data is reachable through `/api` with the token. **Teardown:** the addons destroy took 13 s; the foundation destroy hit the rolling-upgrade block described under Teardown (AKS delete 37+ minutes, then `Failed`, until `az vmss rolling-upgrade cancel` and `az aks delete`), after which the remaining 50 resources were destroyed and the subscription held only the state storage account and the soft-deleted Key Vault |
 
 Since this run, the dashboard is routed and has a token form and a read-only demo token
-([ADR 0018](adr/0018-azure-dashboard-access.md), steps 4, 9 and 11). That is not tested on Azure yet;
-the next real deployment records it here.
+([ADR 0018](adr/0018-azure-dashboard-access.md), steps 4, 9 and 11). The second real apply, below, ran it.
+
+## Results of the second real apply (the demo dashboard)
+
+Date 2026-12-02, same subscription, region and tfvars as the first apply, plus
+`key_vault_purge_protection_enabled = false`; `acme_server = "production"` from the start. Deployed from `main`
+at the commit that contains ADR 0018 (`eb58501`).
+
+| Field | Value |
+|---|---|
+| Foundation + data apply | 50 resources, one run, no re-runs and no errors, about 10 minutes (slowest: Managed Redis 7m43s, Postgres 5m11s, AKS 5m01s, Key Vault 2m38s plus the 2m RBAC wait) |
+| Six Key Vault secrets before the addons apply | Created from the operator's own terminal with hidden prompts; `az keyvault secret list` showed the six names |
+| Addons apply | 1 import, 2 added, 1 changed, same as the first run; ingress host `chargeflow-fg8am3.polandcentral.cloudapp.azure.com`; `NginxIngressController default` was `nginx` / `webapprouting.kubernetes.azure.com` as before |
+| Images and promotion | The `Images and cluster` workflow was re-run on `main` once the four variables existed; it succeeded and promoted the image tag to `eb58501`; all six services were Running on that tag |
+| Production Let's Encrypt certificate | `chargeflow-tls` was `READY True` at the first check, about 6 minutes after the addons apply (not timed more finely); `curl` verified it without `-k`; the browser showed no warning. Issued from `https://acme-v02.api.letsencrypt.org/directory` on the first try, so the staging fallback of step 9 was not needed (and so not exercised) |
+| Ingress routes | `/`, `/index.html`, `/app.js` and `/style.css` returned 200 without a token with the CSP, `nosniff` and `no-referrer` headers; `/api/stations` 401; `/actuator/health` and `/actuator/prometheus` 404 |
+| `azure-smoke.ps1` | PASS, all 17 checks, including the new check 18 (four dashboard files, no token) and check 19 (demo token: 200 on `/api/stations`, 401 on the admin PUT); k6 session on `CF-001`, `/api/cdrs` 0 to 1, OCPI `X-Total-Count` 0 to 1, no anomaly |
+| Browser dashboard with the demo token | Token form shown, the demo token accepted, the dashboard showed live data with no errors in the browser (operator's own browser; the built-in browser confirmed the form and the hidden "API docs" link before sign-in) |
+| `azure-demo-traffic.ps1 -Stations 3` | Built the simulator image locally, registered `CF-001`..`CF-003`, started three containers; the page showed 3 of 3 stations online, sessions starting and completing on `CARD-001`, `CARD-002` and `CARD-003` (one card per station), CDRs with amounts, revenue and energy counters rising |
+| What differed from the runbook | Steps 10 and 11 passed SecureString parameters to a `pwsh ...` child process, which PowerShell cannot do ("Cannot convert the value of type System.String to type System.SecureString"); both steps now use the `CHARGEFLOW_*` environment variables |
+| Not exercised | The staging fallback of step 9 (production issued first time); Let's Encrypt rate limits across many repeated deployments (host names change on every deployment, so one successful issuance proves nothing about the limit); sign-out and the wrong-token message were not re-checked on Azure |

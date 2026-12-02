@@ -503,9 +503,11 @@ them, over a rolling 28 days.
 - **Azure is proven only as far as the first real apply went** ([azure.md](azure.md), Results of the
   first real apply): the stack deployed, Event Hubs carried the full pipeline (transactional producers,
   consumer groups), the private DNS zones resolved, Flyway needed no extra GRANT, and the smoke test
-  passed with a staging certificate. Still unverified: Event Hubs with `pause()`/resume and over a long
-  run, the Postgres connection budget, a production Let's Encrypt certificate, and the browser dashboard,
-  demo token, demo traffic script and smoke checks 18 and 19, which were added after that apply.
+  passed with a staging certificate. A second apply ran the browser dashboard through the ingress with
+  the demo token, a production Let's Encrypt certificate, the demo traffic script and smoke checks 18 and
+  19 (all worked). Still unverified: Event Hubs with `pause()`/resume and over a long run, the Postgres
+  connection budget, the staging-certificate fallback, and Let's Encrypt rate limits across many repeated
+  deployments.
 - Authentication is static tokens and per-station secrets (ADR 0010): no per-user identity or audit
   trail, rotation needs a new hash and a restart, no OCPP security profiles 2/3. Grafana on kind is
   anonymous read-only on 127.0.0.1. On Azure the dashboard page is public and asks for a token, which
