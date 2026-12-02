@@ -500,10 +500,12 @@ them, over a rolling 28 days.
 
 ## Known limits
 
-- **Azure is not proven yet.** The Terraform, Argo CD and chart code is statically verified only. Event
-  Hubs' behaviour with these Kafka clients (idempotent producer, consumer groups, `pause()`), the private
-  DNS zone Event Hubs actually uses, the Postgres connection budget and Flyway's privileges are unverified
-  until the first apply ([azure.md](azure.md), First-apply checks).
+- **Azure is proven only as far as the first real apply went** ([azure.md](azure.md), Results of the
+  first real apply): the stack deployed, Event Hubs carried the full pipeline (transactional producers,
+  consumer groups), the private DNS zones resolved, Flyway needed no extra GRANT, and the smoke test
+  passed with a staging certificate. Still unverified: Event Hubs with `pause()`/resume and over a long
+  run, the Postgres connection budget, a production Let's Encrypt certificate, and the browser dashboard,
+  demo token, demo traffic script and smoke checks 18 and 19, which were added after that apply.
 - Authentication is static tokens and per-station secrets (ADR 0010): no per-user identity or audit
   trail, rotation needs a new hash and a restart, no OCPP security profiles 2/3. Grafana on kind is
   anonymous read-only on 127.0.0.1. On Azure the dashboard page is public and asks for a token, which

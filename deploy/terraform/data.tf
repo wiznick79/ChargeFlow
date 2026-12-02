@@ -2,9 +2,9 @@
 #   postgres   Flexible Server 16 in the delegated subnet          -> Key Vault db-password
 #   redis      Azure Managed Redis behind a private endpoint       -> Key Vault redis-key
 #   eventhubs  Event Hubs Standard (Kafka) behind a private endpoint -> Key Vault kafka-jaas
-# The two token hashes (api-token-sha256, ocpi-token-sha256) are NOT written here: they would have to
-# pass through Terraform variables and state. The operator sets them with `az keyvault secret set`
-# (README, "Operator secrets").
+# The three token hashes (api-token-sha256, ocpi-token-sha256, demo-token-sha256) are NOT written here:
+# they would have to pass through Terraform variables and state. The operator sets them with
+# `az keyvault secret set` (README, "Operator secrets").
 
 locals {
   # Kafka topics = event hubs: every topic of common/.../Topics.java and the `.dlt` topic of each

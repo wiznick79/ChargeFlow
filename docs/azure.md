@@ -1,14 +1,14 @@
 # Running ChargeFlow on Azure: the runbook
 
-> **Nothing in this runbook has been executed against Azure.** Every command below was written from
-> the Terraform, Argo CD and Helm code in this repository and checked statically (terraform fmt,
-> validate, tflint, checkov, helm template, kubeconform, actionlint, the repository's check scripts).
-> No `terraform plan`/`apply`, `az` or `kubectl` command has been run against a real subscription or
-> cluster. The first person to follow it fills in [Results of the first real apply](#results-of-the-first-real-apply).
+> **The first real apply has been run** (2026-12-02, an Azure for Students subscription): foundation,
+> data services, Argo CD, image promotion and a staging certificate were deployed, and the smoke test
+> passed all 11 checks it had then; see
+> [Results of the first real apply](#results-of-the-first-real-apply) for what differed and what needed a fix.
 >
-> **Not tested on Azure yet:** the dashboard in the browser through the ingress, the demo token, the
-> production certificate as the first certificate, `scripts/azure-demo-traffic.ps1` and smoke checks 18
-> and 19 ([ADR 0018](adr/0018-azure-dashboard-access.md)). They were added after the first real apply.
+> **Not run on Azure yet:** the dashboard in the browser through the ingress, the demo token, a
+> production Let's Encrypt certificate, `scripts/azure-demo-traffic.ps1` and smoke checks 18 and 19
+> ([ADR 0018](adr/0018-azure-dashboard-access.md)). They were added after the first real apply and are
+> checked statically only (helm template, the scripts' self-tests, the repository's check scripts).
 
 This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
 Argo CD, the first image promotion, a station and a card, TLS, the smoke test, and showing the
@@ -57,7 +57,8 @@ first apply if you choose another one. It cannot be changed later without recrea
 
 Demo configuration: `deploy/terraform/demo.tfvars.example` holds the values the first real apply needed on
 an Azure for Students subscription (`location = "polandcentral"`, `node_vm_size = "Standard_B2s_v2"`, the
-`github_oidc_subject` placeholder; see [Results](#results-of-the-first-real-apply) for why), and
+`github_oidc_subject` placeholder; see [Results](#results-of-the-first-real-apply) for why), and also sets
+`key_vault_purge_protection_enabled = false` so a demo vault can be purged after teardown, and
 `deploy/terraform/addons/demo.tfvars.example` sets `acme_server = "production"` (step 9). Copy each to
 `terraform.tfvars` in the same directory (git-ignored) and fill in the placeholders. With
 `polandcentral` replace `westeurope` in the checks below, and look for the B-series v2 (`Bsv2`) family

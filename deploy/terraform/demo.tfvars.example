@@ -1,5 +1,6 @@
 # Demo configuration: the values the first real apply needed on an Azure for Students subscription
-# (docs/azure.md, Results of the first real apply). Copy to terraform.tfvars (git-ignored) and fill in the
+# (location, node size, OIDC subject; docs/azure.md, Results of the first real apply) plus the demo choices
+# (node count, no Key Vault purge protection). Copy to terraform.tfvars (git-ignored) and fill in the
 # placeholders. Nothing here is secret; the token hashes are never variables (README, "Operator secrets").
 #
 # Azure for Students limits seen on 2026-12-02 (check your own subscription, they can differ):

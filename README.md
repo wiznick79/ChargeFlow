@@ -538,9 +538,10 @@ station. Without them the load test behaves exactly as before.
 ## Azure deployment
 
 **Runbook: [docs/azure.md](docs/azure.md)**, in the exact order (state storage, Terraform, operator
-secrets, Argo CD, first promotion, station credential, TLS, smoke test, teardown, cost levers). Nothing
-of it has been applied yet: it is statically verified, and the first real apply records its results in
-that file.
+secrets, Argo CD, first promotion, station credential, TLS, smoke test, teardown, cost levers). The first
+real apply (2026-12-02) followed it and passed the smoke test; its results are recorded in that file. The
+dashboard in the browser, the demo token, a production Let's Encrypt certificate, the demo traffic script
+and smoke checks 18 and 19 came later and have not been run on Azure yet.
 
 Demo data for the dashboard: `scripts/azure-demo-traffic.ps1 -Host <ingress_host>` starts a few simulated
 stations in local Docker against the deployed gateway (needs a trusted certificate; `-Stop` removes them).
