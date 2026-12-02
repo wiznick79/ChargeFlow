@@ -541,6 +541,9 @@ secrets, Argo CD, first promotion, station credential, TLS, smoke test, teardown
 of it has been applied yet: it is statically verified, and the first real apply records its results in
 that file.
 
+Demo data for the dashboard: `scripts/azure-demo-traffic.ps1 -Host <ingress_host>` starts a few simulated
+stations in local Docker against the deployed gateway (needs a trusted certificate; `-Stop` removes them).
+
 - **Infrastructure** ([deploy/terraform](deploy/terraform/README.md), [ADR 0015](docs/adr/0015-azure-target.md)):
   AKS (Free tier, two `Standard_D2s_v5` nodes, web application routing NGINX, Key Vault CSI driver,
   workload identity), ACR, Key Vault, PostgreSQL Flexible Server, Azure Managed Redis and Event Hubs
