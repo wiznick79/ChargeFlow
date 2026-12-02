@@ -16,7 +16,9 @@ Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Tes
 > billing prices each completed session into a charge detail record; the API and a small dashboard
 > show it all live. Phase 2 adds hardened container images, Helm charts on kind, Prometheus, Grafana
 > and Tempo with an event-latency SLO, CI image builds and scans, and a k6 load test: the SLO held at
-> 100 stations and broke at 300 in one of three runs on one desktop ([numbers](docs/performance.md)).
+> 100 stations and failed at 300 stations with 3 listener threads in 2 of 4 runs on one desktop; with 6
+> threads it passed at 300 and failed at 600 ([numbers](docs/performance.md)). The transaction-id counter is
+> seeded from Postgres, and dedupe and outbox rows are pruned ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
 > Phase 3 adds token and station authentication, driver and fleet cards with monthly spend limits, an
 > OCPI 2.2.1 interface for roaming partners, transaction anomaly rules, and an Azure deployment
 > (Terraform, Argo CD, image promotion). The Azure part is checked statically only; the first real
@@ -499,8 +501,9 @@ docker run --rm -v ${PWD}/deploy/helm/chargeflow/files:/r --entrypoint promtool 
 ### Load test
 
 A k6 script drives the gateway with virtual OCPP stations; results and the hardware they were measured
-on are in [docs/performance.md](docs/performance.md). Those numbers were taken before Phase 3; the CDR spend
-listener (`session-service-spend`) has not been load-tested.
+on are in [docs/performance.md](docs/performance.md). The current numbers are from the Phase 3 build, including
+the CDR spend listener (`session-service-spend`). On kind, session-service runs 6 listener threads and a
+Hikari pool of 12; Azure pins 3 and 3 ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
 
 ```powershell
 ./scripts/kind-up.ps1 -WithObservability
@@ -655,6 +658,10 @@ Phase 2 makes the services run on Kubernetes and makes them observable:
 - Helm charts and kind ([ADR 0009](docs/adr/0009-kubernetes-packaging.md))
 - CI image builds with Trivy scans and a kind smoke test
 - a k6 load test with published, measured numbers ([docs/performance.md](docs/performance.md))
+- a seeded transaction-id counter (session-service raises it to the highest stored id at startup and every
+  minute; the gateway answers `InternalError` while the key is missing) and hourly retention of
+  `processed_event` (14 days) and published `outbox` rows (7 days)
+  ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md))
 
 Phase 3 makes it a networked product and puts it on Azure:
 
@@ -671,9 +678,12 @@ Phase 3 makes it a networked product and puts it on Azure:
 Not done yet: the first real apply to Azure (a human step in the runbook; Event Hubs' Kafka compatibility
 is proven only then), OCPI registration and push, a production profile without seed data, multi-region.
 [docs/architecture.md](docs/architecture.md) lists the known limits. The load test saturated
-session-service's three serial Kafka listener threads at 600 stations, at 4.70 to 6.16 ms per event (by
-run), mostly database transaction time. It has not yet separated listener concurrency from Postgres commit
-latency.
+session-service's three serial Kafka listener threads at 600 stations. With 6 threads (one per partition) the
+SLI rose from 0.0928 to 0.5134 at 600 stations and from 0.9310 to 1 at 300, with the per-event time hardly
+changing: the evidence points to the thread count, not Postgres commit latency (one run per cell, evidence
+not proof), and 600 stations still fails the SLO. Retention of `cdr_applied`, `card_spend`, `seen_session` and
+`anomaly` does not exist yet, and after a partial Redis rollback transaction ids can repeat for at most one
+minute ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
 
 M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 Billing ✅ · M5 API and dashboard ✅ · M6 Polish and E2E ✅
 

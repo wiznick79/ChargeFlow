@@ -140,7 +140,7 @@ message always carries the same id.
 | Schema.table | Purpose |
 |---|---|
 | `session.charging_session` | One row per transaction, natural key `(station_id, transaction_id)`; status `ACTIVE` / `COMPLETED` / `INCOMPLETE` |
-| `session.processed_event` | Idempotency ledger of consumed event ids |
+| `session.processed_event` | Idempotency ledger of consumed event ids; rows older than 14 days are deleted hourly |
 | `session.auth_card` | Source of truth for RFID cards: status (`ACCEPTED`, `BLOCKED`, `LIMIT_REACHED`), owner, fleet, monthly limit; eligible cards are synced to Redis |
 | `session.fleet` | Fleets of cards with a shared monthly limit |
 | `session.card_spend` | Spend per card, UTC calendar month and currency |
@@ -149,10 +149,10 @@ message always carries the same id.
 | `ocpi.station_location` | Address, position and time zone per station (the OCPI location); a station without a row is not published |
 | `anomaly.seen_session` | Sessions the anomaly rules have evaluated (the overlap rule reads it); not pruned yet |
 | `anomaly.anomaly` | One finding per session and rule, `UNIQUE (session_id, rule)`; `detail` is JSONB |
-| `anomaly.processed_event` | Idempotency ledger of consumed event ids |
+| `anomaly.processed_event` | Idempotency ledger of consumed event ids; rows older than 14 days are deleted hourly |
 | `billing.tariff` | Immutable, versioned price lists (`valid_from`) |
 | `billing.charge_detail_record` | One row per session, `UNIQUE (session_id)`; stores the price breakdown and tariff version |
-| `billing.outbox` | Announcements waiting to be relayed to Kafka |
+| `billing.outbox` | Announcements waiting to be relayed to Kafka; rows published more than 7 days ago are deleted hourly |
 
 **Redis** (key layout in `dev.chargeflow.common.RedisKeys`):
 
@@ -160,7 +160,7 @@ message always carries the same id.
 |---|---|
 | `chargeflow:cards` | Set of accepted RFID tags (neither blocked nor over a spend limit) |
 | `chargeflow:station-secrets` | Hash station id -> SHA-256 hex of its secret, written by session-service, read by the gateway |
-| `chargeflow:transaction-id` | Counter for network-wide transaction ids |
+| `chargeflow:transaction-id` | Counter for network-wide transaction ids. Created and raised (never lowered) by session-service from `max(transaction_id)` in Postgres at startup and every 60 s; the gateway only increments it while it exists and answers `InternalError` while it is missing ([ADR 0017](adr/0017-transaction-counter-and-retention.md)) |
 | `chargeflow:stations` | Set of station ids ever seen |
 | `chargeflow:station:{id}` | Hash: status, last heartbeat, active session id, latest power and energy, per-connector status/session/power |
 | `chargeflow:station:{id}:online` | Flag with a TTL (3 minutes by default), refreshed by every message |
@@ -291,7 +291,7 @@ remembers the session. It reports and never blocks: nothing is rejected or held 
 
 An optional explainer (ADR 0014, off by default) can add a short LLM-written text to a finding after the
 fact; no rule reads it. *Trade-off:* the rules only see what the event carries (no meter-value series, no
-location), and `seen_session`, `anomaly` and `processed_event` grow until a retention job exists.
+location), and `seen_session` and `anomaly` grow until a retention job exists (`processed_event` is pruned, ADR 0017).
 
 ### Read API over the other services' schemas
 The API reads Redis and, over read-only connections, the `session`, `billing` and `anomaly` schemas
@@ -486,7 +486,12 @@ them, over a rolling 28 days.
     limit.
   - At 300, measured demand used roughly 62 to 73 % of that bound. One run was tipped by a transient
     stall that was not diagnosed.
-  - Postgres commit latency and listener concurrency are equal suspects for the per-event cost.
+  - A rerun on the Phase 3 build with listener concurrency 6 raised the SLI at 600 stations from
+    0.0928 to 0.5134 and at 300 stations from 0.9310 to 1, with the per-event time hardly
+    changing. The evidence points to the thread count, not Postgres commit latency (one run per
+    cell, so evidence, not proof). 600 stations still fails the SLO at 6 threads, and 6 is the
+    most `ocpp.station-events` allows (6 partitions). session-service now defaults to 6; Azure is
+    pinned to 3 ([ADR 0017](adr/0017-transaction-counter-and-retention.md)).
 
 ## Known limits
 
@@ -511,8 +516,10 @@ them, over a rolling 28 days.
 - **Card and station-credential sync use a fixed `:sync` temp key** (`CardSync.publish()`,
   `StationCredentialSync.run()`) guarded by JVM-local synchronization only, so with more than one replica two
   pods starting at once could clobber each other's temp key. Replicas are 1 everywhere today.
-- **No retention:** `processed_event` (session, anomaly), published `outbox` rows, `cdr_applied`,
-  `card_spend`, `seen_session` and `anomaly` only grow.
+- **Partial retention** (ADR 0017): `processed_event` (session, anomaly; 14 days) and published `outbox`
+  rows (billing; 7 days) are pruned hourly. Retention of `cdr_applied`, `card_spend`, `seen_session` and
+  `anomaly` still does not exist, so those tables only grow. Billing's job deletes at most
+  `max-batches-per-run` (100) batches of 5,000 per run, and session and anomaly loop until caught up.
 - **OCPI is a pull-only CPO slice** (ADR 0012): no credentials registration, no push, no Sessions,
   Tariffs or Tokens modules; locations are operator data and stations without one are not published.
 - **Demo seed data is on everywhere**, Azure included (`springProfiles: dev`: cards `CARD-001..003`,
@@ -523,9 +530,14 @@ them, over a rolling 28 days.
   and therefore scales anomaly-service to 0.
 - Alert `severity: page` has no Alertmanager receiver configured (the null receiver), so alerts
   fire but nobody is paged; on Azure there is no Prometheus stack or Azure Monitor alerting at all.
-- Transaction ids come from a Redis counter. Redis runs with AOF in `chargeflow-infra`, which makes
-  losing it unlikely, not impossible; losing it would collide with stored sessions. On Azure Managed
-  Redis writes the AOF on the replica only, so a failover can lose the last increments (ADR 0015).
+- **Transaction ids come from a Redis counter, bounded by a seed** (ADR 0017). session-service raises the
+  counter to `max(transaction_id)` in Postgres at startup and every minute, and the gateway refuses
+  StartTransaction (`InternalError`) while the key is missing, so a lost key cannot restart ids at 1. Two
+  residuals remain: on a new environment the gateway cannot issue ids until session-service has started
+  once, and after a partial rollback (key present but lower, as a Managed Redis failover can cause, ADR 0015)
+  ids can repeat for at most one seed interval (60 s). The seed's `max(transaction_id)` is a sequential
+  scan, because `charging_session.transaction_id` has no index; that is fine at current volumes and
+  should get an index if the table reaches tens of millions of rows.
 - **Single region, no zone redundancy** on Azure: one AKS system pool of two nodes (Free tier, no SLA),
   Postgres without HA or geo-redundant backup, one replica per service; no backup restore has been
   drilled.
@@ -533,11 +545,13 @@ them, over a rolling 28 days.
   on a one-node kind cluster; the infra chart has no backups, TLS or authentication and Kafka runs with
   replication factor 1 (ADR 0009). The gateway keeps each station's WebSocket in memory
   (`ConnectionRegistry`), so more gateway replicas spread stations but do not share them.
-- Event throughput is bounded by session-service's three serial listener threads
-  (`spring.kafka.listener.concurrency: 3`) times the per-event cost, which is mostly one database
-  transaction.
-  - On the test machine that bound was saturated at 600 stations. At 300 stations one of three runs
-    broke after an undiagnosed stall ([performance.md](performance.md)).
-  - Whether concurrency or Postgres commit latency dominates is not yet separated. The next step is
-    a run with concurrency 6, or with Postgres WAL and commit timings.
+- Event throughput is bounded by session-service's serial listener threads
+  (`spring.kafka.listener.concurrency`, default 6 with a Hikari pool of 12; Azure pins 3 with a pool of 3)
+  times the per-event cost, which is mostly one database transaction.
+  - On the test machine, 3 threads were saturated at 600 stations and 6 threads (one per partition, the
+    most the topic allows) reached an SLI of 0.5134, still failing the SLO. At 300 stations with 3 threads
+    two of four runs across Phase 2 and the rerun failed ([performance.md](performance.md)).
+  - The evidence points to the thread count rather than Postgres commit latency; one run per cell, and no
+    WAL or fsync metrics were collected. More than 6 threads needs more partitions.
+  - Raising concurrency on Azure needs a review of `postgres_sku_name` and the pool first (ADR 0017).
   - These numbers are for one machine, not a production sizing.

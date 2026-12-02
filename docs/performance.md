@@ -232,20 +232,20 @@ listener time on average (by run), of which 3.72 to 5.87 ms is spent holding a P
 event's database transaction. Per-event time rises with load (4.83 ms at 100 stations to about 7 ms at 600),
 whatever the thread count.
 
-**Conclusion: the limit was the number of listener threads, and 6 is the most this topic layout allows.**
+**Conclusion: the evidence points to the number of listener threads as the limit (one run per cell, so evidence, not proof), and 6 is the most this topic layout allows.**
 
-- *At 600 stations with 3 threads, demand exceeded capacity.* Events per second at peak: 897.11 gateway msg/s
+- *At 600 stations with 3 threads, demand exceeded capacity (single run).* Events per second at peak: 897.11 gateway msg/s
   x 8/9 (`Authorize` makes no event) = 797 events/s. Three threads at 6.92 ms each can do at most 3 / 0.00692 =
   433 events/s. The backlog was 94,188 events when k6 ended and took 294 s to drain; SLI 0.0928.
-- *At 600 stations with 6 threads, capacity is about equal to demand.* Six threads at 7.02 ms can do at most 6 /
-  0.00702 = 854 events/s against 797 needed, i.e. an average demand of 797 x 0.00702 = 5.6 of 6 threads (93 %, derived from averages, not a measured utilisation). Throughput roughly doubled, the backlog at k6 end fell
+- *At 600 stations with 6 threads, capacity is about equal to demand (single run).* Six threads at 7.02 ms can do at most 6 /
+  0.00702 = 854 events/s against 797 needed, i.e. an average demand of 797 x 0.00702 = 5.5 of 6 threads (93 %, derived from averages, not a measured utilisation). Throughput roughly doubled, the backlog at k6 end fell
   from 94,188 to 7,591, the drain from 294 s to 47 s, and the SLI rose from 0.0928 to 0.5134. It still failed the
   SLO: at that average demand any partition imbalance or hiccup builds a queue. What caused the remaining queue was
   not diagnosed. Kafka was CFS-throttled in 20.8 % of periods but its average send times (1.4 to 1.8 ms) did not
   show it as the limit.
 - *At 300 stations the SLI went from 0.9310 to 1, and the threads were not saturated on average either way.*
-  Demand is 449.4 x 8/9 = 399 events/s. Three threads at 5.31 ms are 399 x 0.00531 = 2.12 busy, 70 % of capacity;
-  six threads at 5.06 ms are 399 x 0.00506 = 2.02 busy, 33 %. The c3 run failed at 70 % average utilisation with a
+  Demand is 449.4 x 8/9 = 399 events/s. Three threads at 5.31 ms are 399 x 0.00531 = 2.11 busy, a derived average of 70 % of capacity;
+  six threads at 5.06 ms are 399 x 0.00506 = 2.01 busy, a derived average of 33 %. The c3 run failed at a derived average of 70 % utilisation with a
   client-side lag peak of 156 records, which is a transient backlog like Phase 2's failed 300 run (B), and the
   extra headroom at c6 absorbed it. Across Phase 2 and now, 300 stations at concurrency 3 passed twice (0.9952,
   1) and failed twice (0.8688, 0.9310). At concurrency 6 there is one run, a pass. That is consistent with

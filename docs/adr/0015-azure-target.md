@@ -165,7 +165,7 @@ longer be created by existing customers since 2026-10-01 and retires on 2028-09-
 Microsoft's retirement FAQ. These dates are taken from the plan and not re-checked here. Managed Redis
 listens with TLS on port 10000; the services use access-key auth (`SPRING_DATA_REDIS_PASSWORD`). Its
 availability and persistence differ from the AOF of the kind StatefulSet; see "Terraform data
-services" below (plan decision 14, fixing the Redis transaction counter before Task 11, is still open: Task 11 shipped without it; the operator records acceptance of the replica-only AOF risk in [azure.md](../azure.md)).
+services" below (the Redis transaction counter is made safe against a lost or rolled-back key by [ADR 0017](0017-transaction-counter-and-retention.md), which bounds the remaining exposure to one minute; the operator records acceptance of that window in [azure.md](../azure.md)).
 
 ### Terraform foundation (Task 8)
 
@@ -250,12 +250,15 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
   the writes the replica had not yet received, and a full restore replays at most up to the last
   flushed second. For the transaction-id counter (`chargeflow:transaction-id`, an `INCR`) a lost
   increment means the counter goes back and hands out an id that a stored session already has: exactly
-  the risk in [architecture.md, Known limits](../architecture.md#known-limits). It must be re-evaluated
-  before relying on Managed Redis for it, and plan decision 14 (fix the counter) is still open: Task 11 shipped without it, and the operator records acceptance of the replica-only AOF risk in [azure.md](../azure.md).
+  the risk in [architecture.md, Known limits](../architecture.md#known-limits). [ADR 0017](0017-transaction-counter-and-retention.md)
+  closes it: session-service raises the counter to the highest stored id at startup and every minute, and
+  the gateway refuses ids while the key is missing, so a lost increment can repeat an id for at most one
+  seed interval (60 s). The operator records acceptance of that window in [azure.md](../azure.md).
 - **Event Hubs Standard, 1 throughput unit, TLS 1.2 minimum**, one event hub per topic of `Topics.java`
   plus the `.dlt` topic of each consumed topic: `ocpp.station-events`, `session.completed`,
   `billing.cdr-created` with 6 partitions (the partition count of the services' `NewTopic` beans and of
-  the infra chart's topic-init Job; the listeners run with concurrency 3) and their `.dlt` topics with 1.
+  the infra chart's topic-init Job; the Azure listeners run with concurrency 3, see the next paragraph)
+  and their `.dlt` topics with 1.
   Retention 7 days on every hub, the Standard maximum with no separate charge (storage is included per
   throughput unit): a consumer outage of more than a day must not lose events, and dead letters must
   outlive a weekend. Partitions cannot be changed on Standard after creation. Kafka consumer groups are
@@ -291,7 +294,11 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
 - Each database service has at most 3 connections on Azure; raising the pools means raising
   `postgres_sku_name` first.
 - The Redis transaction counter is less durable on Managed Redis than on kind's single AOF Redis
-  (replica-only AOF, failover can lose the last writes); see "Terraform data services".
+  (replica-only AOF, failover can lose the last writes); see "Terraform data services" and
+  [ADR 0017](0017-transaction-counter-and-retention.md) for the one-minute bound.
+- **Azure pins session-service listener concurrency to 3.** The application default is now 6 (ADR 0017), but
+  the pool is 3 on Azure, so `values-azure.yaml` pins `SPRING_KAFKA_LISTENER_CONCURRENCY` to 3 (and the pool
+  to 3). `postgres_sku_name` and the pool must be reviewed together before raising either.
 - Everything above is statically verified only. The runbook [docs/azure.md](../azure.md) lists, as
   "First-apply checks", every open question of this ADR (Event Hubs Kafka compatibility, the private DNS
   zones, Postgres connections and Flyway privileges, Managed Redis availability and durability), and its

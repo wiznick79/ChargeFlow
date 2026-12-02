@@ -255,7 +255,7 @@ Failure modes the brief implies but no milestone names, most likely first:
 
 ## Not in this plan
 
-- **Phase 2 follow-ups:** the load-test bottleneck (session-service listener concurrency or Postgres commit latency), the Redis transaction-id counter (it needs your call: gateway depends on session-service for first boot), retention for `processed_event` and published `outbox` rows.
+- **Phase 2 follow-ups:** done (the load-test bottleneck, the Redis transaction-id counter, retention for `processed_event` and published `outbox` rows) in [2026-12-02-phase-2-gaps.md](2026-12-02-phase-2-gaps.md).
 - **Production profile without seed data**, a real tariff and card onboarding flow.
 - **Multi-region, zone redundancy, backups restore drills, Azure Monitor alert receivers** (the SLO page alert still has no receiver).
 - **Entra ID authentication for Postgres, OIDC for users, WAF or Front Door.**
