@@ -79,6 +79,11 @@ chargeflow:
         sha256: ${AUTH_TOKENS_1_SHA256:}
         roles: ${AUTH_TOKENS_1_ROLES:}
 
+  demo-stations:
+    # Seed for the credentials of CF-001..CF-00N (the in-cluster simulator derives the same secrets). Blank = off.
+    seed: ${DEMO_STATIONS_SEED:}
+    count: 3
+
 logging:
   pattern:
     correlation: "[${spring.application.name:},%X{traceId:-},%X{spanId:-}] "

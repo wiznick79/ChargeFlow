@@ -78,6 +78,11 @@ public final class SimulatedStation implements Runnable {
         }
     }
 
+    /** The connection this station talks to the gateway over. */
+    StationLink link() {
+        return link;
+    }
+
     /** The card every session of this station uses. */
     public String idTag() {
         return idTag;

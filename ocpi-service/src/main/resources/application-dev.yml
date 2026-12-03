@@ -3,7 +3,7 @@ spring:
   datasource:
     password: ${DB_PASSWORD:chargeflow}   # the cluster injects DB_PASSWORD (Azure: Key Vault db-password)
   flyway:
-    # db/dev seeds fictional locations for the simulator's stations CF-001..CF-003.
+    # db/dev seeds fictional locations for the simulator's stations CF-001..CF-003 and the smoke station CF-004.
     locations: classpath:db/migration,classpath:db/dev
 
 logging:

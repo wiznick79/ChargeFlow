@@ -40,6 +40,11 @@ public final class OcppClient implements StationLink {
     private volatile WebSocket socket;
     private volatile boolean connected;
 
+    /** The Authorization header value sent on the handshake, or null when no password is configured. */
+    String authorizationHeader() {
+        return authorization;
+    }
+
     /** @param password the station's secret; blank means no Authorization header (no station auth) */
     public OcppClient(String stationId, String gatewayUrl, Duration timeout, String password) {
         this.stationId = stationId;

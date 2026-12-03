@@ -129,7 +129,7 @@ Java package root is `dev.chargeflow.<module>` using the short module name (`sim
    ```
 
 3. Start the gateway, the session service, billing, the API and the simulator (five terminals). The
-   `dev` profile seeds the demo cards (`CARD-001`..`CARD-003`; `CARD-BAD` is blocked) and a tariff,
+   `dev` profile seeds the demo cards (`CARD-001`..`CARD-003`, plus `CARD-004` for the smoke test; `CARD-BAD` is blocked) and a tariff,
    and makes the simulator fast, reproducible (fixed seed) and slightly unreliable (random
    disconnects, faults and duplicates):
 
@@ -202,7 +202,7 @@ curl -X PUT http://localhost:8082/admin/stations/CF-001/credential
 ```
 
 Start the simulator with `STATION_PASSWORD=<secret>` (property `chargeflow.simulator.station-password`;
-all simulated stations send that one password and each secret is random, so run one station, e.g. `--chargeflow.simulator.stations=1`).
+all simulated stations send that one password and each secret is random, so with this property run one station, e.g. `--chargeflow.simulator.stations=1`). Alternatively set `chargeflow.simulator.station-password-seed` (env `STATION_PASSWORD_SEED`): the simulator then derives one password per station from it (`StationSecrets` in `common`), and session-service stores the matching hashes for `CF-001`..`CF-00N` at startup when `DEMO_STATIONS_SEED` has the same value, so one process can run several authenticated stations without any `PUT .../credential` call ([ADR 0019](docs/adr/0019-in-cluster-simulator.md)).
 With `AUTH_ENABLED=true` on the session service the `/admin` call needs a token with role `admin`.
 
 ### Cards, fleets and monthly spend limits
@@ -341,7 +341,7 @@ carries `X-Total-Count` and, when there is more, `Link: <...>; rel="next"`. A ba
 a negative `offset`, an unparsable date) is HTTP 200 with `status_code` 2001.
 
 Locations are operator data in the table `ocpi.station_location` (owned by this service; the `dev`
-profile seeds fictional Berlin addresses for `CF-001`..`CF-003`). A station without a row is not
+profile seeds fictional Berlin addresses for `CF-001`..`CF-003` and the smoke-test station `CF-004`). A station without a row is not
 published, and its CDRs are left out (counted in `ocpi_cdr_skipped_total` and logged at WARN).
 The party identity is `chargeflow.ocpi.country-code` / `party-id` (`OCPI_COUNTRY_CODE`,
 `OCPI_PARTY_ID`), and `OCPI_BASE_URL` sets the public URL used in responses.
@@ -558,6 +558,9 @@ stations in local Docker against the deployed gateway (needs a trusted certifica
   (`/ocpp`, `/api`, `/ocpi`, `/admin`, and the dashboard page at `/` behind an in-page token form,
   [ADR 0018](docs/adr/0018-azure-dashboard-access.md); no `/actuator`) with a Let's Encrypt certificate, images from ACR
   tagged by `deploy/azure/image-tag.yaml`. Offline check: `./scripts/helm-azure-check.ps1`.
+- **In-cluster demo stations** ([ADR 0019](docs/adr/0019-in-cluster-simulator.md)): with `simulator.enabled`
+  (on in `values-azure.yaml`) a station-simulator pod runs `CF-001`..`CF-003` against the gateway, with
+  station secrets derived from the Key Vault secret `simulator-seed`. Not yet run on Azure.
 - **GitOps** ([ADR 0016](docs/adr/0016-gitops-argocd.md)): Argo CD syncs `deploy/argocd` (cert-manager,
   the ClusterIssuer, the chart) from `main`; CI never touches the cluster.
 
@@ -620,6 +623,7 @@ command-line/environment overrides):
 | `sessions-per-station` | 0 | 0 = run forever |
 | `seed` | unset | Set for a deterministic run |
 | `station-password` | empty | Send HTTP Basic credentials (user = station id) when set |
+| `station-password-seed` | empty | At least 32 characters: derive a different password per station from it (explicit `station-password` wins) |
 | `failure.disconnect-probability` / `fault-probability` / `duplicate-probability` | 0 | Per-tick failure injection |
 
 ## Tests

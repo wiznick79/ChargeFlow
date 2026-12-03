@@ -7,18 +7,26 @@
       default values: no Ingress, no SecretProviderClass, no ServiceAccount, images are the old
                       chargeflow/<module>:dev, AUTH_ENABLED is true for no service;
       Azure values:   (values-azure.yaml + deploy/azure/image-tag.yaml + the placeholders below)
-                      the Ingress objects route exactly /ocpp -> ocpp-gateway, /api -> api-dashboard, /ocpi -> ocpi-service, /admin ->
-                      session-service (Prefix) and the dashboard files /, /index.html, /app.js, /style.css -> api-dashboard
+                      all seven Deployments render, station-simulator included; the Ingress objects
+                      route exactly /ocpp -> ocpp-gateway, /api -> api-dashboard, /ocpi -> ocpi-service,
+                      /admin -> session-service (Prefix) and the dashboard files /, /index.html,
+                      /app.js, /style.css -> api-dashboard
                       (Exact only: no `/` Prefix, nothing under /actuator) on the one host, with TLS;
                       images are example.azurecr.io/chargeflow-<module>:bootstrap; every Deployment
-                      mounts the Key Vault CSI volume and runs as ServiceAccount chargeflow; the
-                      SecretProviderClass syncs Secret chargeflow-backends with its six keys;
+                      except station-simulator mounts the Key Vault CSI volume, runs as ServiceAccount
+                      chargeflow and has the workload identity label; station-simulator has no CSI volume,
+                      no workload identity label and no service account token; the
+                      SecretProviderClass syncs Secret chargeflow-backends with its seven keys (the six plus
+                      simulator-seed, which feeds STATION_PASSWORD_SEED of station-simulator and
+                      DEMO_STATIONS_SEED of session-service, and no AUTH_* or token key reaches the simulator);
                       api-dashboard alone gets the read-only demo token (AUTH_TOKENS_1_*, key
                       demo-token-sha256) and AUTH_OPEN_PATHS for the dashboard files, no other
                       Deployment references that key;
                       AUTH_ENABLED is true exactly for api-dashboard, session-service and ocpi-service;
                       the five database services cap Hikari at 3 connections (minimum idle 1);
-                      no NodePort Service and no station-simulator;
+                      no NodePort Service;
+      Azure, simulator.enabled=false: six Deployments, no station-simulator, no DEMO_STATIONS_SEED,
+                      six Secret keys and no simulator-seed;
       both:           every container of every Deployment has readOnlyRootFilesystem: true;
       fail-fast:      the Azure values without global.imageRegistry, and ingress.enabled without
                       ingress.host, refuse to render.
@@ -48,7 +56,8 @@ $azureArgs = @(
     '--set', 'azure.eventHubsNamespace=ns'
 )
 $modules = 'ocpp-gateway', 'station-simulator', 'session-service', 'billing-service', 'api-dashboard', 'ocpi-service', 'anomaly-service'
-$azureModules = $modules | Where-Object { $_ -ne 'station-simulator' }
+$azureModules = $modules   # the Azure values run the in-cluster simulator (simulator.enabled: true)
+$azureModulesNoSim = $modules | Where-Object { $_ -ne 'station-simulator' }
 
 $failures = [Collections.Generic.List[string]]::new()
 function Check([bool]$Condition, [string]$Message) {
@@ -169,6 +178,17 @@ foreach ($d in $deployments) {
     $spec = $d.spec.template.spec
     $image = $spec.containers[0].image
     Check ($image -eq "example.azurecr.io/chargeflow-${n}:bootstrap") "$n image is example.azurecr.io/chargeflow-${n}:bootstrap (got $image)"
+    if ($n -eq 'station-simulator') {
+        # The simulator holds no vault access (ADR 0019): no CSI volume or mount, no workload identity, no
+        # service account token. Its one secret (simulator-seed) arrives through a secretKeyRef.
+        $simCsi = @($spec.volumes | Where-Object { $null -ne $_.csi })
+        Check ($simCsi.Count -eq 0) "$n has no CSI volume"
+        Check (@($spec.containers | ForEach-Object { $_.volumeMounts } | Where-Object { $_.mountPath -like '*secrets-store*' }).Count -eq 0) "$n mounts no secrets store"
+        Check ($null -eq $d.spec.template.metadata.labels.'azure.workload.identity/use') "$n has no azure.workload.identity/use label"
+        Check ($spec.serviceAccountName -ne 'chargeflow') "$n does not run as the workload identity ServiceAccount (got '$($spec.serviceAccountName)')"
+        Check ($spec.automountServiceAccountToken -eq $false) "$n has automountServiceAccountToken: false"
+        continue
+    }
     $csi = @($spec.volumes | Where-Object { $_.csi.driver -eq 'secrets-store.csi.k8s.io' -and $_.csi.readOnly -eq $true -and $_.csi.volumeAttributes.secretProviderClass -eq 'chargeflow-backends' })
     Check ($csi.Count -eq 1) "$n has the read-only Key Vault CSI volume"
     $mount = @($spec.containers[0].volumeMounts | Where-Object { $csi.Count -eq 1 -and $_.name -eq $csi[0].name -and $_.readOnly -eq $true })
@@ -220,11 +240,61 @@ foreach ($d in $deployments | Where-Object { $_.metadata.name -ne 'api-dashboard
 $spc = Get-Kind $docs 'SecretProviderClass'
 Check ($spc.Count -eq 1) 'one SecretProviderClass'
 $keys = @($spc.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
-Check (($keys -join ',') -eq 'api-token-sha256,db-password,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs chargeflow-backends with the six keys (got $($keys -join ','))"
+Check (($keys -join ',') -eq 'api-token-sha256,db-password,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key,simulator-seed') "SecretProviderClass syncs chargeflow-backends with the seven keys (got $($keys -join ','))"
 Check ($spc.spec.parameters.objects -match 'objectName: demo-token-sha256') 'SecretProviderClass objects list includes demo-token-sha256'
+Check ($spc.spec.parameters.objects -match 'objectName: simulator-seed') 'SecretProviderClass objects list includes simulator-seed'
+
+# In-cluster simulator: derives the station passwords from the seed; no token of any kind.
+$sim = $deployments | Where-Object { $_.metadata.name -eq 'station-simulator' }
+Check ($null -ne $sim) 'station-simulator Deployment renders'
+if ($sim) {
+    $simC = $sim.spec.template.spec.containers[0]
+    $simPlain = Get-Env $docs 'station-simulator'
+    Check ($sim.spec.replicas -eq 1) "station-simulator has 1 replica (got $($sim.spec.replicas))"
+    Check ($simPlain.GATEWAY_URL -eq 'ws://ocpp-gateway:8080/ocpp') "station-simulator GATEWAY_URL is ws://ocpp-gateway:8080/ocpp (got '$($simPlain.GATEWAY_URL)')"
+    Check ($simPlain.CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS -eq '120s') "station-simulator CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS is 120s (got '$($simPlain.CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS)')"
+    $seedRef = @($simC.env | Where-Object { $_.name -eq 'STATION_PASSWORD_SEED' -and $_.valueFrom.secretKeyRef.name -eq 'chargeflow-backends' -and $_.valueFrom.secretKeyRef.key -eq 'simulator-seed' })
+    Check ($seedRef.Count -eq 1) 'station-simulator STATION_PASSWORD_SEED comes from Secret chargeflow-backends key simulator-seed'
+    Check ($simC.resources.requests.cpu -eq '50m' -and $simC.resources.requests.memory -eq '256Mi') "station-simulator requests 50m/256Mi (got $($simC.resources.requests.cpu)/$($simC.resources.requests.memory))"
+    Check ($simC.resources.limits.cpu -eq '500m' -and $simC.resources.limits.memory -eq '384Mi') "station-simulator limits 500m/384Mi (got $($simC.resources.limits.cpu)/$($simC.resources.limits.memory))"
+    $simBad = @($simC.env | Where-Object { $_.name -like 'AUTH_*' -or $_.valueFrom.secretKeyRef.key -in 'api-token-sha256', 'demo-token-sha256', 'ocpi-token-sha256' })
+    Check ($simBad.Count -eq 0) 'station-simulator has no AUTH_* env and no token secret reference'
+    # Failure injection: occasional disconnects, faults and duplicate messages (values-azure.yaml).
+    Check ($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DISCONNECTPROBABILITY -eq '0.005') "station-simulator disconnect probability is 0.005 (got '$($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DISCONNECTPROBABILITY)')"
+    Check ($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_FAULTPROBABILITY -eq '0.005') "station-simulator fault probability is 0.005 (got '$($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_FAULTPROBABILITY)')"
+    Check ($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DUPLICATEPROBABILITY -eq '0.02') "station-simulator duplicate probability is 0.02 (got '$($simPlain.CHARGEFLOW_SIMULATOR_FAILURE_DUPLICATEPROBABILITY)')"
+    # The demo stations seeded by session-service are CF-001..CF-003 (chargeflow.demo-stations.count) and
+    # the smoke test uses CF-004: the simulator (default 3 stations from CF-001) must stay within the three.
+    $simStations = if ($null -eq $simPlain.CHARGEFLOW_SIMULATOR_STATIONS) { 3 } else { [int]$simPlain.CHARGEFLOW_SIMULATOR_STATIONS }
+    $simFirst = if ($null -eq $simPlain.CHARGEFLOW_SIMULATOR_FIRSTSTATIONINDEX) { 1 } else { [int]$simPlain.CHARGEFLOW_SIMULATOR_FIRSTSTATIONINDEX }
+    Check (($simFirst + $simStations - 1) -le 3) "station-simulator stations stay within CF-001..CF-003 (first $simFirst, count $simStations)"
+    Check (@($simPlain.PSObject.Properties | Where-Object { $_.Name -like 'AUTH_*' }).Count -eq 0) 'station-simulator ConfigMap has no AUTH_* key'
+}
+$seedHolders = @($deployments | Where-Object { @($_.spec.template.spec.containers | ForEach-Object { $_.env } | Where-Object { $_.name -eq 'DEMO_STATIONS_SEED' }).Count -gt 0 } | ForEach-Object { $_.metadata.name })
+Check (($seedHolders -join ',') -eq 'session-service') "DEMO_STATIONS_SEED is set on session-service only (got $($seedHolders -join ','))"
+$sessSeed = @((($deployments | Where-Object { $_.metadata.name -eq 'session-service' }).spec.template.spec.containers[0].env) | Where-Object { $_.name -eq 'DEMO_STATIONS_SEED' -and $_.valueFrom.secretKeyRef.name -eq 'chargeflow-backends' -and $_.valueFrom.secretKeyRef.key -eq 'simulator-seed' })
+Check ($sessSeed.Count -eq 1) 'session-service DEMO_STATIONS_SEED comes from Secret chargeflow-backends key simulator-seed'
 $sa = Get-Kind $docs 'ServiceAccount'
 Check ($sa.Count -eq 1 -and $sa[0].metadata.name -eq 'chargeflow' -and
        $sa[0].metadata.annotations.'azure.workload.identity/client-id' -eq '00000000-0000-0000-0000-000000000000') 'ServiceAccount chargeflow carries the workload identity client id'
+
+# ---- Azure values, simulator off ----------------------------------------------------------------
+Write-Host 'Azure values, simulator.enabled=false'
+$render = Invoke-HelmTemplate ($azureArgs + @('--set', 'simulator.enabled=false'))
+Check $render.Ok 'helm template with values-azure.yaml and simulator.enabled=false succeeds'
+if (-not $render.Ok) { Write-Host $render.Out }
+$docsOff = if ($render.Ok) { ConvertFrom-Manifests $render.Out } else { @() }
+$depOff = Get-Kind $docsOff 'Deployment'
+$namesOff = @($depOff | ForEach-Object { $_.metadata.name } | Sort-Object)
+Check ($depOff.Count -eq 6) "renders six Deployments (got $($depOff.Count))"
+Check (($namesOff -join ',') -eq (($azureModulesNoSim | Sort-Object) -join ',')) "Deployments are exactly $($azureModulesNoSim -join ', ') (got $($namesOff -join ', '))"
+Check ($namesOff -notcontains 'station-simulator') 'no station-simulator Deployment'
+$seedOff = @($depOff | ForEach-Object { $_.spec.template.spec.containers } | ForEach-Object { $_.env } | Where-Object { $_.name -eq 'DEMO_STATIONS_SEED' -or $_.valueFrom.secretKeyRef.key -eq 'simulator-seed' })
+Check ($seedOff.Count -eq 0) 'no env anywhere references DEMO_STATIONS_SEED or simulator-seed'
+$spcOff = Get-Kind $docsOff 'SecretProviderClass'
+$keysOff = @($spcOff.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
+Check (($keysOff -join ',') -eq 'api-token-sha256,db-password,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs the six keys (got $($keysOff -join ','))"
+Check ($spcOff.spec.parameters.objects -notmatch 'simulator-seed') 'SecretProviderClass objects list has no simulator-seed'
 
 # ---- fail-fast on missing deployment values -----------------------------------------------------
 Write-Host 'fail-fast'

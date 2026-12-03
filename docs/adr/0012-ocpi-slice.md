@@ -36,7 +36,7 @@ positions for its stations.
    the one table this service owns, `ocpi.station_location` (Flyway `V1__locations.sql`, schema
    `ocpi`), keyed by station id, which is also the OCPI location id. A station without a row is not
    published: guessing a position would be worse than not listing it. The `dev` profile seeds
-   fictional Berlin addresses for the simulator's `CF-001`..`CF-003` (`db/dev/R__dev_seed_locations.sql`).
+   fictional Berlin addresses for the simulator's `CF-001`..`CF-003` and the Azure smoke station `CF-004` (`db/dev/R__dev_seed_locations.sql`).
    EVSEs are derived at request time: one EVSE per connector known in the station's Redis hash
    (connector 0, the station itself, excluded), `uid = <stationId>-<connectorId>`, an eMI3 `evse_id`
    `<country>*<party>*E<station>*<connector>`, and exactly one OCPI connector (id `1`) described by

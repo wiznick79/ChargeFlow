@@ -29,6 +29,7 @@ public class SimulatorRunner implements SmartLifecycle {
 
     @Override
     public void start() {
+        props.passwordFor(props.stationId(props.firstStationIndex())); // fail fast on a too-short seed
         long baseSeed = props.seed() != null ? props.seed() : System.nanoTime();
         log.info("Starting {} stations against {} (seed {}{})", props.stations(), props.gatewayUrl(), baseSeed,
                 props.seed() != null ? ", deterministic" : "");
@@ -54,7 +55,7 @@ public class SimulatorRunner implements SmartLifecycle {
     SimulatedStation createStation(int k, long baseSeed) {
         int number = props.firstStationIndex() + k;
         String id = props.stationId(number);
-        var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.stationPassword());
+        var link = new OcppClient(id, props.gatewayUrl(), props.callTimeout(), props.passwordFor(id));
         return new SimulatedStation(id, props, link, clock, baseSeed + number, number - 1);
     }
 

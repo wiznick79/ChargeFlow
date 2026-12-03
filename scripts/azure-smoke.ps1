@@ -28,8 +28,9 @@
       11  k6 (load/k6/ocpp-sessions.js) runs ONE station <StationId> with ONE session on card <IdTag>
           over wss://<host>/ocpp, Authorization: Basic base64(<StationId>:<secret>); k6 must exit 0
       12  /api/cdrs `totalItems` for the station rose by exactly one (polled up to -TimeoutSeconds)
-      13  OCPI `X-Total-Count` rose by exactly one (skipped with a note when -OcpiToken is not given;
-          the station needs a row in ocpi.station_location, which the dev seed has for CF-001..CF-003)
+      13  OCPI `X-Total-Count` rose by exactly one, or by at least one with -SimulatorRunning (the
+          simulator's CDRs for other stations count too); skipped with a note when -OcpiToken is not
+          given; the station needs a row in ocpi.station_location, which the dev seed has for CF-001..CF-004
       14  /api/anomalies has no finding for the smoke session (after -AnomalyGraceSeconds)
     The exposure checks (15-17) all run even when one fails; a failed baseline or k6 run skips the
     checks that depend on it. Exit code: 0 when everything passed, otherwise the code of the FIRST
@@ -47,6 +48,10 @@
     (secrets may be missing then). -SelfTest unit-tests the pure helpers (header building, URL
     building, masking, host validation) without network or Docker.
 
+    Smoke station: CF-004 with card CARD-004 (the default -IdTag). With the in-cluster simulator
+    running (deploy/helm simulator.enabled), it owns CF-001..CF-003 and CARD-001..CARD-003, so run the
+    smoke on CF-004 and pass -SimulatorRunning. Check 12 (per station) stays exact either way.
+
     The smoke adds one real session and CDR on the station and card it uses; a card with a monthly
     limit is charged for it. With Let's Encrypt staging the certificate is untrusted: pass
     -SkipCertificateCheck (also passed to k6 as --insecure-skip-tls-verify) until production is on.
@@ -54,11 +59,11 @@
 .EXAMPLE
     pwsh scripts/azure-smoke.ps1 -SelfTest
 .EXAMPLE
-    pwsh scripts/azure-smoke.ps1 -Host chargeflow-abc123.westeurope.cloudapp.azure.com -StationId CF-001 -DryRun
+    pwsh scripts/azure-smoke.ps1 -Host chargeflow-abc123.westeurope.cloudapp.azure.com -StationId CF-004 -DryRun
 .EXAMPLE
     $s = Read-Host -AsSecureString 'station secret'; $t = Read-Host -AsSecureString 'operator token'
     $o = Read-Host -AsSecureString 'OCPI token'
-    pwsh scripts/azure-smoke.ps1 -Host <ingress_host> -StationId CF-001 -StationSecret $s -ApiToken $t -OcpiToken $o
+    pwsh scripts/azure-smoke.ps1 -Host <ingress_host> -StationId CF-004 -StationSecret $s -SimulatorRunning -ApiToken $t -OcpiToken $o
 #>
 [CmdletBinding()]
 param(
@@ -70,7 +75,7 @@ param(
     [SecureString] $ApiToken,
     [SecureString] $OcpiToken,
     [SecureString] $DemoToken,
-    [string] $IdTag = 'CARD-001',
+    [string] $IdTag = 'CARD-004',
     [string] $K6Image = 'grafana/k6:2.4.0',
     [ValidateRange(10, 3600)]
     [int] $TimeoutSeconds = 120,
@@ -80,6 +85,8 @@ param(
     [ValidateRange(100, 60000)]
     [int] $RttP95Ms = 2000,
     [switch] $SkipCertificateCheck,
+    # The in-cluster simulator is running: it adds CDRs for other stations, so check 13 tolerates them.
+    [switch] $SimulatorRunning,
     [switch] $DryRun,
     [switch] $SelfTest
 )
@@ -217,7 +224,20 @@ function Get-JsonCount([string] $Body, [string] $Name) {
 }
 
 function Test-RoseByOne($Before, $After) {
-    return ($null -ne $Before) -and ($null -ne $After) -and ([long]$After -eq [long]$Before + 1)
+    $a = 0L; $b = 0L
+    return [long]::TryParse("$After", [ref]$a) -and [long]::TryParse("$Before", [ref]$b) -and ($a -eq $b + 1)
+}
+
+# For the global OCPI count while the in-cluster simulator also produces CDRs.
+function Test-RoseAtLeastOne($Before, $After) {
+    $a = 0L; $b = 0L
+    return [long]::TryParse("$After", [ref]$a) -and [long]::TryParse("$Before", [ref]$b) -and ($a -ge $b + 1)
+}
+
+# The -DryRun plan line of check 13.
+function Get-OcpiPlanLine([string] $Url, [bool] $HasToken, [bool] $Relaxed) {
+    $expect = if ($Relaxed) { 'X-Total-Count rose by at least one (simulator running: other CDRs may be included)' } else { 'X-Total-Count = baseline + 1' }
+    return ('  [13] GET {0}; {1}; Authorization: {2}' -f $Url, $expect, $(if ($HasToken) { 'Token ***' } else { '(skipped)' }))
 }
 
 function Format-UtcIso([DateTimeOffset] $At) {
@@ -325,6 +345,17 @@ function Invoke-SelfTest {
     Assert 'rose by two is not by one' (-not (Test-RoseByOne 4 6))
     Assert 'unchanged is not by one' (-not (Test-RoseByOne 4 4))
     Assert 'unknown baseline is not by one' (-not (Test-RoseByOne $null 1))
+    Assert 'at least one: unchanged is false' (-not (Test-RoseAtLeastOne 5 5))
+    Assert 'at least one: plus one is true' (Test-RoseAtLeastOne 5 6)
+    Assert 'at least one: plus four is true' (Test-RoseAtLeastOne 5 9)
+    Assert 'at least one: unknown baseline is false' (-not (Test-RoseAtLeastOne $null 6))
+    Assert 'at least one: unknown result is false' (-not (Test-RoseAtLeastOne 5 $null))
+    Assert 'by one: non-numeric result is false, not an exception' (-not (Test-RoseByOne 4 'abc'))
+    Assert 'at least one: non-numeric result is false, not an exception' (-not (Test-RoseAtLeastOne 5 ''))
+    Assert 'plan line for check 13 is exact by default' ((Get-OcpiPlanLine 'https://h/x' $true $false) -cmatch 'baseline \+ 1;')
+    Assert 'plan line for check 13 is relaxed with the simulator' ((Get-OcpiPlanLine 'https://h/x' $true $true) -cmatch 'at least one')
+    $idTagParam = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$null).ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'IdTag' }
+    Assert 'default IdTag is CARD-004' ($idTagParam.DefaultValue.Value -ceq 'CARD-004')
     Assert 'UTC ISO format' ((Format-UtcIso ([DateTimeOffset]::new(2026, 12, 1, 1, 2, 3, [TimeSpan]::FromHours(1)))) -ceq '2026-12-01T00:02:03Z')
 
     $codes = @($ExitCodes.Values)
@@ -429,7 +460,7 @@ if ($DryRun) {
     Write-Host ("  [11] docker " + ($k6Args -join ' '))
     Write-Host ("        STATION_PASSWORD: inherited from this process's environment ({0}); handshake Authorization: Basic ***" -f $(if ($stationSecretPlain) { 'set, ***' } else { 'not set' }))
     Write-Host ("  [12] GET {0} until totalItems = baseline + 1 (every 3 s, up to {1} s); Authorization: {2}" -f $urls.cdrs, $TimeoutSeconds, (Format-MaskedAuthorization $bearer))
-    Write-Host ("  [13] GET {0}; X-Total-Count = baseline + 1; Authorization: {1}" -f $urls.ocpiCdrs, $(if ($ocpiAuth) { 'Token ***' } else { '(skipped)' }))
+    Write-Host (Get-OcpiPlanLine $urls.ocpiCdrs ([bool]$ocpiAuth) ([bool]$SimulatorRunning))
     Write-Host ("  [14] wait {0} s, GET https://{1}/api/anomalies?from=<smoke start - 60 s, UTC ISO-8601>&size=100; no item with the smoke session's sessionId; Authorization: {2}" -f $AnomalyGraceSeconds, $HostName, (Format-MaskedAuthorization $bearer))
     if ($SkipCertificateCheck) { Write-Host '  TLS certificate checks are skipped (-SkipCertificateCheck).' }
     exit $ExitCodes.Pass
@@ -677,17 +708,22 @@ if ($k6Ok) {
     }
 
     # ---- 13: OCPI sees it too -----------------------------------------------------------------------
+    $label13 = if ($SimulatorRunning) { 'OCPI X-Total-Count rose by at least one' } else { 'OCPI X-Total-Count rose by one' }
     if ($ocpiAuth -and $null -ne $ocpiBefore) {
         $r = Invoke-SmokeRequest $urls.ocpiCdrs $ocpiAuth
         $total = Get-HeaderValue $r.Headers 'X-Total-Count'
-        if ($r.Status -eq 200 -and (Test-RoseByOne $ocpiBefore $total)) {
-            Add-Result 13 'OCPI X-Total-Count rose by one' 'PASS' "$ocpiBefore -> $total"
+        $roseOk = $false
+        if ($r.Status -eq 200) {
+            $roseOk = if ($SimulatorRunning) { Test-RoseAtLeastOne $ocpiBefore $total } else { Test-RoseByOne $ocpiBefore $total }
+        }
+        if ($r.Status -eq 200 -and $roseOk) {
+            Add-Result 13 $label13 'PASS' ("$ocpiBefore -> $total" + $(if ($SimulatorRunning) { ' (simulator running: other CDRs may be included)' } else { '' }))
         } else {
-            Add-Result 13 'OCPI X-Total-Count rose by one' 'FAIL' "$(Get-StatusText $r), $ocpiBefore -> '$total' (does $StationId have a row in ocpi.station_location?)"
+            Add-Result 13 $label13 'FAIL' "$(Get-StatusText $r), $ocpiBefore -> '$total' (does $StationId have a row in ocpi.station_location?)"
             Register-Failure $ExitCodes.OcpiCdrCount
         }
     } else {
-        Add-Result 13 'OCPI X-Total-Count rose by one' 'SKIP' 'no OCPI token or baseline'
+        Add-Result 13 $label13 'SKIP' 'no OCPI token or baseline'
     }
 
     # ---- 14: no anomaly -----------------------------------------------------------------------------

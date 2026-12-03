@@ -3,7 +3,7 @@
 # under the same host names as in docker-compose.yml (ocpp-gateway, kafka, postgres, redis).
 
 global:
-  # Spring profiles of every service. "dev" loads the demo seed data: cards CARD-001..003 (gateway),
+  # Spring profiles of every service. "dev" loads the demo seed data: cards CARD-001..004 (gateway),
   # tariffs (billing), the local-development DB password and the fast simulator scenario.
   springProfiles: dev
   # startupProbe failureThreshold (period 5 s): 130 x 5 s = 650 s, longer than Flyway's 60 x 10 s retries.
@@ -68,7 +68,10 @@ db:
   password: chargeflow   # DEMO ONLY: used only when existingSecret is ""
 
 simulator:
-  enabled: true   # false = no station-simulator Deployment (connect real or external stations)
+  # false = no station-simulator Deployment (connect real or external stations). On Azure (values-azure.yaml),
+  # the Key Vault object simulator-seed and DEMO_STATIONS_SEED on session-service are rendered only when
+  # this is true.
+  enabled: true
 
 # Monitoring with the Prometheus Operator (kube-prometheus-stack, ADR 0007). Off by default, so the
 # chart installs on a cluster without the operator CRDs. When on, it renders a ServiceMonitor for all

@@ -11,6 +11,9 @@
 > [Results of the second real apply](#results-of-the-second-real-apply-the-demo-dashboard)
 > ([ADR 0018](adr/0018-azure-dashboard-access.md)). Still not run on Azure: the staging fallback of step 9
 > and Let's Encrypt rate limits across many repeated deployments.
+>
+> **The in-cluster simulator has not been run on Azure** ([ADR 0019](adr/0019-in-cluster-simulator.md)):
+> it was built and tested without Azure access. See [What is not verified](#in-cluster-simulator-what-is-not-verified).
 
 This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
 Argo CD, the first image promotion, a station and a card, TLS, the smoke test, and showing the
@@ -33,7 +36,7 @@ GitHub Actions (push to main) --OIDC--> ACR  <--AcrPull-- AKS kubelet
 Internet --443/80--> web application routing NGINX (AKS) --> /ocpp /api /ocpi /admin
                                                             + / /index.html /app.js /style.css (Exact)
 AKS pods --private endpoints / VNet--> Postgres Flexible, Managed Redis, Event Hubs (Kafka)
-AKS pods --workload identity + CSI--> Key Vault (6 secrets) -> Secret chargeflow-backends
+AKS pods --workload identity + CSI--> Key Vault (6 secrets, 7 with the simulator) -> Secret chargeflow-backends
 ```
 
 The diagram with every component is in [architecture.md](architecture.md#deployment-on-azure).
@@ -178,9 +181,10 @@ Setting them does not deploy anything yet; the next push to `main` does (step 7)
 
 ## 4. The operator secrets (before the addons apply)
 
-The chart mounts six Key Vault secrets; Terraform wrote three. The three token hashes are yours to create
-(they never pass through Terraform, so they are not in any state). **Until all three exist every
-ChargeFlow pod hangs in `ContainerCreating` (`FailedMount`)**, so create them now.
+The chart mounts six Key Vault secrets (seven with the in-cluster simulator, which `values-azure.yaml` turns
+on); Terraform wrote three. The three token hashes, and the simulator seed, are yours to create (they never
+pass through Terraform, so they are not in any state). **Until all of them exist every ChargeFlow pod hangs in
+`ContainerCreating` (`FailedMount`)**, so create them now.
 
 - `api-token-sha256`: the operator token (roles `admin,read`) for `/api/**` (api-dashboard) and
   `/admin/**` (session-service), sent as `Authorization: Bearer <token>`.
@@ -190,6 +194,15 @@ ChargeFlow pod hangs in `ContainerCreating` (`FailedMount`)**, so create them no
   ([ADR 0018](adr/0018-azure-dashboard-access.md)). Only api-dashboard knows it; `/admin` and `/ocpi`
   answer it with 401. It is the token you type into the page while other people watch, so it must not
   be the operator token. It is still a long random token: generate it like the others.
+- `simulator-seed` ([ADR 0019](adr/0019-in-cluster-simulator.md)): not a token hash but the seed itself
+  (random 48 bytes, base64). The in-cluster simulator and session-service both derive the station secrets of
+  `CF-001`..`CF-003` from it, so it is a root secret for the demo stations only (nobody can use it for
+  `/admin`, `/api` or `/ocpi`; the operator token never enters the cluster). Like `db-password` and the
+  others it is a file in the CSI mount of the other six pods and a key of the synced Secret; the simulator
+  pod itself has no mount, no workload identity and no vault access, only the one environment variable
+  `STATION_PASSWORD_SEED` (a `secretKeyRef` to that Secret). Needed only while
+  `simulator.enabled` is true (the Azure values default); with `simulator.enabled=false` the chart does not list
+  it and you can skip it. **It must exist before the first sync** because the chart lists it.
 
 Generate each token in the shell without echoing it (the history records the commands, not the
 values), put it in your password manager, and store only its SHA-256 hex in the vault:
@@ -222,16 +235,36 @@ az keyvault secret set --vault-name $kv --name ocpi-token-sha256 --value (Get-Sh
 $demoToken = Read-Secret 'demo token, read-only (from the password manager)'
 az keyvault secret set --vault-name $kv --name demo-token-sha256 --value (Get-Sha256Hex $demoToken) --output none
 
-az keyvault secret list --vault-name $kv --query '[].name' -o tsv   # six names
+# The simulator seed: random 48 bytes, base64 (64 characters; the code needs at least 32). It is generated in
+# memory and sent to the Key Vault data plane from this process (REST), so it is on no command line and in no
+# file, the terminal or the repo. (`az keyvault secret set --value` would put it on the command line.)
+$seedBytes = [byte[]]::new(48)
+[Security.Cryptography.RandomNumberGenerator]::Fill($seedBytes)
+$simulatorSeed = [Convert]::ToBase64String($seedBytes)
+$kvAccess = az account get-access-token --resource https://vault.azure.net --query accessToken -o tsv
+Invoke-RestMethod -Method Put -Uri "https://$kv.vault.azure.net/secrets/simulator-seed?api-version=7.4" `
+  -Headers @{ Authorization = "Bearer $kvAccess" } -ContentType 'application/json' `
+  -Body (@{ value = $simulatorSeed } | ConvertTo-Json) | Out-Null
+Remove-Variable kvAccess, simulatorSeed, seedBytes
+
+az keyvault secret list --vault-name $kv --query '[].name' -o tsv   # seven names with the simulator, else six
 ```
+
+(The seed goes to Key Vault in the request body of the REST call above and is never printed. The signed-in
+identity needs set permission on secrets, as for the hashes. Rotating it later: send a new value the same
+way, wait until the synced Secret has changed (the CSI driver refreshes it within about 2 minutes; compare
+`kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.metadata.resourceVersion}'` before
+and after, which prints no secret value), and only then run `kubectl -n chargeflow rollout restart
+deployment session-service station-simulator`; restarting earlier makes both pods read the old seed again.
+session-service rewrites the hashes at startup.)
 
 Alternative: `$apiToken = New-ChargeFlowToken` (256 bits from the OS random generator) and hand it to the
 password manager with `Set-Clipboard -Value $apiToken`. Be aware that on Windows with clipboard history
 (Win+V) or clipboard sync turned on, the token stays in that history (and may be synced) until you delete
 the entry there; overwriting the clipboard does not remove it. Prefer the prompt above if that is on.
 
-Only the hash appears on the `az` command line; a SHA-256 of a 256-bit random token reveals nothing.
-Keep `$apiToken`, `$ocpiToken` and `$demoToken` in this session for steps 8 to 11, or read them again
+Only hashes appear on a command line, never the seed; a SHA-256 of a 256-bit random token reveals nothing.
+Keep `$apiToken`, `$ocpiToken` and `$demoToken` (the seed is not needed again) in this session for steps 8 to 11, or read them again
 later with `Read-Secret`.
 
 Rotation (later): set a new hash, then `kubectl -n chargeflow rollout restart deployment` (environment
@@ -330,12 +363,15 @@ $auth = @{ Authorization = "Bearer $apiToken" }
 # While the certificate is still the Let's Encrypt staging one, add -SkipCertificateCheck to every
 # Invoke-RestMethod below (and -k to curl).
 
-# Station secret, returned exactly once (a second PUT rotates it). Keep it in a variable, not on screen.
-$stationSecret = (Invoke-RestMethod -Method Put -Uri "https://$h/admin/stations/CF-001/credential" -Headers $auth).secret
+# Smoke-test station secret, returned exactly once (a second PUT rotates it). Keep it in a variable, not on
+# screen. CF-004 is the smoke station: the in-cluster simulator owns CF-001..CF-003 (derived secrets), and a
+# PUT for one of those would break that simulator station until session-service restarts.
+$stationSecret = (Invoke-RestMethod -Method Put -Uri "https://$h/admin/stations/CF-004/credential" -Headers $auth).secret
 # Hand it to the password manager / the station. Set-Clipboard works, but see step 4 on Windows
 # clipboard history; the smoke test below can use $stationSecret from this session directly.
 
-# Cards: the dev seed already has CARD-001..CARD-003 (ACCEPTED) and CARD-BAD (BLOCKED).
+# Cards: the dev seed already has CARD-001..CARD-003 (ACCEPTED; used by the simulator), CARD-004 (ACCEPTED, smoke
+# test only) and CARD-BAD (BLOCKED).
 Invoke-RestMethod -Uri "https://$h/admin/cards" -Headers $auth | Format-Table idTag, status, monthlyLimit, currency
 
 # A fleet with a monthly limit, and a card in it
@@ -346,12 +382,13 @@ Invoke-RestMethod -Method Put -Uri "https://$h/admin/cards/CARD-002" -Headers $a
 ```
 
 Use a station id the gateway accepts (`CF-` and three or more digits). For the smoke test use
-`CF-001`: it has a location row from the dev seed (`ocpi.station_location`), so its CDRs also appear in
-OCPI. A station without a location row is never published through OCPI.
+`CF-004` with `CARD-004`: it has a location row from the dev seed (`ocpi.station_location`), so its CDRs also
+appear in OCPI, and the in-cluster simulator does not use it. A station without a location row is never
+published through OCPI.
 
-The demo traffic script (step 11) registers a new secret for each of its stations `CF-001`..`CF-00N`,
-which replaces `$stationSecret`. Run the smoke test (step 10) first; to run it again later, stop the
-traffic script and issue a new secret with the PUT above.
+The laptop demo traffic script (step 11) registers a new secret for each of its stations `CF-001`..`CF-00N`.
+That does not touch `CF-004` unless you pass `-Stations 4` or more, but it does break the in-cluster
+simulator (see step 11). To run the smoke test again later, issue a new `CF-004` secret with the PUT above.
 
 ## 9. Let's Encrypt: production for demos, staging as the fallback
 
@@ -455,14 +492,18 @@ class `webapprouting.kubernetes.azure.com`), and check that `nslookup $h` return
 ## 10. Smoke test
 
 ```powershell
-pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001 -DryRun      # what it will send, secrets masked
+pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-004 -SimulatorRunning -DryRun   # what it will send, secrets masked
 
 $env:CHARGEFLOW_STATION_SECRET = $stationSecret    # from step 8
 $env:CHARGEFLOW_API_TOKEN      = $apiToken         # from step 4 (or Read-Secret)
 $env:CHARGEFLOW_OCPI_TOKEN     = $ocpiToken
 $env:CHARGEFLOW_DEMO_TOKEN     = $demoToken
-pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-001
+pwsh scripts/azure-smoke.ps1 -Host $h -StationId CF-004 -SimulatorRunning
 ```
+
+`-StationId CF-004` and the default card `CARD-004` keep the smoke away from the simulator's stations and cards.
+`-SimulatorRunning` relaxes check 13 only (OCPI `X-Total-Count` rose by at least one, because the simulator's
+CDRs count too); leave it out with the simulator off (`simulator.enabled=false`), then check 13 stays exactly +1.
 
 (Add `-SkipCertificateCheck` while the certificate is from staging. Use the environment variables, not the
 `-StationSecret`/`-ApiToken`/`-OcpiToken`/`-DemoToken` SecureString parameters, when you start the script
@@ -473,12 +514,12 @@ is optional: without it check 19 prints one SKIP line.) It asserts, with one exi
 (15), unauthenticated `/api/stations` is 401 (16), the OCPP handshake without or with a wrong Basic
 secret is 401 (17), the dashboard files `/`, `/index.html`, `/app.js` and `/style.css` are 200 without a
 token and `/` is the dashboard page (18), the demo token gets 200 on `/api/stations` and 401 on
-`PUT /admin/stations/CF-001/credential` (19), baselines (10), one k6 session of `CF-001` on `CARD-001`
-over `wss://` (11), `/api/cdrs` `totalItems` +1 (12), OCPI `X-Total-Count` +1 (13), no `/api/anomalies` finding for that session (14).
+`PUT /admin/stations/CF-004/credential` (19), baselines (10), one k6 session of `CF-004` on `CARD-004`
+over `wss://` (11), `/api/cdrs` `totalItems` +1 (12), OCPI `X-Total-Count` +1, or at least +1 with `-SimulatorRunning` (13), no `/api/anomalies` finding for that session (14).
 The script header documents every option. **If 11 to 13 fail, Event Hubs compatibility is the first
 suspect** (see the checks below and the fallback in ADR 0015).
 
-The smoke adds one real session and CDR (and spends on `CARD-001` if it has a limit).
+The smoke adds one real session and CDR (and spends on `CARD-004` if it has a limit).
 
 ## 11. Show it: the dashboard with live demo traffic
 
@@ -490,7 +531,20 @@ Needs a trusted (production) certificate: step 9.
    `sessionStorage` until the tab closes or you press "Sign out", and sends it as a Bearer header on
    every API call. A rejected token is cleared and the form comes back with "That token was not
    accepted". Do not type the operator token into the page while other people watch: it can call `/admin`.
-3. Start simulated stations so the page has something to show:
+3. With the in-cluster simulator on (the Azure values default) the page already has something to show: three
+   stations (`CF-001`..`CF-003`) online and about one session per station every couple of minutes (target pace,
+   **not measured**, see [below](#in-cluster-simulator-what-is-not-verified)); check with
+   `kubectl -n chargeflow get pods -l app.kubernetes.io/name=station-simulator`. Nothing else to start.
+
+   **Alternative: the laptop script.** `scripts/azure-demo-traffic.ps1` still works (more stations, the fast
+   demo scenario, runs only while you are at the keyboard). It **rotates the secrets of `CF-001`..`CF-00N`**,
+   which would break the in-cluster simulator's stations, so run it only with the in-cluster simulator off
+   (change `simulator.enabled` to `false` in `values-azure.yaml` on `main`; Argo CD syncs it, and a `--set` on
+   a manual render would be reverted by Argo self-heal). When you are done, restore the derived hashes: restart session-service
+   (`kubectl -n chargeflow rollout restart deployment session-service`; `DemoStationSeeder` rewrites them), or
+   switch the simulator on again (the change adds `DEMO_STATIONS_SEED` to session-service, which rolls it, and
+   the seeder rewrites the hashes at that start).
+
 
    ```powershell
    pwsh scripts/azure-demo-traffic.ps1 -Host $h -Stations 3 -DryRun     # the plan, secrets masked, runs nothing
@@ -513,8 +567,9 @@ Needs a trusted (production) certificate: step 9.
 
 Things to know:
 
-- **Each run rotates the secrets** of the stations it uses: a secret registered earlier for `CF-001`
-  (step 8, the smoke test) stops working.
+- **Each run of the laptop script rotates the secrets** of the stations it uses (`CF-001`..`CF-00N`): the
+  in-cluster simulator's derived secrets stop working until session-service restarts. The smoke station
+  `CF-004` is only touched with `-Stations 4` or more.
 - **Staging certificate:** the script warns that the certificate is not trusted. `-SkipCertificateCheck`
   only affects the credential PUT; the simulated stations run in containers and cannot connect to a
   staging certificate.
@@ -524,6 +579,19 @@ Things to know:
   anyone with the URL, and the token is the only gate to the data ([ADR 0018](adr/0018-azure-dashboard-access.md)).
 - Exit codes of the script: 2 invalid input, 4 Docker not usable, 5 image build failed, 6 credential
   registration failed, 7 container start failed (`-SelfTest` exits 3 on a failure).
+
+## In-cluster simulator: what is not verified
+
+[ADR 0019](adr/0019-in-cluster-simulator.md). The feature was built and tested without Azure access, and
+nothing under [Results](#results-of-the-first-real-apply) records a run. Not verified:
+
+- the Key Vault sync of `simulator-seed` into the Secret `chargeflow-backends` (seven keys);
+- the simulator pod reaching the gateway in the real cluster (`ws://ocpp-gateway:8080/ocpp`) and its three
+  stations authenticating with the derived secrets;
+- the memory fit of the simulator pod (request 256Mi, limit 384Mi) next to the six services on the two nodes;
+- overnight and multi-day growth of Postgres (sessions and CDRs are not pruned) and Event Hubs;
+- the CDR figure of about 1,900 a day and the pace of one session per station every 2.3 minutes (derived from the
+  configured 120 s idle time and an assumed session length, not measured).
 
 ## First-apply checks
 
@@ -630,8 +698,8 @@ out of Key Vault or the Secret onto your machine.)
   whether the CSI driver and workload identity still work with it `false` (least privilege); if they do,
   that is a follow-up chart change.
 - [ ] **Key Vault mount**: no `FailedMount` events (`kubectl -n chargeflow get events --field-selector reason=FailedMount`),
-  and `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` lists six keys (do not
-  print the values).
+  and `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` lists six keys, seven with the
+  simulator (do not print the values).
 - [ ] **TLS**: record the time to the first certificate and whether it came from production (demo
   configuration) or staging; with production, record any rate-limit error (repeated deployments on
   `cloudapp.azure.com`).
@@ -641,6 +709,12 @@ out of Key Vault or the Secret onto your machine.)
   Content-Security-Policy violation.
 - [ ] **Demo traffic**: `azure-demo-traffic.ps1` starts its containers, the stations show as online on
   the dashboard and sessions and CDRs appear; Ctrl+C removes the containers.
+- [ ] **In-cluster simulator** (ADR 0019): `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'`
+  lists seven keys including `simulator-seed` (do not print the values); the station-simulator pod is Running and
+  its log shows three stations connected; the dashboard shows `CF-001`..`CF-003` online; the pod's memory
+  (`kubectl -n chargeflow top pod`, needs metrics-server) stays below 384Mi and no node reports memory pressure;
+  count CDRs after an hour and again the next day (`/api/cdrs`, `totalItems`) and compare with about 1,900 a day;
+  watch the Postgres storage (portal, Metrics) for growth.
 - [ ] **Event Hubs metrics** after the smoke: `IncomingMessages` and `OutgoingMessages` above zero,
   `ThrottledRequests`, `ServerErrors` and `UserErrors` zero (portal, Event Hubs namespace, Metrics).
 
@@ -648,7 +722,7 @@ out of Key Vault or the Secret onto your machine.)
 
 | Symptom | Look at |
 |---|---|
-| Pod `ContainerCreating` for minutes | `kubectl -n chargeflow describe pod <pod>`: `FailedMount` from the CSI driver means a missing operator secret (step 4: `api-token-sha256`, `ocpi-token-sha256` or `demo-token-sha256`; `az keyvault secret list` must show six names), a wrong vault name, or the workload identity (client id annotation on ServiceAccount `chargeflow`, federation subject `system:serviceaccount:chargeflow:chargeflow`, `Key Vault Secrets User`) |
+| Pod `ContainerCreating` for minutes | `kubectl -n chargeflow describe pod <pod>`: `FailedMount` from the CSI driver means a missing operator secret (step 4: `api-token-sha256`, `ocpi-token-sha256`, `demo-token-sha256` or, with the simulator on, `simulator-seed`; `az keyvault secret list` must show six names, seven with the simulator), a wrong vault name, or the workload identity (client id annotation on ServiceAccount `chargeflow`, federation subject `system:serviceaccount:chargeflow:chargeflow`, `Key Vault Secrets User`) |
 | `CreateContainerConfigError` for a few seconds | normal on the first rollout: the Secret `chargeflow-backends` appears with the first CSI mount |
 | `ImagePullBackOff` | tag `bootstrap` before the first promotion (step 7); later: the tag in `image-tag.yaml` is missing in ACR, or the kubelet lost `AcrPull` |
 | `CrashLoopBackOff` | `kubectl -n chargeflow logs <pod> --previous`: database (`permission denied`, `too many clients`), Kafka (SASL, `UnsupportedVersion`), Redis (TLS, auth) |
@@ -661,8 +735,11 @@ out of Key Vault or the Secret onto your machine.)
 | `https://<host>/` is 401 (smoke check 18) | api-dashboard does not have the open paths: `kubectl -n chargeflow exec deploy/api-dashboard -- printenv AUTH_OPEN_PATHS` must print `/actuator/**,/,/index.html,/app.js,/style.css` |
 | The page keeps saying "That token was not accepted" | wrong token, or the vault hash does not match it: `(Get-Sha256Hex $demoToken) -eq (az keyvault secret show --vault-name $kv -n demo-token-sha256 --query value -o tsv)` must print `True` (functions from step 4); after a changed hash, `kubectl -n chargeflow rollout restart deployment api-dashboard` |
 | Demo token gets 200 on `/admin/...` or 403 instead of 401 (smoke check 19) | session-service must not know the demo token: its environment must have no `AUTH_TOKENS_1_*` (`values-azure.yaml`). After a 200 the PUT has rotated the `-StationId` secret (check 11 of the same run fails as well): issue a new one as in step 8 and update the simulator or k6 secret |
+| Every pod `ContainerCreating` / `FailedMount`, or the simulator pod `CreateContainerConfigError` | `simulator-seed` is missing in Key Vault while `simulator.enabled` is true (the chart lists it, step 4): create it, or set `simulator.enabled=false`. The six services mount the vault and show `FailedMount`; the simulator pod has no mount and only reports `CreateContainerConfigError` (missing key in the Secret); `kubectl -n chargeflow describe pod <pod>` names the object |
+| Simulated stations offline, gateway log shows 401 on the handshake | the seed in the simulator pod and in session-service differ (the Secret `chargeflow-backends` key `simulator-seed` is the one source for both: check both pods restarted after a change), or session-service was not restarted after a rotation of the seed or after a `PUT /admin/stations/CF-00N/credential` / the laptop script overwrote the derived hash: `kubectl -n chargeflow rollout restart deployment session-service`, then the simulator |
+| Postgres storage keeps growing | sessions and CDRs are not pruned and the simulator adds about 1,900 CDRs a day (unmeasured, ADR 0019): check table sizes through the `psql` pod in the first-apply checks; turn the simulator off (`simulator.enabled=false`) or tear the demo down; the pruned tables are only `processed_event` and the published outbox rows |
 | Browser certificate warning | staging certificate (step 9: `Get-ServedIssuer $h`); switch to production |
-| Demo stations do not show as online | `docker logs chargeflow-demo-CF-001` while the script runs (the containers are removed when they stop): a TLS/PKIX error means an untrusted (staging) certificate; 401 in the handshake means the secret was rotated after the container started (another run, the smoke test's PUT): stop and start the script again; gateway log as in "Station rejected" |
+| Demo stations do not show as online | `docker logs chargeflow-demo-CF-001` while the laptop script runs (the containers are removed when they stop): a TLS/PKIX error means an untrusted (staging) certificate; 401 in the handshake means the secret was rotated after the container started (another run, the smoke test's PUT): stop and start the script again; gateway log as in "Station rejected" |
 
 Logs of everything at once: `kubectl -n chargeflow logs -l app.kubernetes.io/part-of=chargeflow --all-containers --tail=100`.
 
