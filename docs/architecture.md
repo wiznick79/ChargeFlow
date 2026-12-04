@@ -460,14 +460,18 @@ flowchart TB
   server and Key Vault keep public endpoints with Entra RBAC (and an optional IP allow-list for the API
   server).
 - **Secrets:** Terraform writes `db-password`, `redis-key` and `kafka-jaas`; the operator writes the three
-  token hashes (operator, OCPI partner, read-only demo). The CSI driver syncs all six into `chargeflow-backends` using the workload identity
+  token hashes (operator, OCPI partner, read-only demo) and, for the in-cluster demo simulator, the
+  `simulator-seed` (ADR 0019). The CSI driver syncs all of them (six, seven with the seed) into `chargeflow-backends` using the workload identity
   federated to `chargeflow/chargeflow`. No secret is in git, values files or Terraform outputs (the
   Terraform state does contain the generated values and lives in an Entra-only storage account).
 - **Delivery:** a push to `main` builds and scans each image, pushes it to GHCR and (with OIDC, no
   stored secret) to ACR, and the `promote` job commits the SHA to `deploy/azure/image-tag.yaml`; Argo CD
   syncs it. CI holds no cluster credentials; rollback is a `git revert`.
-- **Not on Azure:** the station simulator (real stations connect; for demos
-  `scripts/azure-demo-traffic.ps1` runs simulators in local Docker against the public `/ocpp`), the observability stack of kind and
+- **Demo stations:** real stations connect through `/ocpp`; for demos an optional in-cluster station
+  simulator (`simulator.enabled`, ADR 0019) runs `CF-001`..`CF-003` against the gateway with station
+  secrets derived from `simulator-seed`, and `scripts/azure-demo-traffic.ps1` is the laptop alternative
+  (local Docker against the public `/ocpp`; it rotates those stations' secrets, so only with the simulator off).
+- **Not on Azure:** the observability stack of kind and
   the in-cluster Kafka, Postgres and Redis (replaced by the managed services; the in-cluster Kafka is the
   documented fallback if Event Hubs fails the smoke test).
 

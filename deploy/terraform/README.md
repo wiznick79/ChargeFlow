@@ -2,7 +2,7 @@
 
 Terraform for ChargeFlow on Azure (plan Phase 3, ADR 0015). This root creates the foundation (Task 8:
 network, AKS, ACR, Key Vault, the two federated identities) and the data services (Task 9, `data.tf`:
-PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the six Key Vault secrets).
+PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the six to seven Key Vault secrets).
 Argo CD lives in a separate root, [`addons/`](#addons-root-argo-cd) (Task 10, ADR 0016), applied after
 this one; Argo CD then syncs cert-manager, the ClusterIssuer and the chart from `deploy/argocd`.
 The end-to-end runbook is [`docs/azure.md`](../../docs/azure.md).
@@ -58,7 +58,8 @@ pools have to grow.
 ### Key Vault secrets
 
 The chart's `SecretProviderClass` reads six secrets (`deploy/helm/chargeflow/values.yaml`,
-`secrets.keyVault.objects`). Terraform writes three of them, each from the module that owns the value:
+`secrets.keyVault.objects`), plus `simulator-seed` while the in-cluster simulator is on (`simulator.enabled`,
+which `values-azure.yaml` turns on; ADR 0019). Terraform writes three of them, each from the module that owns the value:
 
 | Secret | Written by | Content |
 |---|---|---|
@@ -68,6 +69,7 @@ The chart's `SecretProviderClass` reads six secrets (`deploy/helm/chargeflow/val
 | `api-token-sha256` | **operator** | SHA-256 hex of the operator API token (roles `admin,read`) |
 | `ocpi-token-sha256` | **operator** | SHA-256 hex of the OCPI partner token (role `read`) |
 | `demo-token-sha256` | **operator** | SHA-256 hex of the read-only demo token (role `read`, api-dashboard only; ADR 0018) |
+| `simulator-seed` | **operator** | random 48-byte seed (base64) from which the in-cluster simulator and session-service derive the station secrets of `CF-001`..`CF-003`; needed only while `simulator.enabled` (ADR 0019, runbook step 4: it is sent to the vault by REST, not by `az keyvault secret set`) |
 
 ### Operator secrets
 

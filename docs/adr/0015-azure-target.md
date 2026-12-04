@@ -33,7 +33,8 @@ All new values are off by default, and the default render is byte-identical to t
 (checked with a `diff` of `helm template` before and after, with and without the observability flags).
 
 - `values-azure.yaml` layers the Azure configuration on `values.yaml`: no infra chart, no NodePorts,
-  `simulator.enabled: false`, `global.springProfiles: dev` (decision 13: the demo keeps the seed cards
+  `simulator.enabled: false` (changed to `true` by [ADR 0019](0019-in-cluster-simulator.md): three
+  in-cluster demo stations), `global.springProfiles: dev` (decision 13: the demo keeps the seed cards
   and tariffs), tracing and ServiceMonitor off, replicas and resources as in `values.yaml`.
 - **Per-environment values are not committed.** `global.imageRegistry`, `ingress.host`,
   `secrets.keyVault.{name,tenantId,clientId}` and `azure.{postgresHost,redisHost,eventHubsNamespace}`
