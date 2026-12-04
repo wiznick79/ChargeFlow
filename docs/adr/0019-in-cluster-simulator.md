@@ -94,17 +94,20 @@ working. The full design is `docs/superpowers/specs/2026-12-02-incluster-simulat
 - Memory: the simulator adds one pod to two small nodes; the 256Mi request and 384Mi limit are chosen, not
   measured.
 
-## Not verified on Azure
+## Verified and not verified on Azure
 
-Nothing in this ADR has run on Azure: the work was built and tested without Terraform or Azure access
-(unit and integration tests, `helm template` assertions, script self-tests). Specifically not verified:
+The work was built and tested without Azure access first (unit and integration tests, `helm template`
+assertions, script self-tests). It then ran on Azure on 2026-12-04; the run is recorded in
+[azure.md](../azure.md) (Results of the third real apply). **Verified:** the Key Vault sync of
+`simulator-seed` into `chargeflow-backends` through the CSI driver (seven keys); the simulator reaching the
+gateway in the cluster (`ws://ocpp-gateway:8080/ocpp`) and the three stations authenticating with the derived
+secrets against the hashes session-service wrote; the memory fit (about 143Mi in use against the 256Mi
+request and 384Mi limit); the pace, measured as 25 finished sessions in about 17 minutes (one per station
+every 2.1 minutes, about 2,000 CDRs a day against the 1,900 estimated); the smoke test passing on `CF-004`
+beside the running simulator.
 
-- the Key Vault sync of `simulator-seed` into `chargeflow-backends` through the CSI driver;
-- the simulator reaching the gateway in the real cluster (`ws://ocpp-gateway:8080/ocpp`) and the stations
-  authenticating with the derived secrets against the hashes session-service wrote;
-- the memory fit of the simulator pod on the two nodes (256Mi/384Mi are estimates);
-- growth overnight and over days (Postgres size, Event Hubs);
-- the CDR-per-day figure of about 1,900 and the pace of one session per 2.3 minutes per station: both are
-  arithmetic from the configured idle time and an assumed session length, not a measurement.
+**Not verified:**
 
-The owner records a real run in [azure.md](../azure.md) when there is one.
+- growth overnight and over days (Postgres size, Event Hubs): no run lasted more than about 40 minutes;
+- behaviour after a node or gateway restart beyond the first start;
+- the volume of the simulator's DEBUG frame logging for an unattended deployment (about 19 MB a day).

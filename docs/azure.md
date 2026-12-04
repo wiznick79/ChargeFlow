@@ -12,8 +12,10 @@
 > ([ADR 0018](adr/0018-azure-dashboard-access.md)). Still not run on Azure: the staging fallback of step 9
 > and Let's Encrypt rate limits across many repeated deployments.
 >
-> **The in-cluster simulator has not been run on Azure** ([ADR 0019](adr/0019-in-cluster-simulator.md)):
-> it was built and tested without Azure access. See [What is not verified](#in-cluster-simulator-what-is-not-verified).
+> **The in-cluster simulator has been run too** (2026-12-04, third apply, [ADR 0019](adr/0019-in-cluster-simulator.md)):
+> three stations online with no laptop, and the smoke test passed beside it; see
+> [Results of the third real apply](#results-of-the-third-real-apply-the-in-cluster-simulator). Not measured
+> yet: Postgres and Event Hubs growth over days.
 
 This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
 Argo CD, the first image promotion, a station and a card, TLS, the smoke test, and showing the
@@ -532,8 +534,8 @@ Needs a trusted (production) certificate: step 9.
    every API call. A rejected token is cleared and the form comes back with "That token was not
    accepted". Do not type the operator token into the page while other people watch: it can call `/admin`.
 3. With the in-cluster simulator on (the Azure values default) the page already has something to show: three
-   stations (`CF-001`..`CF-003`) online and about one session per station every couple of minutes (target pace,
-   **not measured**, see [below](#in-cluster-simulator-what-is-not-verified)); check with
+   stations (`CF-001`..`CF-003`) online and about one session per station every 2 minutes (measured over the
+   first 17 minutes of the third apply, see [below](#in-cluster-simulator-what-is-not-verified)); check with
    `kubectl -n chargeflow get pods -l app.kubernetes.io/name=station-simulator`. Nothing else to start.
 
    **Alternative: the laptop script.** `scripts/azure-demo-traffic.ps1` still works (more stations, the fast
@@ -580,18 +582,20 @@ Things to know:
 - Exit codes of the script: 2 invalid input, 4 Docker not usable, 5 image build failed, 6 credential
   registration failed, 7 container start failed (`-SelfTest` exits 3 on a failure).
 
-## In-cluster simulator: what is not verified
+## In-cluster simulator: what is and is not verified
 
-[ADR 0019](adr/0019-in-cluster-simulator.md). The feature was built and tested without Azure access, and
-nothing under [Results](#results-of-the-first-real-apply) records a run. Not verified:
+[ADR 0019](adr/0019-in-cluster-simulator.md). Run on Azure on 2026-12-04, see
+[Results of the third real apply](#results-of-the-third-real-apply-the-in-cluster-simulator). Verified there:
+the Key Vault sync of `simulator-seed` (seven keys in `chargeflow-backends`), the simulator pod reaching the
+gateway in the cluster and its three stations authenticating with the derived secrets, the memory fit on the
+two nodes, and the pace (about one session per station every 2.1 minutes). **Not verified:**
 
-- the Key Vault sync of `simulator-seed` into the Secret `chargeflow-backends` (seven keys);
-- the simulator pod reaching the gateway in the real cluster (`ws://ocpp-gateway:8080/ocpp`) and its three
-  stations authenticating with the derived secrets;
-- the memory fit of the simulator pod (request 256Mi, limit 384Mi) next to the six services on the two nodes;
-- overnight and multi-day growth of Postgres (sessions and CDRs are not pruned) and Event Hubs;
-- the CDR figure of about 1,900 a day and the pace of one session per station every 2.3 minutes (derived from the
-  configured 120 s idle time and an assumed session length, not measured).
+- growth overnight and over days: Postgres (sessions and CDRs are not pruned) and Event Hubs; the pace
+  implies about 2,000 sessions and CDRs a day, but no run lasted more than about 40 minutes;
+- the simulator pod's recovery after a node or gateway restart beyond the first start (it retried and
+  connected within seconds when the gateway was not up yet);
+- whether the DEBUG-level OCPP frame logging of the simulator (about 13 KB a minute, roughly 19 MB a day)
+  matters for an unattended deployment.
 
 ## First-apply checks
 
@@ -737,7 +741,7 @@ out of Key Vault or the Secret onto your machine.)
 | Demo token gets 200 on `/admin/...` or 403 instead of 401 (smoke check 19) | session-service must not know the demo token: its environment must have no `AUTH_TOKENS_1_*` (`values-azure.yaml`). After a 200 the PUT has rotated the `-StationId` secret (check 11 of the same run fails as well): issue a new one as in step 8 and update the simulator or k6 secret |
 | Every pod `ContainerCreating` / `FailedMount`, or the simulator pod `CreateContainerConfigError` | `simulator-seed` is missing in Key Vault while `simulator.enabled` is true (the chart lists it, step 4): create it, or set `simulator.enabled=false`. The six services mount the vault and show `FailedMount`; the simulator pod has no mount and only reports `CreateContainerConfigError` (missing key in the Secret); `kubectl -n chargeflow describe pod <pod>` names the object |
 | Simulated stations offline, gateway log shows 401 on the handshake | the seed in the simulator pod and in session-service differ (the Secret `chargeflow-backends` key `simulator-seed` is the one source for both: check both pods restarted after a change), or session-service was not restarted after a rotation of the seed or after a `PUT /admin/stations/CF-00N/credential` / the laptop script overwrote the derived hash: `kubectl -n chargeflow rollout restart deployment session-service`, then the simulator |
-| Postgres storage keeps growing | sessions and CDRs are not pruned and the simulator adds about 1,900 CDRs a day (unmeasured, ADR 0019): check table sizes through the `psql` pod in the first-apply checks; turn the simulator off (`simulator.enabled=false`) or tear the demo down; the pruned tables are only `processed_event` and the published outbox rows |
+| Postgres storage keeps growing | sessions and CDRs are not pruned and the simulator adds about 2,000 CDRs a day (pace measured over 17 minutes, growth over days not measured, ADR 0019): check table sizes through the `psql` pod in the first-apply checks; turn the simulator off (`simulator.enabled=false`) or tear the demo down; the pruned tables are only `processed_event` and the published outbox rows |
 | Browser certificate warning | staging certificate (step 9: `Get-ServedIssuer $h`); switch to production |
 | Demo stations do not show as online | `docker logs chargeflow-demo-CF-001` while the laptop script runs (the containers are removed when they stop): a TLS/PKIX error means an untrusted (staging) certificate; 401 in the handshake means the secret was rotated after the container started (another run, the smoke test's PUT): stop and start the script again; gateway log as in "Station rejected" |
 
@@ -786,7 +790,14 @@ Logs of everything at once: `kubectl -n chargeflow logs -l app.kubernetes.io/par
 4. **State storage.** Not part of either root. When you are done for good:
    `az group delete -n chargeflow-tfstate-rg` (this deletes both state files).
 5. GitHub: delete the four repository variables, otherwise every push to `main` tries to log in to an
-   identity that no longer exists (the ACR steps fail).
+   identity that no longer exists (the ACR steps fail; this turned the `Images and cluster` run on `main`
+   red after the second teardown):
+
+   ```powershell
+   'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'ACR_LOGIN_SERVER' | ForEach-Object { gh variable delete $_ }
+   ```
+
+   Step 3 sets them again on the next deployment.
 
 ## Cost
 
@@ -852,3 +863,24 @@ at the commit that contains ADR 0018 (`eb58501`).
 | Teardown | Addons destroy: 3 resources. Foundation destroy: 50 resources in one run with no errors and no rolling-upgrade block (AKS 5m46s, Managed Redis 2m56s); afterwards only the state storage account and the soft-deleted Key Vault remained. The rolling-upgrade block of the first teardown did not recur, so it is intermittent |
 | What differed from the runbook | Steps 10 and 11 passed SecureString parameters to a `pwsh ...` child process, which PowerShell cannot do ("Cannot convert the value of type System.String to type System.SecureString"); both steps now use the `CHARGEFLOW_*` environment variables |
 | Not exercised | The staging fallback of step 9 (production issued first time); Let's Encrypt rate limits across many repeated deployments (host names change on every deployment, so one successful issuance proves nothing about the limit); sign-out and the wrong-token message were not re-checked on Azure |
+
+## Results of the third real apply (the in-cluster simulator)
+
+Date 2026-12-04, same subscription, region and tfvars as the second apply (production Let's Encrypt from the
+start). Deployed from `main` at `89c4ef1` (the merge of the in-cluster simulator, [ADR 0019](adr/0019-in-cluster-simulator.md)).
+
+| Field | Value |
+|---|---|
+| Foundation + data apply | 50 resources, one run, no errors |
+| Seven Key Vault secrets before the addons apply | Three token hashes with hidden prompts, and `simulator-seed` generated in memory and sent to the vault by REST (step 4); `az keyvault secret list` showed the seven names |
+| Images and promotion | The first `Images and cluster` run on the merge commit had failed at the Azure login (`AADSTS700016`): the four GitHub variables still named the app registration destroyed by the second teardown. After step 3 reset them, re-running the same run succeeded and promoted the tag; Teardown step 5 now spells out the `gh variable delete` command |
+| Rollout | All seven pods Running with 0 restarts. During the rollout one `session-service` pod waited about 90 seconds on `FailedScheduling: Insufficient cpu` (old and new pods overlap on the two small nodes) and then scheduled |
+| Seed sync | `chargeflow-backends` held seven keys, including `simulator-seed` (checked by key names only, no values printed) |
+| Simulator and gateway | The pod connected over `ws://ocpp-gateway:8080/ocpp`; the first attempts (about 2 seconds of `cannot reach the gateway` warnings while the gateway was still starting) were retried automatically; the three stations were `Accepted` and ran sessions with the derived secrets, one card per station |
+| Memory and CPU | Simulator pod about 135 to 143 MiB (request 256 MiB, limit 384 MiB) and about 100m CPU while sessions ran; nodes at 61% and 31% memory; `session-service` peaked at about 724m CPU while starting |
+| Pace | 25 sessions finished across the three stations in about 17 minutes (one per station every 2.1 minutes, about 2,000 sessions and CDRs a day) |
+| Log volume | The simulator logs every OCPP frame at DEBUG: about 13 KB a minute, roughly 19 MB a day |
+| Dashboard | With no laptop involved the page showed 4 of 4 stations online (`CF-001`..`CF-003` from the simulator, `CF-004` the smoke station), active and completed sessions, CDRs with amounts, revenue and energy counters rising |
+| `azure-smoke.ps1 -StationId CF-004 -SimulatorRunning` | PASS, all 17 checks, including check 13 (`X-Total-Count` 24 to 25: the simulator's CDRs also count). A first run stopped at check 11 only because Docker Desktop was not running (k6 runs in a container); it was not a deployment fault, and the rerun passed |
+| Production certificate | `chargeflow-tls` `READY True` about 7 minutes after the addons apply, trusted, first try |
+| Not exercised | Growth overnight and over days (no run lasted more than about 40 minutes); behaviour after a node or gateway restart; the laptop script beside the simulator (it rotates `CF-001`..`CF-003`, so it needs the simulator off) |

@@ -562,7 +562,8 @@ certificate; `-Stop` removes them; it rotates the secrets of `CF-001`..`CF-00N`,
   tagged by `deploy/azure/image-tag.yaml`. Offline check: `./scripts/helm-azure-check.ps1`.
 - **In-cluster demo stations** ([ADR 0019](docs/adr/0019-in-cluster-simulator.md)): with `simulator.enabled`
   (on in `values-azure.yaml`) a station-simulator pod runs `CF-001`..`CF-003` against the gateway, with
-  station secrets derived from the Key Vault secret `simulator-seed`. Not yet run on Azure.
+  station secrets derived from the Key Vault secret `simulator-seed`. Run on Azure on 2026-12-04 (results in
+  the runbook); growth over days is not measured yet.
 - **GitOps** ([ADR 0016](docs/adr/0016-gitops-argocd.md)): Argo CD syncs `deploy/argocd` (cert-manager,
   the ClusterIssuer, the chart) from `main`; CI never touches the cluster.
 
