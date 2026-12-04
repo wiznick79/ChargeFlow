@@ -594,8 +594,9 @@ two nodes, and the pace (about one session per station every 2.1 minutes). **Not
   implies about 2,000 sessions and CDRs a day, but no run lasted more than about 40 minutes;
 - the simulator pod's recovery after a node or gateway restart beyond the first start (it retried and
   connected within seconds when the gateway was not up yet);
-- whether the DEBUG-level OCPP frame logging of the simulator (about 13 KB a minute, roughly 19 MB a day)
-  matters for an unattended deployment.
+- the simulator's INFO log level on Azure: the DEBUG-level OCPP frame logging measured in the third apply
+  (about 13 KB a minute, roughly 19 MB a day) is now overridden by `LOGGING_LEVEL_DEV_CHARGEFLOW=INFO` in
+  `values-azure.yaml` (asserted by `scripts/helm-azure-check.ps1`), but that has not run on Azure yet.
 
 ## First-apply checks
 

@@ -253,6 +253,8 @@ if ($sim) {
     Check ($sim.spec.replicas -eq 1) "station-simulator has 1 replica (got $($sim.spec.replicas))"
     Check ($simPlain.GATEWAY_URL -eq 'ws://ocpp-gateway:8080/ocpp') "station-simulator GATEWAY_URL is ws://ocpp-gateway:8080/ocpp (got '$($simPlain.GATEWAY_URL)')"
     Check ($simPlain.CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS -eq '120s') "station-simulator CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS is 120s (got '$($simPlain.CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS)')"
+    # The dev profile logs every OCPP frame at DEBUG (about 19 MB a day for 3 stations, measured on Azure).
+    Check ($simPlain.LOGGING_LEVEL_DEV_CHARGEFLOW -eq 'INFO') "station-simulator LOGGING_LEVEL_DEV_CHARGEFLOW is INFO (got '$($simPlain.LOGGING_LEVEL_DEV_CHARGEFLOW)')"
     $seedRef = @($simC.env | Where-Object { $_.name -eq 'STATION_PASSWORD_SEED' -and $_.valueFrom.secretKeyRef.name -eq 'chargeflow-backends' -and $_.valueFrom.secretKeyRef.key -eq 'simulator-seed' })
     Check ($seedRef.Count -eq 1) 'station-simulator STATION_PASSWORD_SEED comes from Secret chargeflow-backends key simulator-seed'
     Check ($simC.resources.requests.cpu -eq '50m' -and $simC.resources.requests.memory -eq '256Mi') "station-simulator requests 50m/256Mi (got $($simC.resources.requests.cpu)/$($simC.resources.requests.memory))"

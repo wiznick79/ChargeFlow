@@ -131,6 +131,7 @@ services:
     keyVaultMount: false
     env:
       GATEWAY_URL: ws://ocpp-gateway:8080/ocpp
+      LOGGING_LEVEL_DEV_CHARGEFLOW: INFO   # the dev profile's DEBUG logs every OCPP frame: about 19 MB a day (measured)
       CHARGEFLOW_SIMULATOR_IDLEBETWEENSESSIONS: 120s
       CHARGEFLOW_SIMULATOR_FAILURE_DISCONNECTPROBABILITY: "0.005"
       CHARGEFLOW_SIMULATOR_FAILURE_FAULTPROBABILITY: "0.005"
