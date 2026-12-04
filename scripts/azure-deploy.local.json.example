@@ -1,0 +1,7 @@
+{
+  "subscriptionId": "<the only Azure subscription id the wrapper may deploy to>",
+  "tenantId": "<tenant id>",
+  "storageAccount": "<state storage account printed by azure-bootstrap.ps1>",
+  "kubeconfig": "C:\Users\<you>\.kube\chargeflow-azure.config",
+  "githubRepo": "<owner>/<repo> (optional; default: the repository of the current directory)"
+}

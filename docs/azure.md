@@ -25,7 +25,7 @@ variables, outputs, destroy), [ADR 0015](adr/0015-azure-target.md) (Azure servic
 secrets) and [ADR 0016](adr/0016-gitops-argocd.md) (Argo CD, promotion, ACME).
 
 Commands are PowerShell 7.4+ from the repository root. `<...>` are values you fill in, mostly Terraform
-outputs.
+outputs. To skip the typing, see [One-command deploy](#one-command-deploy-scriptsazure-deployps1).
 
 ## What gets built
 
@@ -42,6 +42,50 @@ AKS pods --workload identity + CSI--> Key Vault (6 secrets, 7 with the simulator
 ```
 
 The diagram with every component is in [architecture.md](architecture.md#deployment-on-azure).
+
+## One-command deploy: `scripts/azure-deploy.ps1`
+
+The steps below are the reference. `scripts/azure-deploy.ps1` runs steps 2 to 10's deployment parts for you
+(foundation, GitHub variables, AKS credentials, the Key Vault secrets, the ingress check, the addons, the image
+workflow, the waits) and the whole [Teardown](#teardown), one phase per switch. **Written and checked with
+`-SelfTest` and `-DryRun` only; it has not run against Azure yet (see below).**
+
+```powershell
+pwsh scripts/azure-bootstrap.ps1                      # once per subscription (step 1), as before
+pwsh scripts/azure-deploy.ps1 -Phase Init             # once: writes scripts/azure-deploy.local.json (git-ignored, no secrets)
+pwsh scripts/azure-deploy.ps1 -Phase All -DryRun      # every command, secrets masked, nothing runs
+$env:TF_VAR_acme_email = '<your email>'               # or it asks; never written anywhere
+pwsh scripts/azure-deploy.ps1 -Phase All              # about 30 minutes, three hidden token prompts
+pwsh scripts/azure-deploy.ps1 -Destroy                # addons, foundation, then the four GitHub variables
+```
+
+Phases: `Foundation`, `Secrets`, `Addons`, `Images`, `Wait`, `Info`, `All`. Run one alone to recover from a failure;
+each looks at what exists and continues (a foundation apply that stopped on the Key Vault role wait is simply run
+again). Before every apply it prints the plan counts and asks you to type a word; destroy asks for the resource
+group name (`-Yes` skips the questions). It refuses to run when the active Azure subscription or tenant is not
+the one in the local config, uses a separate kubeconfig (the path in the config, never `~/.kube/config`), reads the
+ACME email from `TF_VAR_acme_email`, and applies the addons with `acme_server=production`. Prerequisites are those
+of step 0 plus `gh` logged in; `deploy/terraform/terraform.tfvars` (git-ignored, from `demo.tfvars.example`) is
+still yours to create first.
+
+The secrets phase is the only human step: type or paste the three tokens from your password manager into the
+hidden prompts. They are hashed in memory and only the SHA-256 hex goes to Key Vault; `simulator-seed` is generated
+in memory and sent by REST. Nothing secret is printed, written to a file, given to a child process in an
+environment variable or shown by `-DryRun`. Names already in the vault are skipped (`-RotateSecrets` replaces the
+four). After `-Phase Info` the script prints the station-credential and smoke commands (step 8 and 10;
+Docker Desktop must be running for the k6 run).
+
+Teardown does what Teardown 1, 2 and 5 describe: if the AKS delete runs past 15 minutes it cancels the platform
+rolling upgrade (`az vmss rolling-upgrade cancel`) and deletes the cluster again, and only after a successful
+destroy it deletes the four GitHub variables. It then lists what remains (the state storage account, the
+soft-deleted vault).
+
+**Not verified (only a real run can show):** the formats of real `terraform`, `az`, `gh` and `kubectl` output the
+parsers read (plan counts, `gh run view` JSON, the Certificate condition, the deployment readiness); the recognition
+of the Key Vault role-wait failure; the rolling-upgrade watcher (that hang is intermittent and the script's
+reaction to it has never run); `gh run rerun` of a run that already finished; the hidden prompts in your terminal
+host; and that the whole `-Phase All` chain completes in about 30 minutes. Record the first real run under the
+results below. Exit codes are in the script's help (`Get-Help ./scripts/azure-deploy.ps1 -Detailed`).
 
 ## 0. Prerequisites
 

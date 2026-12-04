@@ -21,3 +21,7 @@ target/
 # Local project brief (working spec, not published)
 PROJECT_BRIEF.md
 _site/
+
+# Azure deploy wrapper: local per-owner config (no secrets) and Terraform plan files (a bare tfplan is not matched by *.tfplan)
+scripts/azure-deploy.local.json
+tfplan
