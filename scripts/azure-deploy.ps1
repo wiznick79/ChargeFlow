@@ -666,7 +666,8 @@ function Invoke-FoundationDestroyWatched([string[]] $DestroyArgs, [string] $Rg, 
     $intervened = $false
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         Write-Host ('> ' + (Format-Command 'terraform' $DestroyArgs @())) -ForegroundColor DarkGray
-        $proc = Start-Process -FilePath terraform -ArgumentList $DestroyArgs -NoNewWindow -PassThru
+        $quoted = $DestroyArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }   # Start-Process does not quote for us
+        $proc = Start-Process -FilePath terraform -ArgumentList $quoted -NoNewWindow -PassThru
         $null = $proc.Handle
         $start = Get-Date; $lastAction = [datetime]::MinValue
         while (-not $proc.HasExited) {
