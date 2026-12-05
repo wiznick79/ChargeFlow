@@ -80,12 +80,17 @@ rolling upgrade (`az vmss rolling-upgrade cancel`) and deletes the cluster again
 destroy it deletes the four GitHub variables. It then lists what remains (the state storage account, the
 soft-deleted vault).
 
-**Not verified (only a real run can show):** the formats of real `terraform`, `az`, `gh` and `kubectl` output the
-parsers read (plan counts, `gh run view` JSON, the Certificate condition, the deployment readiness); the recognition
-of the Key Vault role-wait failure; the rolling-upgrade watcher (that hang is intermittent and the script's
-reaction to it has never run); `gh run rerun` of a run that already finished; the hidden prompts in your terminal
-host; and that the whole `-Phase All` chain completes in about 30 minutes. Record the first real run under the
-results below. Exit codes are in the script's help (`Get-Help ./scripts/azure-deploy.ps1 -Detailed`).
+**Verified by a real run** ([Results of the fourth real apply](#results-of-the-fourth-real-apply-the-wrapper)):
+init, foundation, secrets (hidden prompts, hashing, the seed sent by REST), addons, wait, and the whole teardown
+including the GitHub variable deletion and the "what remains" report. The plan-count, subscription-check and
+readiness parsers read real output after two fixes found by that run.
+
+**Not verified (only a real run can show):** the rolling-upgrade watcher's reaction (the hang is intermittent and
+did not occur, so the watcher only polled and never acted); the recognition of the Key Vault role-wait failure;
+`gh run rerun` of a run that already finished (the images phase was skipped because the registry already held
+images); the wait phase on a rollout that starts from nothing (it only confirmed pods that were already up); and
+that the whole `-Phase All` chain completes in about 30 minutes from a clean state. Exit codes are in the script's
+help (`Get-Help ./scripts/azure-deploy.ps1 -Detailed`).
 
 ## 0. Prerequisites
 
@@ -930,3 +935,17 @@ start). Deployed from `main` at `89c4ef1` (the merge of the in-cluster simulator
 | Production certificate | `chargeflow-tls` `READY True` about 7 minutes after the addons apply, trusted, first try |
 | Teardown | Addons destroy: 3 resources. Foundation destroy: 50 resources in one run, no errors, no rolling-upgrade block (AKS 6m04s, Managed Redis 2m47s); the four GitHub variables were deleted afterwards (Teardown step 5), so `main` stays green; only the state storage account remained |
 | Not exercised | Growth overnight and over days (no run lasted more than about 40 minutes); behaviour after a node or gateway restart; the laptop script beside the simulator (it rotates `CF-001`..`CF-003`, so it needs the simulator off) |
+
+## Results of the fourth real apply (the wrapper)
+
+Date 2026-12-05, same subscription and region, driven by `scripts/azure-deploy.ps1` (first real use of the wrapper).
+
+| Field | Value |
+|---|---|
+| Bugs found by the first run | The token check demanded 32 characters, which the runbook never required (now: at least 16, no whitespace). The addons plan prints `1 to import, 2 to add, ...`, which the plan-summary parser did not read, so it refused to apply (now counts imports). Both fixed before the second run |
+| Cosmetic | Terraform's box-drawing characters showed as mojibake until the script set UTF-8 console output |
+| Init, foundation, secrets, addons | Ran as designed; the secrets phase asked only for what was missing and the vault held the seven names; the addons apply imported the existing ingress controller, added two and changed one resource |
+| Wait | All deployments ready and the certificate `True` within about 2 minutes, because an earlier attempt had already rolled everything out (all seven pods Running, 0 restarts) |
+| Teardown | Addons destroy: 3 resources (Argo CD's three CRDs are kept by the Helm resource policy, harmless once the cluster is gone). Foundation destroy: 50 resources in one run, no errors, no rolling-upgrade block (AKS 5m39s, Managed Redis 3m07s); the watcher polled the AKS state every 30 seconds and never needed to act. The four GitHub variables were deleted (`gh variable list`: none), and `az group list` showed only `chargeflow-tfstate-rg` of the ChargeFlow groups |
+| What remains | The report listed the state storage account and four soft-deleted Key Vaults (one per deployment so far, purgeable with `az keyvault purge`) |
+| Not exercised | The rolling-upgrade watcher's cancel path, the images re-run path and a wait from a cold rollout (see the list at the top); the smoke test is not recorded here |
