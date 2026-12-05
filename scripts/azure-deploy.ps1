@@ -67,6 +67,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# terraform prints UTF-8 (box-drawing characters); without this the terminal shows them as mojibake.
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding } catch { }
+
 $ExitCodes = [ordered]@{
     Ok              = 0
     Input           = 2
