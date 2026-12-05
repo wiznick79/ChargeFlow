@@ -103,9 +103,10 @@ function New-SimulatorSeed {
     return [Convert]::ToBase64String($bytes)
 }
 
-# The three tokens come from a password manager: 32+ characters of letters, digits, '-' and '_'.
+# The three tokens come from a password manager: at least 16 characters, no whitespace (the application itself
+# only hashes them; the runbook's advice of 43+ base64url characters is advice, not a rule).
 function Test-TokenShape([string] $Token) {
-    return (-not [string]::IsNullOrEmpty($Token)) -and ($Token -cmatch '^[A-Za-z0-9_-]{32,}$')
+    return (-not [string]::IsNullOrEmpty($Token)) -and ($Token -cmatch '^\S{16,}$')
 }
 
 # The Key Vault names the chart mounts: the first three are written by Terraform, the other four are operator-made.
@@ -158,9 +159,12 @@ function Test-SubscriptionMatch([string] $Actual, [string] $Expected) {
 
 # Counts from `terraform plan -no-color` output, or $null when the output is not recognisable.
 function Get-PlanCounts([string] $PlanText) {
-    $m = [regex]::Match($PlanText, 'Plan: (\d+) to add, (\d+) to change, (\d+) to destroy')
-    if ($m.Success) { return @{ Add = [int] $m.Groups[1].Value; Change = [int] $m.Groups[2].Value; Destroy = [int] $m.Groups[3].Value } }
-    if ($PlanText -match 'No changes\.') { return @{ Add = 0; Change = 0; Destroy = 0 } }
+    $m = [regex]::Match($PlanText, 'Plan: (?:(\d+) to import, )?(\d+) to add, (\d+) to change, (\d+) to destroy')
+    if ($m.Success) {
+        $imports = if ($m.Groups[1].Success) { [int] $m.Groups[1].Value } else { 0 }
+        return @{ Import = $imports; Add = [int] $m.Groups[2].Value; Change = [int] $m.Groups[3].Value; Destroy = [int] $m.Groups[4].Value }
+    }
+    if ($PlanText -match 'No changes\.') { return @{ Import = 0; Add = 0; Change = 0; Destroy = 0 } }
     return $null
 }
 
@@ -210,8 +214,10 @@ function Invoke-SelfTest {
     Assert 'two seeds differ' ($seed -cne (New-SimulatorSeed))
 
     Assert 'token shape accepts 43 base64url chars' (Test-TokenShape ('Ab1-_' * 9).Substring(0, 43))
+    Assert 'token shape accepts a 32-char token with symbols' (Test-TokenShape 'aB3!x#Yz9$kLm2@Pq7%rS5^tU8&vW1*Z')
+    Assert 'token shape accepts a 20-char token' (Test-TokenShape 'abcdefghij0123456789')
     Assert 'token shape rejects short' (-not (Test-TokenShape 'short'))
-    Assert 'token shape rejects whitespace' (-not (Test-TokenShape ('a' * 40 + ' b')))
+    Assert 'token shape rejects whitespace' ((-not (Test-TokenShape ('a' * 40 + ' b'))) -and (-not (Test-TokenShape ("a`tb" + 'c' * 30))))
     Assert 'token shape rejects empty and null' ((-not (Test-TokenShape '')) -and (-not (Test-TokenShape $null)))
 
     Assert 'Hide-Secret removes the secret and its base64' ((Hide-Secret 'a=s3cr3t b=czNjcjN0 c=x' @('s3cr3t', '', $null)) -ceq 'a=*** b=*** c=x')
@@ -241,6 +247,9 @@ function Invoke-SelfTest {
     Assert 'plan counts' (($c.Add -eq 3) -and ($c.Change -eq 1) -and ($c.Destroy -eq 0))
     $c = Get-PlanCounts "No changes. Your infrastructure matches the configuration."
     Assert 'plan counts: no changes' (($c.Add -eq 0) -and ($c.Change -eq 0) -and ($c.Destroy -eq 0))
+    $c = Get-PlanCounts "Plan: 1 to import, 2 to add, 1 to change, 0 to destroy.`n"
+    Assert 'plan counts: imports are counted (the addons root imports the ingress controller)' (($c.Import -eq 1) -and ($c.Add -eq 2) -and ($c.Change -eq 1) -and ($c.Destroy -eq 0))
+    Assert 'plan counts: import-only plan is not empty' ((Get-PlanCounts 'Plan: 1 to import, 0 to add, 0 to change, 0 to destroy.').Import -eq 1)
     Assert 'plan counts: unparsable is null' ($null -eq (Get-PlanCounts 'garbage'))
 
     Assert 'rbac wait: 403 recognised' (Test-RbacWaitFailure 'Error: ... StatusCode=403 Code="Forbidden" ...')
@@ -442,8 +451,8 @@ function Invoke-TerraformApply([string] $Dir, [string[]] $ExtraArgs, [hashtable]
         }
         $counts = Get-PlanCounts $plan.Output
         if ($null -eq $counts) { throw [DeployError]::new('Could not read the plan summary; not applying.', $ExitCodes.Terraform) }
-        if ($counts.Add + $counts.Change + $counts.Destroy -eq 0) { Write-Host "$Label is up to date: nothing to apply." -ForegroundColor Green; return $false }
-        Confirm-Action "Apply the $Label plan ($($counts.Add) to add, $($counts.Change) to change, $($counts.Destroy) to destroy)?" $ConfirmWord
+        if ($counts.Import + $counts.Add + $counts.Change + $counts.Destroy -eq 0) { Write-Host "$Label is up to date: nothing to apply." -ForegroundColor Green; return $false }
+        Confirm-Action "Apply the $Label plan ($($counts.Import) to import, $($counts.Add) to add, $($counts.Change) to change, $($counts.Destroy) to destroy)?" $ConfirmWord
         $apply = Invoke-Native -Name terraform -Arguments @("-chdir=$Dir", 'apply', '-input=false', '-no-color', 'tfplan') -Stream -AllowFailure -Env $env2
         if ($apply.ExitCode -ne 0) {
             $why = if (Test-RbacWaitFailure ($apply.ErrorText + $apply.Output)) { ' This looks like a role assignment that had not propagated yet (docs/azure.md step 2): wait a few minutes and run the same phase again.' } else { ' Fix the error above and run the same phase again; it continues from the state.' }
@@ -491,7 +500,7 @@ function Read-HiddenToken([string] $Prompt) {
         $secure = Read-Host -AsSecureString $Prompt
         $plain = [System.Net.NetworkCredential]::new('', $secure).Password
         if (Test-TokenShape $plain) { return $plain }
-        Write-Host 'Rejected (value not shown): 32 or more characters, letters, digits, - and _ only, no spaces. Try again.' -ForegroundColor Yellow
+        Write-Host 'Rejected (value not shown): at least 16 characters and no spaces or tabs. Try again.' -ForegroundColor Yellow
     }
     throw [DeployError]::new('No usable token entered.', $ExitCodes.Input)
 }
