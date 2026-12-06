@@ -305,7 +305,10 @@ the provider's v4.81.0 docs), random 3.9.1 and time 0.14.2.
 - **Azure pins session-service listener concurrency to 3.** The application default is now 6 (ADR 0017), but
   the pool is 3 on Azure, so `values-azure.yaml` pins `SPRING_KAFKA_LISTENER_CONCURRENCY` to 3 (and the pool
   to 3). `postgres_sku_name` and the pool must be reviewed together before raising either.
-- Everything above is statically verified only. The runbook [docs/azure.md](../azure.md) lists, as
+- **Update 2026-12-05:** the statements below and the "validated statically only" notes above describe the
+  state when this ADR was written. The stack has since been applied to Azure four times; the outcomes,
+  including the Event Hubs Kafka compatibility, are in [azure.md](../azure.md) (Results of the real applies).
+- Everything above was statically verified only when written. The runbook [docs/azure.md](../azure.md) lists, as
   "First-apply checks", every open question of this ADR (Event Hubs Kafka compatibility, the private DNS
   zones, Postgres connections and Flyway privileges, Managed Redis availability and durability), and its
   section "Results of the first real apply" is where the outcome is recorded. If Event Hubs fails the

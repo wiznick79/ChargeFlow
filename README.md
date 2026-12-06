@@ -15,7 +15,7 @@ when a component is down, and how to run it. It is one self-contained file (no s
 
 ![The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue](docs/img/dashboard.jpg)
 
-> **Status:** Phases 1 and 2 are complete; Phase 3 is built but **not yet applied to Azure**.
+> **Status:** Phases 1, 2 and 3 are complete; Phase 3 has been applied to Azure four times (see [docs/azure.md](docs/azure.md)).
 > Stations connect and charge; the session service turns events into sessions and live station state;
 > billing prices each completed session into a charge detail record; the API and a small dashboard
 > show it all live. Phase 2 adds hardened container images, Helm charts on kind, Prometheus, Grafana
@@ -25,8 +25,9 @@ when a component is down, and how to run it. It is one self-contained file (no s
 > seeded from Postgres, and dedupe and outbox rows are pruned ([ADR 0017](docs/adr/0017-transaction-counter-and-retention.md)).
 > Phase 3 adds token and station authentication, driver and fleet cards with monthly spend limits, an
 > OCPI 2.2.1 interface for roaming partners, transaction anomaly rules, and an Azure deployment
-> (Terraform, Argo CD, image promotion). The Azure part is checked statically only; the first real
-> apply follows [docs/azure.md](docs/azure.md) and its results are recorded there.
+> (Terraform, Argo CD, image promotion). It was applied for real four times (2026-12-02 to 2026-12-05):
+> the smoke test passed, and the dashboard, the in-cluster simulator and the deploy wrapper were each
+> exercised there. Results and what is still unverified are recorded in [docs/azure.md](docs/azure.md).
 
 **Where to read more:** [Architecture and design trade-offs](docs/architecture.md) ·
 [Architecture decision records](docs/adr) · [Performance](docs/performance.md) · [REST API](#rest-api) ·
@@ -548,7 +549,7 @@ many repeated deployments.
 **One command instead of the eleven steps:** `pwsh scripts/azure-deploy.ps1 -Phase All` deploys (hidden prompts for
 the three tokens, typed confirmation before each apply) and `-Destroy` tears down, including the GitHub variables
 and the AKS rolling-upgrade hang; `-DryRun` shows every command with secrets masked. It is written and tested with
-`-SelfTest`/`-DryRun` only and has not run against Azure yet ([docs/azure.md](docs/azure.md#one-command-deploy-scriptsazure-deployps1)).
+`-SelfTest`/`-DryRun`, then ran for real on 2026-12-05 (deploy and a clean teardown; two bugs it found are fixed; the smoke test, the images re-run path and the rolling-upgrade cancel path were not exercised; [docs/azure.md](docs/azure.md#one-command-deploy-scriptsazure-deployps1)).
 
 Demo data for the dashboard: with `simulator.enabled` (on in `values-azure.yaml`, [ADR 0019](docs/adr/0019-in-cluster-simulator.md))
 the cluster runs three simulated stations itself. The alternative is `scripts/azure-demo-traffic.ps1 -Host <ingress_host>`,
@@ -703,8 +704,7 @@ Phase 3 makes it a networked product and puts it on Azure:
   ([ADR 0015](docs/adr/0015-azure-target.md)), Argo CD and image promotion by commit
   ([ADR 0016](docs/adr/0016-gitops-argocd.md)), the runbook and smoke test ([docs/azure.md](docs/azure.md))
 
-Not done yet: the first real apply to Azure (a human step in the runbook; Event Hubs' Kafka compatibility
-is proven only then), OCPI registration and push, a production profile without seed data, multi-region.
+Not done yet: a long-running Azure deployment (growth over days, behaviour after node restarts), OCPI registration and push, a production profile without seed data, multi-region.
 [docs/architecture.md](docs/architecture.md) lists the known limits. The load test saturated
 session-service's three serial Kafka listener threads at 600 stations. With 6 threads (one per partition) the
 SLI rose from 0.0928 to 0.5134 at 600 stations and from 0.9310 to 1 at 300, with the per-event time hardly

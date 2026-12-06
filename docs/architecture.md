@@ -386,8 +386,9 @@ uid 10001; Kafka, Postgres and Redis are single-replica StatefulSets from `charg
 
 Phase 3 runs the same chart on AKS against managed backends (ADR 0015), deployed by Argo CD from git
 (ADR 0016). Two Terraform roots create it: `deploy/terraform` (foundation and data services) and
-`deploy/terraform/addons` (Argo CD, the root Application, the DNS label of the ingress IP). **This has
-been verified statically only**; the first real apply follows [azure.md](azure.md).
+`deploy/terraform/addons` (Argo CD, the root Application, the DNS label of the ingress IP). **It has
+been applied to Azure four times** (2026-12-02 to 2026-12-05, each time torn down again); what that proved
+and what is still unverified is in [azure.md](azure.md).
 
 ```mermaid
 flowchart TB
