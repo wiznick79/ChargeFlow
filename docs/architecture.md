@@ -465,6 +465,9 @@ flowchart TB
   `simulator-seed` (ADR 0019). The CSI driver syncs all of them (six, seven with the seed) into `chargeflow-backends` using the workload identity
   federated to `chargeflow/chargeflow`. No secret is in git, values files or Terraform outputs (the
   Terraform state does contain the generated values and lives in an Entra-only storage account).
+- **Pod network:** NetworkPolicies (ADR 0020) deny all ingress to the ChargeFlow pods except NGINX to
+  the four Ingress backends and station-simulator to ocpp-gateway; kubelet probes come from the node.
+  Egress is not restricted.
 - **Delivery:** a push to `main` builds and scans each image, pushes it to GHCR and (with OIDC, no
   stored secret) to ACR, and the `promote` job commits the SHA to `deploy/azure/image-tag.yaml`; Argo CD
   syncs it. CI holds no cluster credentials; rollback is a `git revert`.

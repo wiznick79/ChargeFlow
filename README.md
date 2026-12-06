@@ -566,6 +566,11 @@ certificate; `-Stop` removes them; it rotates the secrets of `CF-001`..`CF-00N`,
   (`/ocpp`, `/api`, `/ocpi`, `/admin`, and the dashboard page at `/` behind an in-page token form,
   [ADR 0018](docs/adr/0018-azure-dashboard-access.md); no `/actuator`) with a Let's Encrypt certificate, images from ACR
   tagged by `deploy/azure/image-tag.yaml`. Offline check: `./scripts/helm-azure-check.ps1`.
+- **NetworkPolicies** ([ADR 0020](docs/adr/0020-network-policies.md)): `networkPolicy.enabled` (on in
+  `values-azure.yaml`; AKS enforces them with Cilium) denies all ingress to the ChargeFlow pods except
+  NGINX to the four Ingress backends and station-simulator to ocpp-gateway (plus Prometheus when the
+  ServiceMonitor is on), so no other pod in the cluster reaches a service or its `/actuator`. Egress is not
+  restricted (the ADR says why). Off on kind: kindnet does not enforce NetworkPolicy.
 - **In-cluster demo stations** ([ADR 0019](docs/adr/0019-in-cluster-simulator.md)): with `simulator.enabled`
   (on in `values-azure.yaml`) a station-simulator pod runs `CF-001`..`CF-003` against the gateway, with
   station secrets derived from the Key Vault secret `simulator-seed`. Run on Azure on 2026-12-04 (results in

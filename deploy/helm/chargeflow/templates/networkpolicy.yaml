@@ -1,0 +1,91 @@
+{{- /*
+Ingress NetworkPolicies of the ChargeFlow services (ADR 0020). Off by default; on in values-azure.yaml,
+where AKS enforces them (network_policy = "cilium", deploy/terraform/modules/aks). kind's default CNI
+(kindnet) does not enforce NetworkPolicy, so the kind setup leaves them off.
+
+  chargeflow-default-deny-ingress  every ChargeFlow service pod of this release: no ingress at all,
+                                   unless a policy below allows it. Selects by label, not the whole
+                                   namespace, so cert-manager's HTTP-01 solver pods (created in this
+                                   namespace for the certificate) keep answering the ingress controller.
+  <service>-ingress                one per service that has a legitimate caller, only on its "http"
+                                   container port:
+                                     the ingress controller namespace -> the Ingress backends
+                                       (ocpp-gateway, api-dashboard, ocpi-service, session-service;
+                                       must match templates/ingress.yaml), when ingress.enabled;
+                                     station-simulator -> ocpp-gateway, when simulator.enabled;
+                                     the Prometheus namespace -> every service (/actuator/prometheus),
+                                       when metrics.serviceMonitor.enabled.
+Kubelet probes come from the node, and Cilium (like every common CNI) always allows ingress from the
+local host, so the probes need no rule. Egress is not restricted: ADR 0020 says why.
+Namespaces are matched by kubernetes.io/metadata.name, which Kubernetes sets on every namespace.
+*/ -}}
+{{- $np := .Values.networkPolicy }}
+{{- if $np.enabled }}
+{{- $ingressBackends := list "ocpp-gateway" "api-dashboard" "ocpi-service" "session-service" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chargeflow-default-deny-ingress
+  labels:
+    app.kubernetes.io/name: chargeflow
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: chargeflow
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: chargeflow
+      app.kubernetes.io/component: service
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+{{- range $name, $svc := .Values.services }}
+{{- if or (ne $name "station-simulator") $.Values.simulator.enabled }}
+{{- $fromIngress := and $.Values.ingress.enabled (has $name $ingressBackends) }}
+{{- $fromSimulator := and (eq $name "ocpp-gateway") $.Values.simulator.enabled }}
+{{- $fromPrometheus := $.Values.metrics.serviceMonitor.enabled }}
+{{- if or $fromIngress $fromSimulator $fromPrometheus }}
+{{- $ctx := dict "name" $name "svc" $svc "root" $ }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress
+  labels:
+    {{- include "chargeflow.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "chargeflow.selector" $ctx | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- if $fromIngress }}
+    # Public routes through the ingress controller (templates/ingress.yaml).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required "networkPolicy.ingressControllerNamespace is required when ingress.enabled" $np.ingressControllerNamespace }}
+      ports:
+        - { protocol: TCP, port: {{ $svc.port }} }
+    {{- end }}
+    {{- if $fromSimulator }}
+    # In-cluster demo stations (ADR 0019).
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "chargeflow.selector" (dict "name" "station-simulator" "root" $) | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ $svc.port }} }
+    {{- end }}
+    {{- if $fromPrometheus }}
+    # Scrapes of /actuator/prometheus (templates/servicemonitor.yaml).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required "networkPolicy.prometheusNamespace is required when metrics.serviceMonitor.enabled" $np.prometheusNamespace }}
+      ports:
+        - { protocol: TCP, port: {{ $svc.port }} }
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
