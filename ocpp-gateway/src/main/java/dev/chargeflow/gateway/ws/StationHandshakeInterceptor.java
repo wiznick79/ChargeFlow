@@ -52,7 +52,7 @@ public class StationHandshakeInterceptor implements HandshakeInterceptor {
         String stationId = path.substring(path.lastIndexOf('/') + 1);
 
         if (!knownStationPattern.matcher(stationId).matches()) {
-            log.warn("Rejected connection from unknown station '{}'", stationId);
+            log.warn("Rejected connection from unknown station '{}'", LogSafe.of(stationId));
             response.setStatusCode(HttpStatus.NOT_FOUND);
             return false;
         }

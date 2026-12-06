@@ -48,7 +48,7 @@ jobs:
       run:
         working-directory: deploy/terraform
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Data services (Postgres, Managed Redis, Event Hubs) must have no public endpoint and no public IP.
       - name: data-service network policy
@@ -56,7 +56,7 @@ jobs:
         shell: pwsh
         run: ./scripts/terraform-policy-check.ps1
 
-      - uses: hashicorp/setup-terraform@v4
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
@@ -81,7 +81,7 @@ jobs:
         working-directory: deploy/terraform/addons
         run: terraform validate
 
-      - uses: terraform-linters/setup-tflint@v6
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6
         with:
           tflint_version: ${{ env.TFLINT_VERSION }}
 
@@ -105,7 +105,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Root app, apps chart and ClusterIssuer chart: render, sync waves, the chargeflow Application's
       # exact valueFiles chain rendered against the chart, kubeconform (Argo CD and cert-manager CRD

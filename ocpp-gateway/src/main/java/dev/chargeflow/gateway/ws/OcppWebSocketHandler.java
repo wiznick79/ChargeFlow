@@ -74,7 +74,7 @@ public class OcppWebSocketHandler extends TextWebSocketHandler implements SubPro
         try {
             frame = OcppFrameCodec.parse(message.getPayload());
         } catch (OcppProtocolException e) {
-            metrics.message("unparsed", "error");
+            metrics.message(GatewayMetrics.UNPARSED_ACTION, "error");
             sendError(session, e);
             return;
         }
@@ -83,9 +83,10 @@ public class OcppWebSocketHandler extends TextWebSocketHandler implements SubPro
             case OcppFrame.Call call -> handleCall(session, stationId, call);
             // Phase 1 sends no backend→station commands, so replies from the station are unexpected.
             case OcppFrame.CallResult result ->
-                    log.debug("Station {} sent unexpected CALLRESULT {}", stationId, result.uniqueId());
+                    log.debug("Station {} sent unexpected CALLRESULT {}", stationId, LogSafe.of(result.uniqueId()));
             case OcppFrame.CallError error ->
-                    log.warn("Station {} sent CALLERROR {} {}", stationId, error.code(), error.description());
+                    log.warn("Station {} sent CALLERROR {} {}", stationId, error.code(),
+                            LogSafe.of(error.description()));
         }
     }
 
@@ -94,7 +95,8 @@ public class OcppWebSocketHandler extends TextWebSocketHandler implements SubPro
         try {
             Optional<String> previousReply = dedupe.findReply(stationId, call.uniqueId(), fingerprint);
             if (previousReply.isPresent()) {
-                log.debug("Duplicate {} {} from {}: replaying reply", call.action(), call.uniqueId(), stationId);
+                log.debug("Duplicate {} {} from {}: replaying reply", LogSafe.of(call.action()),
+                        LogSafe.of(call.uniqueId()), stationId);
                 metrics.message(call.action(), "duplicate");
                 send(session, previousReply.get());
                 return;
@@ -113,7 +115,8 @@ public class OcppWebSocketHandler extends TextWebSocketHandler implements SubPro
             sendError(session, e);
         } catch (RuntimeException e) {
             // Kafka or Redis trouble: tell the station to retry later; do not remember a reply.
-            log.error("Failed to process {} {} from {}", call.action(), call.uniqueId(), stationId, e);
+            log.error("Failed to process {} {} from {}", LogSafe.of(call.action()), LogSafe.of(call.uniqueId()),
+                    stationId, e);
             metrics.message(call.action(), "error");
             sendError(session, new OcppProtocolException(call.uniqueId(), OcppErrorCode.INTERNAL_ERROR,
                     "Temporary failure, please retry"));
@@ -122,7 +125,7 @@ public class OcppWebSocketHandler extends TextWebSocketHandler implements SubPro
 
     private void sendError(WebSocketSession session, OcppProtocolException e) throws IOException {
         metrics.error(e.code().wireName());
-        log.debug("CALLERROR {} to {}: {}", e.code(), stationId(session), e.getMessage());
+        log.debug("CALLERROR {} to {}: {}", e.code(), stationId(session), LogSafe.of(e.getMessage()));
         send(session, OcppFrameCodec.serialize(e.toFrame()));
     }
 

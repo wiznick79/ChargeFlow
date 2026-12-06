@@ -64,6 +64,10 @@ public final class OcppRequestHandler {
         this.heartbeatIntervalSeconds = heartbeatIntervalSeconds;
     }
 
+    /** The OCPP actions {@link #handle} accepts; every other action is answered with NotImplemented. */
+    public static final java.util.Set<String> SUPPORTED_ACTIONS = java.util.Set.of("BootNotification", "Heartbeat",
+            "StatusNotification", "Authorize", "StartTransaction", "MeterValues", "StopTransaction");
+
     /** @throws OcppProtocolException for invalid payloads or unsupported actions (never null-id) */
     public Outcome handle(String stationId, OcppFrame.Call call) {
         try {

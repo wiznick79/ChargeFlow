@@ -16,6 +16,11 @@
 > three stations online with no laptop, and the smoke test passed beside it; see
 > [Results of the third real apply](#results-of-the-third-real-apply-the-in-cluster-simulator). Not measured
 > yet: Postgres and Event Hubs growth over days.
+>
+> **The one-command deploy has been run too** (2026-12-05, fourth apply): `scripts/azure-deploy.ps1` deployed
+> and tore everything down cleanly; the two bugs it found are fixed. Not exercised: the rolling-upgrade cancel
+> path, the images re-run path and the smoke test inside the wrapper; see
+> [Results of the fourth real apply](#results-of-the-fourth-real-apply-the-wrapper).
 
 This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
 Argo CD, the first image promotion, a station and a card, TLS, the smoke test, and showing the

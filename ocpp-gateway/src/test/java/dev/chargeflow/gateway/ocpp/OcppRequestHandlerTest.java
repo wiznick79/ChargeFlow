@@ -188,6 +188,18 @@ class OcppRequestHandlerTest {
                 });
     }
 
+    /** SUPPORTED_ACTIONS bounds the gateway's metric tags, so it must list exactly the actions handled. */
+    @Test
+    void everySupportedActionIsHandled() {
+        for (String action : OcppRequestHandler.SUPPORTED_ACTIONS) {
+            try {
+                handler.handle(STATION, call("u-" + action, action, "{}"));
+            } catch (OcppProtocolException invalidPayload) {
+                assertThat(invalidPayload.code()).as(action).isNotEqualTo(OcppErrorCode.NOT_IMPLEMENTED);
+            }
+        }
+    }
+
     @Test
     void invalidPayloadCarriesTheCallId() {
         assertThatThrownBy(() -> handler.handle(STATION, call("u11", "Authorize", "{}")))

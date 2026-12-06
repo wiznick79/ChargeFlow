@@ -1,0 +1,28 @@
+# Dependency updates as pull requests; CI (tests, Trivy scan, chart checks) runs on each.
+# GitHub Actions are pinned to full commit SHAs (a moved tag cannot change what runs); Dependabot
+# bumps the SHA and the version comment beside it together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The root pom.xml (Spring Boot parent and the security overrides) and every module.
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      maven-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Base images of docker/service.Dockerfile.
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly

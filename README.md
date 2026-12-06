@@ -595,7 +595,9 @@ read-only (`-DryRun` and `-SelfTest` work offline).
 `.github/workflows/ci.yml` runs `mvn verify` (unit, integration and end-to-end tests).
 `.github/workflows/terraform.yml` runs the static checks of the Azure code (terraform fmt/validate of
 both roots, tflint, checkov, `scripts/terraform-policy-check.ps1`, `scripts/argocd-check.ps1`); it never
-plans or applies. `.github/workflows/images.yml` covers the container side, in four jobs:
+plans or applies. Every third-party action is pinned to a full commit SHA (the version is in a comment beside
+it), so a moved or hijacked tag cannot change what runs; `.github/dependabot.yml` proposes weekly updates for the
+actions, the Maven dependencies and the base images. `.github/workflows/images.yml` covers the container side, in four jobs:
 
 - **images**: builds the seven service images from `docker/service.Dockerfile` (one matrix entry per
   module) and scans each with Trivy. Any fixable `HIGH` or `CRITICAL` vulnerability fails the job.
@@ -718,4 +720,4 @@ M1 Skeleton ✅ · M2 Gateway and simulator ✅ · M3 Session service ✅ · M4 
 
 P2: Container images ✅ · Metrics and tracing ✅ · Consumer failure policy ✅ · Helm on kind ✅ · Observability and SLO ✅ · CI images and scans ✅ · Load test ✅
 
-P3: Authentication ✅ · Cards and spend limits ✅ · OCPI 2.2.1 ✅ · Anomaly rules ✅ · LLM explanations (optional) ✅ · Azure values ✅ · Terraform ✅ · Argo CD and promotion ✅ · Runbook and smoke ✅ · First real apply ⏳
+P3: Authentication ✅ · Cards and spend limits ✅ · OCPI 2.2.1 ✅ · Anomaly rules ✅ · LLM explanations (optional) ✅ · Azure values ✅ · Terraform ✅ · Argo CD and promotion ✅ · Runbook and smoke ✅ · Real applies on Azure (four) ✅ · One-command deploy ✅
