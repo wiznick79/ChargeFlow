@@ -29,7 +29,8 @@ class ApiAuthOpenStaticIT extends AbstractApiAuthIT {
         for (String path : new String[] {"/", "/index.html", "/app.js", "/style.css"}) {
             mvc.perform(get(path))
                     .andExpect(status().isOk())
-                    .andExpect(header().string("Content-Security-Policy", "default-src 'self'"))
+                    .andExpect(header().string("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"))
+                    .andExpect(header().string("X-Frame-Options", "DENY"))
                     .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                     .andExpect(header().string("Referrer-Policy", "no-referrer"));
         }
