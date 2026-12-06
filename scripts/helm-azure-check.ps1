@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Renders deploy/helm/chargeflow twice and fails unless:
-      default values: no Ingress, no SecretProviderClass, no ServiceAccount, images are the old
+      default values: no Ingress, no SecretProviderClass, no ServiceAccount, no NetworkPolicy, images are the old
                       chargeflow/<module>:dev, AUTH_ENABLED is true for no service;
       Azure values:   (values-azure.yaml + deploy/azure/image-tag.yaml + the placeholders below)
                       all seven Deployments render, station-simulator included; the Ingress objects
@@ -25,8 +25,14 @@
                       AUTH_ENABLED is true exactly for api-dashboard, session-service and ocpi-service;
                       the five database services cap Hikari at 3 connections (minimum idle 1);
                       no NodePort Service;
+                      NetworkPolicies (ADR 0020): a default deny of all ingress that selects every
+                      Deployment's pods by label (not the whole namespace), and allow rules only from
+                      namespace app-routing-system to exactly the Ingress backends and from
+                      station-simulator to ocpp-gateway, each on the service's own TCP port, with no
+                      ipBlock, no source-less rule and no egress rules;
+      Azure, metrics.serviceMonitor.enabled=true: namespace observability may reach every service on its port;
       Azure, simulator.enabled=false: six Deployments, no station-simulator, no DEMO_STATIONS_SEED,
-                      six Secret keys and no simulator-seed;
+                      six Secret keys and no simulator-seed, no station-simulator source on ocpp-gateway;
       both:           every container of every Deployment has readOnlyRootFilesystem: true;
       fail-fast:      the Azure values without global.imageRegistry, and ingress.enabled without
                       ingress.host, refuse to render.
@@ -115,6 +121,7 @@ Check ($deployments.Count -eq $modules.Count) "renders $($modules.Count) Deploym
 Check ((Get-Kind $docs 'Ingress').Count -eq 0) 'no Ingress'
 Check ((Get-Kind $docs 'SecretProviderClass').Count -eq 0) 'no SecretProviderClass'
 Check ((Get-Kind $docs 'ServiceAccount').Count -eq 0) 'no ServiceAccount'
+Check ((Get-Kind $docs 'NetworkPolicy').Count -eq 0) 'no NetworkPolicy (kindnet does not enforce them)'
 foreach ($d in $deployments) {
     $image = $d.spec.template.spec.containers[0].image
     Check ($image -eq "chargeflow/$($d.metadata.name):dev") "$($d.metadata.name) image is chargeflow/$($d.metadata.name):dev (got $image)"
@@ -280,6 +287,62 @@ $sa = Get-Kind $docs 'ServiceAccount'
 Check ($sa.Count -eq 1 -and $sa[0].metadata.name -eq 'chargeflow' -and
        $sa[0].metadata.annotations.'azure.workload.identity/client-id' -eq '00000000-0000-0000-0000-000000000000') 'ServiceAccount chargeflow carries the workload identity client id'
 
+# NetworkPolicies (ADR 0020): default-deny ingress for every service pod; the ingress controller
+# namespace reaches exactly the Ingress backends, station-simulator reaches only ocpp-gateway, each on
+# the service's own port; no egress rules.
+$policies = Get-Kind $docs 'NetworkPolicy'
+$expectedPolicies = @('chargeflow-default-deny-ingress', 'ocpp-gateway-ingress', 'api-dashboard-ingress', 'ocpi-service-ingress', 'session-service-ingress') | Sort-Object
+$policyNames = @($policies | ForEach-Object { $_.metadata.name } | Sort-Object)
+Check (($policyNames -join ',') -eq ($expectedPolicies -join ',')) "NetworkPolicies are exactly $($expectedPolicies -join ', ') (got $($policyNames -join ', '))"
+$deny = $policies | Where-Object { $_.metadata.name -eq 'chargeflow-default-deny-ingress' }
+Check ($null -ne $deny -and (@($deny.spec.policyTypes) -join ',') -eq 'Ingress' -and $null -eq $deny.spec.ingress) 'chargeflow-default-deny-ingress denies all ingress (policyTypes Ingress, no rules)'
+$denySel = $deny.spec.podSelector.matchLabels
+Check ($null -ne $denySel -and $denySel.'app.kubernetes.io/part-of' -eq 'chargeflow' -and $denySel.'app.kubernetes.io/component' -eq 'service' -and $denySel.'app.kubernetes.io/instance' -eq 'chargeflow') 'default deny selects the ChargeFlow service pods by label (not the whole namespace: cert-manager solver pods stay reachable)'
+foreach ($d in $deployments) {
+    $l = $d.spec.template.metadata.labels
+    $match = $denySel -and @($denySel.PSObject.Properties | Where-Object { $l.($_.Name) -ne $_.Value }).Count -eq 0
+    Check $match "$($d.metadata.name) pods are selected by the default deny"
+}
+$svcPorts = @{}
+foreach ($m in $azureModules) { $svcPorts[$m] = ((Get-Kind $docs 'Service') | Where-Object { $_.metadata.name -eq $m }).spec.ports[0].port }
+$fromController = [Collections.Generic.List[string]]::new()
+$fromSimulator = [Collections.Generic.List[string]]::new()
+foreach ($p in $policies) {
+    Check ((@($p.spec.policyTypes) -join ',') -eq 'Ingress' -and $null -eq $p.spec.egress) "NetworkPolicy $($p.metadata.name) restricts ingress only (no egress rules)"
+    if ($p.metadata.name -eq 'chargeflow-default-deny-ingress') { continue }
+    $target = $p.spec.podSelector.matchLabels.'app.kubernetes.io/name'
+    Check ("$($p.metadata.name)" -eq "$target-ingress") "NetworkPolicy $($p.metadata.name) selects the pods of $target"
+    foreach ($rule in @($p.spec.ingress)) {
+        $ports = @($rule.ports | ForEach-Object { "$($_.protocol)/$($_.port)" })
+        Check (($ports -join ',') -eq "TCP/$($svcPorts[$target])") "$($p.metadata.name): a rule opens only TCP/$($svcPorts[$target]) (got $($ports -join ','))"
+        $from = if ($null -eq $rule.from) { @() } else { @($rule.from) }
+        Check ($from.Count -ge 1) "$($p.metadata.name): no rule without a source (would allow every pod)"
+        foreach ($f in $from) {
+            Check ($null -eq $f.ipBlock) "$($p.metadata.name): no ipBlock source"
+            $ns = $f.namespaceSelector.matchLabels.'kubernetes.io/metadata.name'
+            if ($ns -eq 'app-routing-system' -and $null -eq $f.podSelector) { $fromController.Add($target) }
+            elseif ($null -eq $f.namespaceSelector -and $f.podSelector.matchLabels.'app.kubernetes.io/name' -eq 'station-simulator') { $fromSimulator.Add($target) }
+            else { Check $false "$($p.metadata.name): unexpected source $($f | ConvertTo-Json -Compress -Depth 8)" }
+        }
+    }
+}
+$ctl = @($fromController | Sort-Object -Unique)
+Check (($ctl -join ',') -eq ($backends -join ',')) "the ingress controller namespace app-routing-system reaches exactly the Ingress backends $($backends -join ',') (got $($ctl -join ','))"
+Check ((@($fromSimulator | Sort-Object -Unique) -join ',') -eq 'ocpp-gateway') "station-simulator reaches only ocpp-gateway (got $(@($fromSimulator) -join ','))"
+
+# With the ServiceMonitor on, the Prometheus namespace may scrape every service on its port.
+Write-Host 'Azure values, metrics.serviceMonitor.enabled=true'
+$render = Invoke-HelmTemplate ($azureArgs + @('--set', 'metrics.serviceMonitor.enabled=true', '--set', 'metrics.dashboard=placeholder'))
+Check $render.Ok 'helm template with values-azure.yaml and the ServiceMonitor succeeds'
+if (-not $render.Ok) { Write-Host $render.Out }
+$docsMon = if ($render.Ok) { ConvertFrom-Manifests $render.Out } else { @() }
+foreach ($m in $azureModules) {
+    $pol = (Get-Kind $docsMon 'NetworkPolicy') | Where-Object { $_.metadata.name -eq "$m-ingress" }
+    $scrape = @($pol.spec.ingress | Where-Object { @($_.from | Where-Object { $_.namespaceSelector.matchLabels.'kubernetes.io/metadata.name' -eq 'observability' }).Count -gt 0 -and
+                                                   (@($_.ports | ForEach-Object { "$($_.protocol)/$($_.port)" }) -join ',') -eq "TCP/$($svcPorts[$m])" })
+    Check ($scrape.Count -eq 1) "Prometheus (namespace observability) may reach $m on TCP/$($svcPorts[$m])"
+}
+
 # ---- Azure values, simulator off ----------------------------------------------------------------
 Write-Host 'Azure values, simulator.enabled=false'
 $render = Invoke-HelmTemplate ($azureArgs + @('--set', 'simulator.enabled=false'))
@@ -297,6 +360,8 @@ $spcOff = Get-Kind $docsOff 'SecretProviderClass'
 $keysOff = @($spcOff.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
 Check (($keysOff -join ',') -eq 'api-token-sha256,db-password,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs the six keys (got $($keysOff -join ','))"
 Check ($spcOff.spec.parameters.objects -notmatch 'simulator-seed') 'SecretProviderClass objects list has no simulator-seed'
+$gwOff = (Get-Kind $docsOff 'NetworkPolicy') | Where-Object { $_.metadata.name -eq 'ocpp-gateway-ingress' }
+Check ($null -ne $gwOff -and @($gwOff.spec.ingress | ForEach-Object { $_.from } | Where-Object { $null -ne $_.podSelector }).Count -eq 0) 'ocpp-gateway NetworkPolicy has no station-simulator source'
 
 # ---- fail-fast on missing deployment values -----------------------------------------------------
 Write-Host 'fail-fast'

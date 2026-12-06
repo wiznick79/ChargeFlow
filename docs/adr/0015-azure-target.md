@@ -72,6 +72,9 @@ All new values are off by default, and the default render is byte-identical to t
   `azure.workload.identity/use: "true"`, mounts its token (`automountServiceAccountToken: true`; without
   Key Vault it stays `false`) and mounts the CSI volume read-only at `/mnt/secrets-store`. The
   container security context (`readOnlyRootFilesystem`, non-root, no capabilities) is unchanged.
+- **NetworkPolicies:** added later by [ADR 0020](0020-network-policies.md): `networkPolicy.enabled` (on in
+  `values-azure.yaml`) denies all ingress to the ChargeFlow pods except from the ingress controller
+  namespace to the Ingress backends and from station-simulator to ocpp-gateway; egress stays open.
 
 ### Secret flow
 

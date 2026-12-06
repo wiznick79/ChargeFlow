@@ -60,6 +60,12 @@ ingress:
   enabled: true
   host: ""   # required: <label>.<region>.cloudapp.azure.com
 
+# AKS enforces NetworkPolicy (Cilium). Default-deny ingress; only the web application routing NGINX
+# (namespace app-routing-system) reaches the four Ingress backends and only station-simulator reaches
+# ocpp-gateway, so no other pod in the cluster can call a service or its /actuator (ADR 0020).
+networkPolicy:
+  enabled: true
+
 secrets:
   keyVault:
     enabled: true

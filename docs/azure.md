@@ -16,6 +16,11 @@
 > three stations online with no laptop, and the smoke test passed beside it; see
 > [Results of the third real apply](#results-of-the-third-real-apply-the-in-cluster-simulator). Not measured
 > yet: Postgres and Event Hubs growth over days.
+>
+> **The one-command deploy has been run too** (2026-12-05, fourth apply): `scripts/azure-deploy.ps1` deployed
+> and tore everything down cleanly; the two bugs it found are fixed. Not exercised: the rolling-upgrade cancel
+> path, the images re-run path and the smoke test inside the wrapper; see
+> [Results of the fourth real apply](#results-of-the-fourth-real-apply-the-wrapper).
 
 This is the end-to-end order: state storage, the foundation and data services, the operator secrets,
 Argo CD, the first image promotion, a station and a card, TLS, the smoke test, and showing the
@@ -39,6 +44,8 @@ Internet --443/80--> web application routing NGINX (AKS) --> /ocpp /api /ocpi /a
                                                             + / /index.html /app.js /style.css (Exact)
 AKS pods --private endpoints / VNet--> Postgres Flexible, Managed Redis, Event Hubs (Kafka)
 AKS pods --workload identity + CSI--> Key Vault (6 secrets, 7 with the simulator) -> Secret chargeflow-backends
+In-cluster ingress to the pods: NGINX -> the four backends, station-simulator -> ocpp-gateway, nothing else
+  (NetworkPolicies, ADR 0020; egress not restricted)
 ```
 
 The diagram with every component is in [architecture.md](architecture.md#deployment-on-azure).
@@ -769,6 +776,14 @@ out of Key Vault or the Secret onto your machine.)
   (`kubectl -n chargeflow top pod`, needs metrics-server) stays below 384Mi and no node reports memory pressure;
   count CDRs after an hour and again the next day (`/api/cdrs`, `totalItems`) and compare with about 1,900 a day;
   watch the Postgres storage (portal, Metrics) for growth.
+- [ ] **NetworkPolicies** ([ADR 0020](adr/0020-network-policies.md), never applied yet):
+  `kubectl -n chargeflow get networkpolicy` lists `chargeflow-default-deny-ingress` and the four
+  `<service>-ingress` policies; every Deployment is Ready (probes come from the node, which Cilium allows);
+  `kubectl -n app-routing-system get pods` shows the NGINX controller in that namespace; the smoke test
+  (step 10) passes, which exercises all four Ingress backends through NGINX; the simulator's CDRs keep
+  rising (simulator -> gateway); `kubectl run np-probe -n default --rm -i --restart=Never --image=curlimages/curl -- curl -sS -m 5 http://api-dashboard.chargeflow:8084/actuator/health`
+  times out (it answered before); the certificate still renews (`chargeflow-tls` Ready on a fresh apply: the
+  HTTP-01 solver pods in `chargeflow` are not selected by the deny).
 - [ ] **Event Hubs metrics** after the smoke: `IncomingMessages` and `OutgoingMessages` above zero,
   `ThrottledRequests`, `ServerErrors` and `UserErrors` zero (portal, Event Hubs namespace, Metrics).
 
@@ -781,6 +796,8 @@ out of Key Vault or the Secret onto your machine.)
 | `ImagePullBackOff` | tag `bootstrap` before the first promotion (step 7); later: the tag in `image-tag.yaml` is missing in ACR, or the kubelet lost `AcrPull` |
 | `CrashLoopBackOff` | `kubectl -n chargeflow logs <pod> --previous`: database (`permission denied`, `too many clients`), Kafka (SASL, `UnsupportedVersion`), Redis (TLS, auth) |
 | Pod not ready | `kubectl -n chargeflow describe pod <pod>` (probe failures); readiness includes db/redis per service |
+| 502/504 from NGINX on every route, pods Ready | the NetworkPolicy source namespace (ADR 0020): `kubectl -n app-routing-system get pods` must show the controller; if the add-on moved it, set `networkPolicy.ingressControllerNamespace`. Quick test: `kubectl -n chargeflow delete networkpolicy --all` (Argo CD self-heal recreates them within minutes) |
+| A new in-cluster caller times out (debug pod, another namespace) | expected: only NGINX, station-simulator and (with the ServiceMonitor) Prometheus may connect (ADR 0020); use `kubectl port-forward`, which is not subject to NetworkPolicy |
 | Argo app `OutOfSync`/`Degraded` | Argo UI (port-forward, step 6) or `kubectl -n argocd get applications`; `kubectl -n argocd describe application chargeflow` shows the render error (a `required` value names its Terraform output) |
 | Certificate not ready | `kubectl -n chargeflow describe certificate chargeflow-tls`, `kubectl get challenges -A`, `kubectl -n cert-manager logs deploy/cert-manager`. After a failed issuance cert-manager backs off (about an hour) before retrying; to retry now, fix the cause (or switch the issuer, step 9), then `kubectl -n chargeflow delete certificate chargeflow-tls` (ingress-shim recreates it) or `cmctl renew -n chargeflow chargeflow-tls`; deleting only the Secret does not end the backoff |
 | Station rejected | gateway log (`kubectl -n chargeflow logs deploy/ocpp-gateway`): 401 = missing/wrong Basic credentials or no secret for that id; 404 = id does not match `CF-[0-9]{3,}` |

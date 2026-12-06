@@ -46,8 +46,8 @@ repository, an image, a log or Terraform state. The full design is
    not because it is short or fixed. The dashboard only sends GET requests, so `read` is enough for
    everything the page does.
 4. **Security headers on the static files.** `StaticSecurityHeadersFilter` in api-dashboard sets
-   `Content-Security-Policy: default-src 'self'`, `X-Content-Type-Options: nosniff` and
-   `Referrer-Policy: no-referrer` on exactly `/`, `/index.html`, `/app.js` and `/style.css` (all
+   `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY` (no other
+   site may frame the token form), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on exactly `/`, `/index.html`, `/app.js` and `/style.css` (all
    environments; no other path is touched). The page loads nothing from other origins and has no inline
    script or style, so the policy needs no exceptions.
 5. **Trusted certificate for demos.** The demo configuration (`deploy/terraform/addons/demo.tfvars.example`)

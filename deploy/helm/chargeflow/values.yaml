@@ -67,6 +67,17 @@ db:
   user: chargeflow
   password: chargeflow   # DEMO ONLY: used only when existingSecret is ""
 
+# Ingress NetworkPolicies (ADR 0020, templates/networkpolicy.yaml): default-deny ingress for every
+# ChargeFlow pod, then only the ingress controller -> the four Ingress backends, station-simulator ->
+# ocpp-gateway and Prometheus -> every service (when metrics.serviceMonitor.enabled), each on the
+# service's http port. Egress stays open. Off here: kind's default CNI (kindnet) does not enforce
+# NetworkPolicy, so turning it on changes nothing there; on a kind cluster with an enforcing CNI it
+# would also block the NodePorts (host 8080/8084). On in values-azure.yaml (AKS, Cilium).
+networkPolicy:
+  enabled: false
+  ingressControllerNamespace: app-routing-system   # AKS web application routing (managed NGINX)
+  prometheusNamespace: observability               # kube-prometheus-stack (scripts/kind-up.ps1)
+
 simulator:
   # false = no station-simulator Deployment (connect real or external stations). On Azure (values-azure.yaml),
   # the Key Vault object simulator-seed and DEMO_STATIONS_SEED on session-service are rendered only when

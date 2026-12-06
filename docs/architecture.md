@@ -465,6 +465,9 @@ flowchart TB
   `simulator-seed` (ADR 0019). The CSI driver syncs all of them (six, seven with the seed) into `chargeflow-backends` using the workload identity
   federated to `chargeflow/chargeflow`. No secret is in git, values files or Terraform outputs (the
   Terraform state does contain the generated values and lives in an Entra-only storage account).
+- **Pod network:** NetworkPolicies (ADR 0020) deny all ingress to the ChargeFlow pods except NGINX to
+  the four Ingress backends and station-simulator to ocpp-gateway; kubelet probes come from the node.
+  Egress is not restricted.
 - **Delivery:** a push to `main` builds and scans each image, pushes it to GHCR and (with OIDC, no
   stored secret) to ACR, and the `promote` job commits the SHA to `deploy/azure/image-tag.yaml`; Argo CD
   syncs it. CI holds no cluster credentials; rollback is a `git revert`.
@@ -505,19 +508,20 @@ them, over a rolling 28 days.
 
 ## Known limits
 
-- **Azure is proven only as far as the first real apply went** ([azure.md](azure.md), Results of the
-  first real apply): the stack deployed, Event Hubs carried the full pipeline (transactional producers,
+- **Azure is proven only as far as four short-lived applies went** (2026-12-02 to 2026-12-05,
+  [azure.md](azure.md), the four Results sections): the stack deployed, Event Hubs carried the full pipeline (transactional producers,
   consumer groups), the private DNS zones resolved, Flyway needed no extra GRANT, and the smoke test
   passed with a staging certificate. A second apply ran the browser dashboard through the ingress with
   the demo token, a production Let's Encrypt certificate, the demo traffic script and smoke checks 18 and
-  19 (all worked). Still unverified: Event Hubs with `pause()`/resume and over a long run, the Postgres
+  19 (all worked). A third ran the in-cluster simulator beside the smoke test, and a fourth was driven
+  end to end by `scripts/azure-deploy.ps1`, including a clean teardown. Still unverified: Event Hubs with `pause()`/resume and over a long run, the Postgres
   connection budget, the staging-certificate fallback, and Let's Encrypt rate limits across many repeated
   deployments.
 - Authentication is static tokens and per-station secrets (ADR 0010): no per-user identity or audit
   trail, rotation needs a new hash and a restart, no OCPP security profiles 2/3. Grafana on kind is
   anonymous read-only on 127.0.0.1. On Azure the dashboard page is public and asks for a token, which
   it keeps in page JavaScript (`sessionStorage`), so cross-site scripting would expose it; the mitigations
-  are `textContent`-only rendering and a `default-src 'self'` CSP ([ADR 0018](adr/0018-azure-dashboard-access.md)).
+  are `textContent`-only rendering and a `default-src 'self'; frame-ancestors 'none'` CSP ([ADR 0018](adr/0018-azure-dashboard-access.md)).
 - **Spend limits are soft** (ADR 0011): checked after billing priced a finished session, a running session
   is never stopped, a fleet can overshoot by one session per card charging at the time, and the Redis card
   set can lag a commit until the next hourly reconcile.
