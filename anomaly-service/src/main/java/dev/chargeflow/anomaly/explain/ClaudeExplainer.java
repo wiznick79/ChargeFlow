@@ -1,8 +1,8 @@
 package dev.chargeflow.anomaly.explain;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import dev.chargeflow.anomaly.domain.Finding;
 import dev.chargeflow.anomaly.domain.SessionFact;
 import dev.chargeflow.common.json.ChargeFlowJson;
@@ -86,9 +86,9 @@ public class ClaudeExplainer implements AnomalyExplainer {
         JsonNode content = root.path("content");
         if (content.isArray()) {
             for (JsonNode block : content) {
-                if ("text".equals(block.path("type").asText()) && block.path("text").isTextual()
-                        && !block.path("text").asText().isBlank()) {
-                    return Optional.of(block.path("text").asText().strip());
+                if ("text".equals(block.path("type").asString()) && block.path("text").isString()
+                        && !block.path("text").asString().isBlank()) {
+                    return Optional.of(block.path("text").asString().strip());
                 }
             }
         }

@@ -1,6 +1,6 @@
 package dev.chargeflow.simulator;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.json.ChargeFlowJson;
 import org.junit.jupiter.api.Test;
 
@@ -102,7 +102,7 @@ class SimulatedStationTest {
                 "MeterValues", "MeterValues", "MeterValues", "StopTransaction", "Heartbeat");
         assertThat(link.of("MeterValues")).hasSize(3);
         assertThat(link.of("StopTransaction")).hasSize(1);
-        assertThat(link.of("StartTransaction").get(0).payload().get("idTag").asText()).isEqualTo("CARD-001");
+        assertThat(link.of("StartTransaction").get(0).payload().get("idTag").asString()).isEqualTo("CARD-001");
         assertThat(link.connects).isEqualTo(1);
     }
 
@@ -134,7 +134,7 @@ class SimulatedStationTest {
 
         // 5 s real interval × 60 acceleration = 300 simulated seconds per tick
         List<Instant> times = link.of("MeterValues").stream()
-                .map(s -> Instant.parse(s.payload().at("/meterValue/0/timestamp").asText())).toList();
+                .map(s -> Instant.parse(s.payload().at("/meterValue/0/timestamp").asString())).toList();
         assertThat(times.get(0)).isEqualTo(CLOCK.instant().plusSeconds(300));
         assertThat(times.get(1)).isEqualTo(CLOCK.instant().plusSeconds(600));
     }
@@ -144,8 +144,8 @@ class SimulatedStationTest {
         FakeLink link = run(props(2, NO_FAILURES), "Accepted", 1);
 
         Instant lastReading = Instant.parse(link.of("MeterValues").get(1).payload()
-                .at("/meterValue/0/timestamp").asText());
-        Instant stop = Instant.parse(link.of("StopTransaction").get(0).payload().get("timestamp").asText());
+                .at("/meterValue/0/timestamp").asString());
+        Instant stop = Instant.parse(link.of("StopTransaction").get(0).payload().get("timestamp").asString());
 
         assertThat(stop).isBetween(lastReading, lastReading.plusSeconds(10 * 60));
     }
@@ -198,8 +198,8 @@ class SimulatedStationTest {
 
         assertThat(link.of("MeterValues")).isEmpty();
         assertThat(link.of("StatusNotification"))
-                .anySatisfy(s -> assertThat(s.payload().get("status").asText()).isEqualTo("Faulted"));
-        assertThat(link.of("StopTransaction").get(0).payload().get("reason").asText()).isEqualTo("EmergencyStop");
+                .anySatisfy(s -> assertThat(s.payload().get("status").asString()).isEqualTo("Faulted"));
+        assertThat(link.of("StopTransaction").get(0).payload().get("reason").asString()).isEqualTo("EmergencyStop");
     }
 
     @Test
@@ -235,7 +235,7 @@ class SimulatedStationTest {
     }
 
     private static List<String> cardsUsed(FakeLink link) {
-        return link.of("StartTransaction").stream().map(s -> s.payload().get("idTag").asText()).toList();
+        return link.of("StartTransaction").stream().map(s -> s.payload().get("idTag").asString()).toList();
     }
 
     @Test

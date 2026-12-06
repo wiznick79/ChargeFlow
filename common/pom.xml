@@ -15,13 +15,10 @@
     <description>Shared event records, topic names and JSON configuration (plain library, no Spring)</description>
 
     <dependencies>
+        <!-- Jackson 3 (tools.jackson); java.time support is built in. Annotations stay com.fasterxml.jackson.annotation. -->
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.datatype</groupId>
-            <artifactId>jackson-datatype-jsr310</artifactId>
         </dependency>
 
         <dependency>

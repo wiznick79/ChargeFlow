@@ -1,6 +1,6 @@
 package dev.chargeflow.e2e;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.RedisKeys;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.MeterValuesReceived;
@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
@@ -62,7 +62,7 @@ class PipelineE2EIT {
     private static final BigDecimal IDLE_FEE_PER_MIN = new BigDecimal("0.1000");
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine")
             .withDatabaseName("chargeflow").withUsername("chargeflow").withPassword("chargeflow");
     @Container
     static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.9.1"));
@@ -241,7 +241,7 @@ class PipelineE2EIT {
             assertThat(event).as("announcement for " + row.sessionId()).isNotNull();
             assertThat(event.get("amount").decimalValue()).isEqualByComparingTo(row.amount());
             assertThat(event.get("energyWh").asLong()).isEqualTo(row.cdrWh());
-            assertThat(event.get("currency").asText()).isEqualTo("EUR");
+            assertThat(event.get("currency").asString()).isEqualTo("EUR");
         }
 
         // 5. Nothing was dead-lettered.
@@ -258,7 +258,7 @@ class PipelineE2EIT {
             assertThat(stats.at("/sessions/active").asInt()).isZero();
             assertThat(stats.get("cdrCount").asInt()).isEqualTo(EXPECTED_SESSIONS);
             assertThat(stats.get("totalEnergyWh").asLong()).isEqualTo(energyTotal);
-            assertThat(stats.at("/revenue/0/currency").asText()).isEqualTo("EUR");
+            assertThat(stats.at("/revenue/0/currency").asString()).isEqualTo("EUR");
             assertThat(stats.at("/revenue/0/amount").decimalValue()).isEqualByComparingTo(revenue);
             assertThat(stats.get("stationsKnown").asInt()).isEqualTo(STATIONS);
             assertThat(stats.get("stationsOnline").asInt()).isEqualTo(STATIONS);
@@ -271,9 +271,9 @@ class PipelineE2EIT {
         assertThat(stations).hasSize(STATIONS);
         stations.forEach(station -> {
             assertThat(station.get("online").asBoolean()).isTrue();
-            assertThat(station.get("status").asText()).isEqualTo("AVAILABLE");
+            assertThat(station.get("status").asString()).isEqualTo("AVAILABLE");
             assertThat(station.get("activeSessionId").isMissingNode() || station.get("activeSessionId").isNull())
-                    .as("no running session left on " + station.get("id").asText()).isTrue();
+                    .as("no running session left on " + station.get("id").asString()).isTrue();
         });
     }
 

@@ -1,6 +1,6 @@
 package dev.chargeflow.gateway.ocpp;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.event.MeterValuesReceived;
 import dev.chargeflow.common.event.StationBooted;
 import dev.chargeflow.common.event.StationEvent;

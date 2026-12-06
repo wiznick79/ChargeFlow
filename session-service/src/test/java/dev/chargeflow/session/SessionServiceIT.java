@@ -1,6 +1,6 @@
 package dev.chargeflow.session;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.RedisKeys;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.ConnectorStatus;
@@ -23,8 +23,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -33,7 +34,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
@@ -52,12 +53,13 @@ import static org.awaitility.Awaitility.await;
 /** Kafka → session-service → Postgres/Redis (+ session.completed, DLT) against real containers. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@AutoConfigureObservability
+@AutoConfigureMetrics
+@AutoConfigureTracing
 @Testcontainers
 class SessionServiceIT {
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
     @Container
     static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.9.1"));
     @Container
@@ -219,13 +221,13 @@ class SessionServiceIT {
 
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(completedFor(st)).hasSize(1));
         JsonNode completed = completedFor(st).get(0);
-        assertThat(completed.get("sessionId").asText()).isEqualTo(row.get("id").toString());
+        assertThat(completed.get("sessionId").asString()).isEqualTo(row.get("id").toString());
         assertThat(completed.get("energyWh").asLong()).isEqualTo(1500);
-        assertThat(completed.get("idTag").asText()).isEqualTo("CARD-001");
+        assertThat(completed.get("idTag").asString()).isEqualTo("CARD-001");
         assertThat(completed.get("connectorId").asInt()).isEqualTo(1);
-        assertThat(completed.get("stoppedAt").asText()).isEqualTo("2026-03-01T10:30:00Z");
+        assertThat(completed.get("stoppedAt").asString()).isEqualTo("2026-03-01T10:30:00Z");
         // the stop reading (2500) is above the last meter reading (2200): energy flowed until the stop
-        assertThat(completed.get("chargingEndedAt").asText()).isEqualTo("2026-03-01T10:30:00Z");
+        assertThat(completed.get("chargingEndedAt").asString()).isEqualTo("2026-03-01T10:30:00Z");
 
         assertThat(live(st)).doesNotContainKeys("connector.1.session", "activeSessionId")
                 .containsEntry("latestPowerW", "0");
@@ -247,8 +249,8 @@ class SessionServiceIT {
 
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(completedFor(st)).hasSize(1));
         JsonNode completed = completedFor(st).get(0);
-        assertThat(completed.get("chargingEndedAt").asText()).isEqualTo("2026-03-01T10:10:00Z");
-        assertThat(completed.get("stoppedAt").asText()).isEqualTo("2026-03-01T10:30:00Z");
+        assertThat(completed.get("chargingEndedAt").asString()).isEqualTo("2026-03-01T10:10:00Z");
+        assertThat(completed.get("stoppedAt").asString()).isEqualTo("2026-03-01T10:30:00Z");
         assertThat(completed.get("energyWh").asLong()).isEqualTo(1000);
     }
 

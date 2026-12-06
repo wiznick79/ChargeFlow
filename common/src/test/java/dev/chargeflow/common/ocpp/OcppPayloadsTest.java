@@ -1,6 +1,6 @@
 package dev.chargeflow.common.ocpp;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.event.ConnectorStatus;
 import dev.chargeflow.common.json.ChargeFlowJson;
 import dev.chargeflow.common.ocpp.message.AuthorizeRequest;

@@ -1,6 +1,6 @@
 package dev.chargeflow.common.ocpp;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 /**
  * The three OCPP-J frame types. On the wire each is a JSON array:

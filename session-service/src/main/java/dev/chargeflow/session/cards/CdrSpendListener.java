@@ -1,6 +1,6 @@
 package dev.chargeflow.session.cards;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import tools.jackson.core.JacksonException;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.ChargeDetailRecord;
 import dev.chargeflow.common.json.ChargeFlowJson;
@@ -38,7 +38,7 @@ public class CdrSpendListener {
                 throw new PoisonEventException("CDR " + cdr.id() + " has a negative amount");
             }
             return cdr;
-        } catch (JsonProcessingException | IllegalArgumentException e) {
+        } catch (JacksonException | IllegalArgumentException e) {
             throw new PoisonEventException("Cannot parse record at " + record.topic() + "-" + record.partition()
                     + "@" + record.offset() + ": " + e.getMessage(), e);
         }

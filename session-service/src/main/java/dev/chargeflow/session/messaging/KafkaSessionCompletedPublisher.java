@@ -1,6 +1,6 @@
 package dev.chargeflow.session.messaging;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import tools.jackson.core.JacksonException;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.SessionCompleted;
 import dev.chargeflow.common.json.ChargeFlowJson;
@@ -28,7 +28,7 @@ public class KafkaSessionCompletedPublisher implements SessionCompletedPublisher
             String json = ChargeFlowJson.mapper().writeValueAsString(event);
             kafka.send(Topics.SESSION_COMPLETED, event.sessionId().toString(), json)
                     .get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Cannot serialize SessionCompleted", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

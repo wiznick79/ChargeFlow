@@ -1,6 +1,6 @@
 package dev.chargeflow.simulator;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.event.ConnectorStatus;
 import dev.chargeflow.common.ocpp.message.AuthorizeRequest;
 import dev.chargeflow.common.ocpp.message.BootNotificationRequest;
@@ -138,7 +138,7 @@ public final class SimulatedStation implements Runnable {
     private void boot() {
         JsonNode response = link.call("BootNotification",
                 new BootNotificationRequest("ChargeFlow Sim", "SIM-AC22", "1.0.0"), false);
-        log.info("{} booted: {}", stationId, response.path("status").asText());
+        log.info("{} booted: {}", stationId, response.path("status").asString());
         sendStatus(0, ConnectorStatus.AVAILABLE, "NoError", now());
         for (int connector = 1; connector <= props.connectorsPerStation(); connector++) {
             sendStatus(connector, ConnectorStatus.AVAILABLE, "NoError", now());
@@ -159,7 +159,7 @@ public final class SimulatedStation implements Runnable {
 
         sendStatus(connector, ConnectorStatus.PREPARING, "NoError", simNow);
         JsonNode auth = send("Authorize", new AuthorizeRequest(idTag));
-        if (!"Accepted".equals(auth.at("/idTagInfo/status").asText())) {
+        if (!"Accepted".equals(auth.at("/idTagInfo/status").asString())) {
             log.info("{} card {} rejected on connector {}", stationId, idTag, connector);
             sendStatus(connector, ConnectorStatus.AVAILABLE, "NoError", simNow);
             return;
@@ -168,7 +168,7 @@ public final class SimulatedStation implements Runnable {
         long meter = meterWh[connector - 1];
         final long meterAtStart = meter;
         JsonNode start = send("StartTransaction", new StartTransactionRequest(connector, idTag, meter, simNow));
-        if (!"Accepted".equals(start.at("/idTagInfo/status").asText())) {
+        if (!"Accepted".equals(start.at("/idTagInfo/status").asString())) {
             sendStatus(connector, ConnectorStatus.AVAILABLE, "NoError", simNow);
             return;
         }

@@ -1,12 +1,13 @@
 package dev.chargeflow.billing;
 
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.billing.messaging.KafkaOutboxPublisher;
 import dev.chargeflow.billing.messaging.OutboxPublisher;
 import dev.chargeflow.billing.persistence.CdrRepository;
@@ -36,7 +37,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
@@ -62,7 +63,8 @@ import static org.awaitility.Awaitility.await;
 @Testcontainers
 @SpringBootTest
 @AutoConfigureMockMvc
-@AutoConfigureObservability
+@AutoConfigureMetrics
+@AutoConfigureTracing
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import(BillingServiceIT.FlakyPublisherConfig.class)
 class BillingServiceIT {
@@ -104,7 +106,7 @@ class BillingServiceIT {
     }
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
     @Container
     static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.9.1"));
 
@@ -226,10 +228,10 @@ class BillingServiceIT {
 
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(announced(id)).hasSize(1));
         JsonNode event = ChargeFlowJson.mapper().readTree(announced(id).get(0).value());
-        assertThat(event.get("id").asText()).isEqualTo(row.get("id").toString());
-        assertThat(event.get("sessionId").asText()).isEqualTo(id.toString());
+        assertThat(event.get("id").asString()).isEqualTo(row.get("id").toString());
+        assertThat(event.get("sessionId").asString()).isEqualTo(id.toString());
         assertThat(event.get("amount").decimalValue()).isEqualByComparingTo("8.44");
-        assertThat(event.get("currency").asText()).isEqualTo("EUR");
+        assertThat(event.get("currency").asString()).isEqualTo("EUR");
         assertThat(event.get("tariffVersion").asInt()).isEqualTo(1);
         assertThat(event.get("energyWh").asLong()).isEqualTo(12_345);
         assertThat(count("SELECT count(*) FROM outbox WHERE msg_key = :p AND published_at IS NOT NULL", id.toString()))

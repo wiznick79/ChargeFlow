@@ -1,6 +1,6 @@
 package dev.chargeflow.session.messaging;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import tools.jackson.core.JacksonException;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.StationEvent;
 import dev.chargeflow.common.json.ChargeFlowJson;
@@ -42,7 +42,7 @@ public class StationEventListener {
                 throw new PoisonEventException("Event is missing mandatory fields");
             }
             return event;
-        } catch (JsonProcessingException | IllegalArgumentException e) {
+        } catch (JacksonException | IllegalArgumentException e) {
             throw new PoisonEventException("Cannot parse record at " + record.topic() + "-" + record.partition()
                     + "@" + record.offset() + ": " + e.getMessage(), e);
         }

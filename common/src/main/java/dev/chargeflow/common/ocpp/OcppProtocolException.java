@@ -38,6 +38,6 @@ public class OcppProtocolException extends RuntimeException {
 
     public OcppFrame.CallError toFrame() {
         return new OcppFrame.CallError(uniqueIdOrUnknown(), code, getMessage(),
-                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode());
+                tools.jackson.databind.node.JsonNodeFactory.instance.objectNode());
     }
 }

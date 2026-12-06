@@ -1,8 +1,9 @@
 package dev.chargeflow.api;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
@@ -29,7 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.flyway.enabled=false",
         "chargeflow.auth.enabled=true",
         "chargeflow.auth.open-paths=/actuator/**,/,/index.html,/app.js,/style.css"})
-@AutoConfigureObservability
+@AutoConfigureMetrics
+@AutoConfigureTracing
 @AutoConfigureMockMvc // only because the base class injects MockMvc; these tests use a socket
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ApiAuthRawPathIT extends AbstractApiAuthIT {

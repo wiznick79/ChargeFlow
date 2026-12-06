@@ -1,6 +1,6 @@
 package dev.chargeflow.ocpi.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.chargeflow.ocpi.mapping.CdrMapper;
 import dev.chargeflow.ocpi.mapping.LocationMapper;
 import dev.chargeflow.ocpi.model.OcpiResponse;

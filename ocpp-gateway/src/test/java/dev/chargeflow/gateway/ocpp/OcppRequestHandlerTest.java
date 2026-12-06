@@ -1,6 +1,6 @@
 package dev.chargeflow.gateway.ocpp;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.event.ConnectorStatus;
 import dev.chargeflow.common.event.MeterValuesReceived;
 import dev.chargeflow.common.event.StationBooted;
@@ -47,9 +47,9 @@ class OcppRequestHandlerTest {
                 "{\"chargePointVendor\":\"Acme\",\"chargePointModel\":\"AC22\",\"firmwareVersion\":\"1.2\"}"));
 
         JsonNode response = outcome.responsePayload();
-        assertThat(response.get("status").asText()).isEqualTo("Accepted");
+        assertThat(response.get("status").asString()).isEqualTo("Accepted");
         assertThat(response.get("interval").asInt()).isEqualTo(60);
-        assertThat(response.get("currentTime").asText()).isEqualTo("2026-03-01T12:00:00Z");
+        assertThat(response.get("currentTime").asString()).isEqualTo("2026-03-01T12:00:00Z");
         assertThat(outcome.event()).get().isInstanceOfSatisfying(StationBooted.class, e -> {
             assertThat(e.stationId()).isEqualTo(STATION);
             assertThat(e.vendor()).isEqualTo("Acme");
@@ -62,7 +62,7 @@ class OcppRequestHandlerTest {
     void heartbeatRepliesWithCurrentTime() {
         var outcome = handler.handle(STATION, call("u2", "Heartbeat", "{}"));
 
-        assertThat(outcome.responsePayload().get("currentTime").asText()).isEqualTo("2026-03-01T12:00:00Z");
+        assertThat(outcome.responsePayload().get("currentTime").asString()).isEqualTo("2026-03-01T12:00:00Z");
         assertThat(outcome.event()).get().isInstanceOf(StationHeartbeat.class);
     }
 
@@ -84,8 +84,8 @@ class OcppRequestHandlerTest {
         var known = handler.handle(STATION, call("u4", "Authorize", "{\"idTag\":\"CARD-1\"}"));
         var unknown = handler.handle(STATION, call("u5", "Authorize", "{\"idTag\":\"NOPE\"}"));
 
-        assertThat(known.responsePayload().at("/idTagInfo/status").asText()).isEqualTo("Accepted");
-        assertThat(unknown.responsePayload().at("/idTagInfo/status").asText()).isEqualTo("Invalid");
+        assertThat(known.responsePayload().at("/idTagInfo/status").asString()).isEqualTo("Accepted");
+        assertThat(unknown.responsePayload().at("/idTagInfo/status").asString()).isEqualTo("Invalid");
         assertThat(known.event()).isEmpty();
         assertThat(unknown.event()).isEmpty();
     }
@@ -96,7 +96,7 @@ class OcppRequestHandlerTest {
                 {"connectorId":2,"idTag":"CARD-1","meterStart":1000,"timestamp":"2026-03-01T11:58:00Z"}"""));
 
         assertThat(outcome.responsePayload().get("transactionId").asLong()).isEqualTo(101);
-        assertThat(outcome.responsePayload().at("/idTagInfo/status").asText()).isEqualTo("Accepted");
+        assertThat(outcome.responsePayload().at("/idTagInfo/status").asString()).isEqualTo("Accepted");
         assertThat(outcome.event()).get().isInstanceOfSatisfying(TransactionStarted.class, e -> {
             assertThat(e.transactionId()).isEqualTo(101);
             assertThat(e.connectorId()).isEqualTo(2);
@@ -126,7 +126,7 @@ class OcppRequestHandlerTest {
         var outcome = handler.handle(STATION, call("u7", "StartTransaction", """
                 {"connectorId":1,"idTag":"NOPE","meterStart":0,"timestamp":"2026-03-01T11:58:00Z"}"""));
 
-        assertThat(outcome.responsePayload().at("/idTagInfo/status").asText()).isEqualTo("Invalid");
+        assertThat(outcome.responsePayload().at("/idTagInfo/status").asString()).isEqualTo("Invalid");
         assertThat(outcome.event()).isEmpty();
     }
 

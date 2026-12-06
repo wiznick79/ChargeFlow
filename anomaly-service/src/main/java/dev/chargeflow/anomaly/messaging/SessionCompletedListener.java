@@ -1,6 +1,6 @@
 package dev.chargeflow.anomaly.messaging;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import tools.jackson.core.JacksonException;
 import dev.chargeflow.anomaly.domain.PoisonEventException;
 import dev.chargeflow.anomaly.processing.AnomalyService;
 import dev.chargeflow.common.Topics;
@@ -30,7 +30,7 @@ public class SessionCompletedListener {
                 throw new PoisonEventException("Empty SessionCompleted record");
             }
             return event;
-        } catch (JsonProcessingException | IllegalArgumentException e) {
+        } catch (JacksonException | IllegalArgumentException e) {
             throw new PoisonEventException("Cannot parse record at " + record.topic() + "-" + record.partition()
                     + "@" + record.offset() + ": " + e.getMessage(), e);
         }

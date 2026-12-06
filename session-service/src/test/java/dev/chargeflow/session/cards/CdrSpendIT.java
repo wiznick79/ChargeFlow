@@ -1,6 +1,6 @@
 package dev.chargeflow.session.cards;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.RedisKeys;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.ChargeDetailRecord;
@@ -19,8 +19,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
@@ -29,7 +30,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
@@ -60,12 +61,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** billing.cdr-created → monthly card spend → card status and the Redis card set, on real containers. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@AutoConfigureObservability
+@AutoConfigureMetrics
+@AutoConfigureTracing
 @Testcontainers
 class CdrSpendIT {
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
     @Container
     static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.9.1"));
     @Container
@@ -125,7 +127,7 @@ class CdrSpendIT {
                         .content("{\"name\":\"" + name + "\",\"monthlyLimit\":" + limit + ",\"currency\":\"EUR\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        return UUID.fromString(ChargeFlowJson.mapper().readTree(body).get("id").asText());
+        return UUID.fromString(ChargeFlowJson.mapper().readTree(body).get("id").asString());
     }
 
     private static void send(String topic, String key, Object value) throws Exception {
@@ -348,15 +350,15 @@ class CdrSpendIT {
                 .andReturn().getResponse().getContentAsString();
         JsonNode card = null;
         for (JsonNode node : ChargeFlowJson.mapper().readTree(body)) {
-            if ("LIST-1".equals(node.get("idTag").asText())) {
+            if ("LIST-1".equals(node.get("idTag").asString())) {
                 card = node;
             }
         }
         assertThat(card).isNotNull();
-        assertThat(card.get("status").asText()).isEqualTo("ACCEPTED");
-        assertThat(card.get("ownerName").asText()).isEqualTo("Ann");
+        assertThat(card.get("status").asString()).isEqualTo("ACCEPTED");
+        assertThat(card.get("ownerName").asString()).isEqualTo("Ann");
         assertThat(card.get("monthlyLimit").decimalValue()).isEqualByComparingTo("12.50");
-        assertThat(card.get("currency").asText()).isEqualTo("EUR");
+        assertThat(card.get("currency").asString()).isEqualTo("EUR");
     }
 
     @Test

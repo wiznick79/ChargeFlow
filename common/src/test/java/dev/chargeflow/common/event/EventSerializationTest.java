@@ -1,6 +1,6 @@
 package dev.chargeflow.common.event;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.json.ChargeFlowJson;
 import org.junit.jupiter.api.Test;
@@ -42,8 +42,8 @@ class EventSerializationTest {
     void jsonCarriesTypeDiscriminatorAndIsoTimestamps() throws Exception {
         String json = ChargeFlowJson.mapper().writeValueAsString(allEvents().get(0));
         JsonNode node = ChargeFlowJson.mapper().readTree(json);
-        assertThat(node.get("type").asText()).isEqualTo("StationBooted");
-        assertThat(node.get("occurredAt").asText()).isEqualTo("2026-01-15T10:15:30Z");
+        assertThat(node.get("type").asString()).isEqualTo("StationBooted");
+        assertThat(node.get("occurredAt").asString()).isEqualTo("2026-01-15T10:15:30Z");
         assertThat(node.get("version").asInt()).isEqualTo(1);
     }
 

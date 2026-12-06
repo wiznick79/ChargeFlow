@@ -1,7 +1,7 @@
 package dev.chargeflow.gateway.kafka;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.StationEvent;
 import dev.chargeflow.common.json.ChargeFlowJson;
@@ -36,7 +36,7 @@ public class KafkaEventPublisher implements EventPublisher {
         String json;
         try {
             json = MAPPER.writeValueAsString(event);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new EventPublishException("Cannot serialize " + event.getClass().getSimpleName(), e);
         }
         var record = new ProducerRecord<>(Topics.STATION_EVENTS, event.stationId(), json);

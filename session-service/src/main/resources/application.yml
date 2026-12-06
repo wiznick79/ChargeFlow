@@ -95,11 +95,14 @@ management:
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING:0.1}
-  otlp:
-    tracing:
-      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
-      export:
+    export:
+      otlp:
         enabled: ${TRACING_ENABLED:false}   # no collector needed for local runs and tests
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
   endpoints:
     web:
       exposure:

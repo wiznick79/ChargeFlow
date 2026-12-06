@@ -1,6 +1,6 @@
 package dev.chargeflow.simulator;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 /** The station's connection to the gateway; abstracted so the scenario logic can be tested. */
 public interface StationLink extends AutoCloseable {
