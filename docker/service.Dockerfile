@@ -3,7 +3,7 @@
 #   docker build -f docker/service.Dockerfile --build-arg MODULE=session-service -t chargeflow/session-service:dev .
 ARG MODULE
 
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.10.0-eclipse-temurin-27 AS build
 ARG MODULE
 WORKDIR /src
 COPY pom.xml .
