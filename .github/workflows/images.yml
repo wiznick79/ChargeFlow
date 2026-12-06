@@ -209,6 +209,8 @@ jobs:
           helm template chargeflow-infra deploy/helm/chargeflow-infra | kubeconform
           helm template chargeflow deploy/helm/chargeflow | kubeconform
           helm template chargeflow deploy/helm/chargeflow "${observability[@]}" | kubeconform
+          # NetworkPolicies with the Prometheus rule (ADR 0020); the Azure render below covers the rest.
+          helm template chargeflow deploy/helm/chargeflow "${observability[@]}" --set networkPolicy.enabled=true | kubeconform
 
       # The Azure values (ADR 0015) with the image tag file Argo CD adds and placeholders for the
       # per-environment values (Terraform outputs). SecretProviderClass is validated against the
