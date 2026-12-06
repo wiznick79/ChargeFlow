@@ -26,7 +26,7 @@ RUN mkdir /extracted \
  && cp ${MODULE}/target/${MODULE}-*.jar /tmp/app.jar \
  && java -Djarmode=tools -jar /tmp/app.jar extract --layers --destination /extracted
 
-FROM eclipse-temurin:21-jre-alpine AS run
+FROM eclipse-temurin:25-jre-alpine AS run
 ARG PORT=8080
 # The base image is rebuilt less often than Alpine publishes security fixes, and the CI Trivy gate fails
 # on any fixable HIGH finding, so pull the current package versions into the runtime image.
