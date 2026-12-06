@@ -54,8 +54,8 @@ The diagram with every component is in [architecture.md](architecture.md#deploym
 
 The steps below are the reference. `scripts/azure-deploy.ps1` runs steps 2 to 10's deployment parts for you
 (foundation, GitHub variables, AKS credentials, the Key Vault secrets, the ingress check, the addons, the image
-workflow, the waits) and the whole [Teardown](#teardown), one phase per switch. **Written and checked with
-`-SelfTest` and `-DryRun` only; it has not run against Azure yet (see below).**
+workflow, the waits) and the whole [Teardown](#teardown), one phase per switch. It has run against Azure once,
+deploy and teardown (see "Verified by a real run" below).
 
 ```powershell
 pwsh scripts/azure-bootstrap.ps1                      # once per subscription (step 1), as before
@@ -75,8 +75,20 @@ ACME email from `TF_VAR_acme_email`, and applies the addons with `acme_server=pr
 of step 0 plus `gh` logged in; `deploy/terraform/terraform.tfvars` (git-ignored, from `demo.tfvars.example`) is
 still yours to create first.
 
+**AKS API server allow-list.** The foundation phase limits the API server to this machine's public IPv4 (`/32`,
+looked up at `https://api.ipify.org`) by passing `TF_VAR_aks_authorized_ip_ranges` to Terraform. If
+`terraform.tfvars` sets `aks_authorized_ip_ranges` on an uncommented line, the file decides and the wrapper adds
+nothing. `-ApiServerIp 203.0.113.7,198.51.100.0/28` gives the ranges yourself (public IPv4 only, `/8` to `/32`);
+`-AllowAnyApiServerIp` leaves the API server open to the internet as before. kubectl, the addons root and the
+teardown talk to the API server from your machine: after your address changes, run `-Phase Foundation` again
+(the plan shows the range change) before any other phase or `-Destroy`, or they time out. CI never talks to the
+cluster, and the cluster's own traffic is not affected. (Not yet run against Azure.)
+
 The secrets phase is the only human step: type or paste the three tokens from your password manager into the
-hidden prompts. They are hashed in memory and only the SHA-256 hex goes to Key Vault; `simulator-seed` is generated
+hidden prompts. Each must be at least 32 characters with no whitespace and at least 12 different characters; let
+the password manager generate 43+ random letters, digits, `-` and `_`. The services keep only an unsalted
+SHA-256 and do not rate-limit attempts ([ADR 0010](adr/0010-authentication.md)), so the token's randomness is
+the protection. They are hashed in memory and only the SHA-256 hex goes to Key Vault; `simulator-seed` is generated
 in memory and sent by REST. Nothing secret is printed, written to a file, given to a child process in an
 environment variable or shown by `-DryRun`. Names already in the vault are skipped (`-RotateSecrets` replaces the
 four). After `-Phase Info` the script prints the station-credential and smoke commands (step 8 and 10;
@@ -185,7 +197,8 @@ terraform -chdir=deploy/terraform apply tfplan
 ```
 
 Recommended in `terraform.tfvars`: `aks_authorized_ip_ranges = ["<your public IP>/32"]` (otherwise
-the API server is open to the internet, authentication still required). For a throwaway environment
+the API server is open to the internet, authentication still required; `scripts/azure-deploy.ps1` sets your
+current address by default when the file leaves it unset). For a throwaway environment
 also `key_vault_purge_protection_enabled = false` (see [Teardown](#teardown); it cannot be turned off
 later).
 
@@ -959,7 +972,7 @@ Date 2026-12-05, same subscription and region, driven by `scripts/azure-deploy.p
 
 | Field | Value |
 |---|---|
-| Bugs found by the first run | The token check demanded 32 characters, which the runbook never required (now: at least 16, no whitespace). The addons plan prints `1 to import, 2 to add, ...`, which the plan-summary parser did not read, so it refused to apply (now counts imports). Both fixed before the second run |
+| Bugs found by the first run | The token check demanded 32 characters, which the runbook never required (then relaxed to at least 16, no whitespace; since raised to at least 32 characters with at least 12 different ones, because ADR 0010's unsalted hash without rate limiting assumes long random tokens). The addons plan prints `1 to import, 2 to add, ...`, which the plan-summary parser did not read, so it refused to apply (now counts imports). Both fixed before the second run |
 | Cosmetic | Terraform's box-drawing characters showed as mojibake until the script set UTF-8 console output |
 | Init, foundation, secrets, addons | Ran as designed; the secrets phase asked only for what was missing and the vault held the seven names; the addons apply imported the existing ingress controller, added two and changed one resource |
 | Wait | All deployments ready and the certificate `True` within about 2 minutes, because an earlier attempt had already rolled everything out (all seven pods Running, 0 restarts) |

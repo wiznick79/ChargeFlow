@@ -188,7 +188,7 @@ services" below (the Redis transaction counter is made safe against a lost or ro
   private endpoints.
 - **AKS Free tier**, two `Standard_D2s_v5` nodes in one system pool, no autoscaler: no uptime SLA and no
   user pool, accepted for the demo's cost. Public API server with an optional allow-list
-  (`aks_authorized_ip_ranges`), local accounts kept (no kubelogin dependency for kubectl and the addons
+  (`aks_authorized_ip_ranges`; the deploy wrapper sets the operator's public IPv4 unless told otherwise), local accounts kept (no kubelogin dependency for kubectl and the addons
   root).
 - **User-assigned control-plane identity** (changed in Task 9, before any apply): the cluster runs as
   `<prefix>-aks-control-plane`, which gets `Network Contributor` on the bring-your-own AKS subnet before

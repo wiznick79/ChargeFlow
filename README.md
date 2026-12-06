@@ -547,7 +547,8 @@ recorded there). Not yet run on Azure: the staging certificate fallback and Let'
 many repeated deployments.
 
 **One command instead of the eleven steps:** `pwsh scripts/azure-deploy.ps1 -Phase All` deploys (hidden prompts for
-the three tokens, typed confirmation before each apply) and `-Destroy` tears down, including the GitHub variables
+the three tokens, at least 32 random characters each; typed confirmation before each apply; the AKS API server limited
+to your public IPv4 unless `terraform.tfvars` says otherwise) and `-Destroy` tears down, including the GitHub variables
 and the AKS rolling-upgrade hang; `-DryRun` shows every command with secrets masked. It is written and tested with
 `-SelfTest`/`-DryRun`, then ran for real on 2026-12-05 (deploy and a clean teardown; two bugs it found are fixed; the smoke test, the images re-run path and the rolling-upgrade cancel path were not exercised; [docs/azure.md](docs/azure.md#one-command-deploy-scriptsazure-deployps1)).
 
