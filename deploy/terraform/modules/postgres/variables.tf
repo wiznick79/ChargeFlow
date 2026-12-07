@@ -61,3 +61,14 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "service_roles" {
+  description = "Service roles of the chart (services.<name>.dbRole); each gets a password in Key Vault as db-password-<role>."
+  type        = set(string)
+  default     = ["session", "billing", "ocpi", "anomaly", "dashboard"]
+
+  validation {
+    condition     = alltrue([for r in var.service_roles : can(regex("^[a-z]+$", r))])
+    error_message = "service_roles must be lowercase letters only (Postgres role chargeflow_<role>, Key Vault db-password-<role>)."
+  }
+}

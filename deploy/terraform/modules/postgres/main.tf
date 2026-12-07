@@ -1,9 +1,11 @@
 # PostgreSQL 16 Flexible Server with private access only: VNet-integrated in the delegated subnet,
 # resolved through the private DNS zone of module.network, no public endpoint and no firewall rule.
-# One database `chargeflow`; the services' Flyway migrations create their schemas (session, billing,
-# ocpi, anomaly) inside it, as on kind. The generated password goes to Key Vault as `db-password` and is
-# never an output; it is in the Terraform state (plan decision 4: state storage is private to Entra
-# principals).
+# One database `chargeflow` with the schemas session, billing, ocpi and anomaly. The services do not log
+# in as the administrator: each has its own role (ADR 0021), created in-cluster by the chart's db-roles
+# Job, because the server is reachable only from the VNet. Terraform generates the passwords: the
+# administrator's goes to Key Vault as `db-password` (read only by that Job), each role's as
+# `db-password-<role>`. None is an output; all are in the Terraform state (plan decision 4: state
+# storage is private to Entra principals).
 
 resource "random_password" "admin" {
   length           = 32
@@ -27,8 +29,8 @@ resource "azurerm_postgresql_flexible_server" "this" {
   auto_grow_enabled   = true # a full disk makes the server read-only; growing is cheaper than an outage
   tags                = var.tags
 
-  # The chart's db.user default (values.yaml) and DB_USER of every database service: fixed on purpose,
-  # changing it here without the chart would lock every service out.
+  # The chart's db.user (values.yaml): the login of the db-roles Job. Fixed on purpose, changing it
+  # here without the chart would stop the Job from creating and updating the service roles.
   administrator_login    = "chargeflow"
   administrator_password = random_password.admin.result
 
@@ -63,6 +65,27 @@ resource "azurerm_key_vault_secret" "db_password" {
   #checkov:skip=CKV_AZURE_41:No expiration date: an expiry only means something with a rotation process behind it, and there is none to drive it in the demo; rotation is an operator step (README).
   name         = "db-password"
   value        = random_password.admin.result
+  key_vault_id = var.key_vault_id
+  content_type = "text/plain"
+  tags         = var.tags
+}
+
+# One password per service role (chart: services.<name>.dbRole, Key Vault db-password-<role>). The
+# db-roles Job sets them on every sync, so a new value here reaches Postgres at the next sync.
+resource "random_password" "role" {
+  for_each = var.service_roles
+
+  length           = 32
+  special          = true
+  override_special = "-_.~"
+}
+
+resource "azurerm_key_vault_secret" "role_password" {
+  #checkov:skip=CKV_AZURE_41:No expiration date, as db-password: rotation is an operator step (README).
+  for_each = var.service_roles
+
+  name         = "db-password-${each.key}"
+  value        = random_password.role[each.key].result
   key_vault_id = var.key_vault_id
   content_type = "text/plain"
   tags         = var.tags

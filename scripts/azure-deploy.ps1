@@ -165,9 +165,11 @@ function Test-TfvarsSetsApiServerRanges([string] $Text) {
     return [bool] ($Text -cmatch '(?m)^[ \t]*aks_authorized_ip_ranges[ \t]*=')
 }
 
-# The Key Vault names the chart mounts: the first three are written by Terraform, the other four are operator-made.
+# The Key Vault names the chart mounts: the first eight are written by Terraform (the administrator's and the
+# five service roles' Postgres passwords, ADR 0021), the other four are operator-made.
 function Get-KeyVaultSecretNames {
-    return @('db-password', 'redis-key', 'kafka-jaas', 'api-token-sha256', 'ocpi-token-sha256', 'demo-token-sha256', 'simulator-seed')
+    return @('db-password', 'db-password-session', 'db-password-billing', 'db-password-ocpi', 'db-password-anomaly', 'db-password-dashboard',
+        'redis-key', 'kafka-jaas', 'api-token-sha256', 'ocpi-token-sha256', 'demo-token-sha256', 'simulator-seed')
 }
 
 function Hide-Secret([string] $Text, [string[]] $Secrets) {
@@ -338,7 +340,7 @@ function Invoke-SelfTest {
     Assert 'deployments ready: all replicas ready' (Test-DeploymentsReady $ready)
     Assert 'deployments ready: one missing readyReplicas' (-not (Test-DeploymentsReady $notReady))
     Assert 'deployments ready: none yet is not ready' (-not (Test-DeploymentsReady '{"items":[]}'))
-    Assert 'seven secret names, three written by terraform' (((Get-KeyVaultSecretNames).Count -eq 7) -and ((Get-KeyVaultSecretNames).Contains('simulator-seed')))
+    Assert 'twelve secret names, eight written by terraform' (((Get-KeyVaultSecretNames).Count -eq 12) -and ((Get-KeyVaultSecretNames).Contains('simulator-seed')) -and ((Get-KeyVaultSecretNames).Contains('db-password-dashboard')))
 
     # the runner, against a harmless child process
     $r = Invoke-Native -Name pwsh -Arguments @('-NoProfile', '-Command', 'Write-Output ok; [Console]::Error.WriteLine(''bad''); exit 3') -AllowFailure
@@ -665,7 +667,7 @@ function Invoke-SecretsPhase {
     $after = @($afterText -split '\s+' | Where-Object { $_ })
     $missing = @(Get-KeyVaultSecretNames | Where-Object { $after -notcontains $_ })
     if ($missing.Count -gt 0) { throw [DeployError]::new("Key Vault $kv still lacks: $($missing -join ', ')", $ExitCodes.Secrets) }
-    Write-Host "Key Vault $kv holds all seven secrets (names checked, no values read)." -ForegroundColor Green
+    Write-Host "Key Vault $kv holds all twelve secrets (names checked, no values read)." -ForegroundColor Green
 }
 
 # ---- Addons ------------------------------------------------------------------------------------------

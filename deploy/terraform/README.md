@@ -2,7 +2,7 @@
 
 Terraform for ChargeFlow on Azure (plan Phase 3, ADR 0015). This root creates the foundation (Task 8:
 network, AKS, ACR, Key Vault, the two federated identities) and the data services (Task 9, `data.tf`:
-PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and three of the six to seven Key Vault secrets).
+PostgreSQL Flexible Server, Azure Managed Redis, Event Hubs, and eight of the eleven to twelve Key Vault secrets).
 Argo CD lives in a separate root, [`addons/`](#addons-root-argo-cd) (Task 10, ADR 0016), applied after
 this one; Argo CD then syncs cert-manager, the ClusterIssuer and the chart from `deploy/argocd`.
 The end-to-end runbook is [`docs/azure.md`](../../docs/azure.md); `scripts/azure-deploy.ps1` automates it
@@ -22,7 +22,7 @@ Nothing here has been applied by an agent: CI and agents only run the static che
 | `modules/keyvault` | Key Vault `<prefix>-kv-<suffix>`, RBAC authorization, soft delete 7 days, purge protection on; `Key Vault Secrets Officer` for whoever runs Terraform, `Key Vault Secrets User` for the workload identity |
 | `modules/identity` | user-assigned identity `<prefix>-workload` federated to the AKS issuer, subject `system:serviceaccount:chargeflow:chargeflow`; user-assigned identity `<prefix>-github` federated to `https://token.actions.githubusercontent.com`, subject `repo:<github_repository>:ref:refs/heads/main`; audience `api://AzureADTokenExchange` for both |
 | root `data.tf` | `time_sleep.key_vault_rbac` (120 s after the `Key Vault Secrets Officer` assignment; every secret write waits for it, see Order of operations) |
-| `modules/postgres` | PostgreSQL Flexible Server 16 `<prefix>-pg-<suffix>`, `B_Standard_B1ms` (Burstable), 32 GiB with auto-grow, 7 days of backups, no geo-redundant backup, no HA; private access only: VNet-integrated in the `postgres` subnet, A record in the `postgres` private DNS zone, `public_network_access_enabled = false`, no firewall rule; administrator login `chargeflow` (fixed: the chart's `db.user`), password from `random_password` (32 chars); database `chargeflow` (UTF8; the services' Flyway creates the schemas `session`, `billing`, `ocpi`, `anomaly`); `zone` left to Azure and ignored afterwards; Key Vault secret **`db-password`** |
+| `modules/postgres` | PostgreSQL Flexible Server 16 `<prefix>-pg-<suffix>`, `B_Standard_B1ms` (Burstable), 32 GiB with auto-grow, 7 days of backups, no geo-redundant backup, no HA; private access only: VNet-integrated in the `postgres` subnet, A record in the `postgres` private DNS zone, `public_network_access_enabled = false`, no firewall rule; administrator login `chargeflow` (fixed: the chart's `db.user`), password from `random_password` (32 chars); database `chargeflow` (UTF8; schemas `session`, `billing`, `ocpi`, `anomaly`, each owned by its service's role, ADR 0021); `zone` left to Azure and ignored afterwards; Key Vault secrets **`db-password`** and **`db-password-<role>`** (five service roles) |
 | `modules/redis` | Azure Managed Redis `<prefix>-redis-<suffix>` (`azurerm_managed_redis`, native in azurerm 4.81.0), `Balanced_B0`, high availability on, AOF persistence (1 s), `public_network_access = "Disabled"`; default database: TLS only (`Encrypted`, port 10000), access-key auth on, clustering policy **`NoCluster`**, eviction `NoEviction`; private endpoint `<name>-pe` (subresource `redisEnterprise`) in `private-endpoints`, DNS zone group on `privatelink.redis.azure.net`; Key Vault secret **`redis-key`** (primary access key) |
 | `modules/eventhubs` | Event Hubs namespace `<prefix>-eh-<suffix>`, Standard (Kafka endpoint on), 1 throughput unit, auto-inflate off, TLS 1.2 minimum, `public_network_access_enabled = false`, SAS on (Kafka SASL PLAIN); event hubs `ocpp.station-events`, `session.completed`, `billing.cdr-created` (6 partitions each) and their `.dlt` topics (1 partition each), retention 7 days each; namespace rule `listen-send` (listen + send, no manage); no consumer-group resources (Kafka creates its groups implicitly); private endpoint `<name>-pe` (subresource `namespace`) in `private-endpoints`, DNS zone group on `privatelink.servicebus.windows.net`; Key Vault secret **`kafka-jaas`** |
 
@@ -59,13 +59,14 @@ pools have to grow.
 
 ### Key Vault secrets
 
-The chart's `SecretProviderClass` reads six secrets (`deploy/helm/chargeflow/values.yaml`,
+The chart's `SecretProviderClass` reads eleven secrets (`deploy/helm/chargeflow/values.yaml`,
 `secrets.keyVault.objects`), plus `simulator-seed` while the in-cluster simulator is on (`simulator.enabled`,
-which `values-azure.yaml` turns on; ADR 0019). Terraform writes three of them, each from the module that owns the value:
+which `values-azure.yaml` turns on; ADR 0019). Terraform writes eight of them, each from the module that owns the value:
 
 | Secret | Written by | Content |
 |---|---|---|
-| `db-password` | `modules/postgres` | the generated administrator password |
+| `db-password` | `modules/postgres` | the generated administrator password (read only by the chart's `db-roles` Job) |
+| `db-password-session`, `-billing`, `-ocpi`, `-anomaly`, `-dashboard` | `modules/postgres` | one generated password per service role (variable `service_roles`, [ADR 0021](../../docs/adr/0021-postgres-service-roles.md)); the `db-roles` Job sets them in Postgres on every Argo CD sync |
 | `redis-key` | `modules/redis` | Managed Redis primary access key |
 | `kafka-jaas` | `modules/eventhubs` | `org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="<listen-send connection string>";` |
 | `api-token-sha256` | **operator** | SHA-256 hex of the operator API token (roles `admin,read`) |
@@ -223,9 +224,9 @@ wait a minute and re-run `terraform apply`.
 ### First-apply checks (Task 11 runbook)
 
 - **Postgres connections** during the first Argo CD sync and every rollout: from a pod in the cluster,
-  `psql "host=<postgres_fqdn> dbname=chargeflow user=chargeflow sslmode=require" -c "select usename,
+  `psql "host=<postgres_fqdn> dbname=chargeflow user=chargeflow sslmode=verify-full sslrootcert=system" -c "select usename,
   application_name, state, count(*) from pg_stat_activity group by 1,2,3"`; the total must stay well
-  under 35 (expected about 15 steady, up to 30 while all Deployments roll). `FATAL: sorry, too many
+  under 35 (expected about 15 steady, up to 31 while all Deployments roll and the `db-roles` Job runs); `usename` shows the five `chargeflow_<role>` logins (ADR 0021). `FATAL: sorry, too many
   clients already` in a service log means the pools or the SKU must change (see Postgres connections).
 - **Event Hubs private DNS:** from a pod, `nslookup <eventhubs_namespace>.servicebus.windows.net` must
   return a private address from the `private-endpoints` subnet (10.40.5.x by default) through a

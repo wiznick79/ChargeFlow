@@ -1,4 +1,4 @@
-# Non-secret only: the password is written to Key Vault (db-password) inside this module.
+# Non-secret only: the passwords are written to Key Vault (db-password, db-password-<role>) inside this module.
 
 output "id" {
   description = "Server id."
@@ -16,6 +16,6 @@ output "database_name" {
 }
 
 output "administrator_login" {
-  description = "Administrator login (chart db.user)."
+  description = "Administrator login (chart db.user, used only by the db-roles Job)."
   value       = azurerm_postgresql_flexible_server.this.administrator_login
 }

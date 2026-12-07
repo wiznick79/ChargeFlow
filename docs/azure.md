@@ -43,7 +43,8 @@ GitHub Actions (push to main) --OIDC--> ACR  <--AcrPull-- AKS kubelet
 Internet --443/80--> web application routing NGINX (AKS) --> /ocpp /api /ocpi /admin
                                                             + / /index.html /app.js /style.css (Exact)
 AKS pods --private endpoints / VNet--> Postgres Flexible, Managed Redis, Event Hubs (Kafka)
-AKS pods --workload identity + CSI--> Key Vault (6 secrets, 7 with the simulator) -> Secret chargeflow-backends
+AKS pods --workload identity + CSI--> Key Vault (11 secrets, 12 with the simulator) -> Secret chargeflow-backends
+AKS pods --TLS verify-full--> Postgres, each service as its own role (db-roles Job, ADR 0021)
 In-cluster ingress to the pods: NGINX -> the four backends, station-simulator -> ocpp-gateway, nothing else
   (NetworkPolicies, ADR 0020; egress not restricted)
 ```
@@ -685,7 +686,7 @@ history, the console or the pod spec:
 $pg = terraform -chdir=deploy/terraform output -raw postgres_fqdn
 $overrides = @{ spec = @{ containers = @(@{
     name = 'psql'; image = 'postgres:16'; stdin = $true; tty = $true
-    command = @('psql', "host=$pg dbname=chargeflow user=chargeflow sslmode=require")
+    command = @('psql', "host=$pg dbname=chargeflow user=chargeflow sslmode=verify-full sslrootcert=system")
     env = @(@{ name = 'PGPASSWORD'; valueFrom = @{ secretKeyRef = @{ name = 'chargeflow-backends'; key = 'db-password' } } })
 }) } } | ConvertTo-Json -Depth 10 -Compress
 kubectl -n chargeflow run psql --rm -it --restart=Never --image=postgres:16 --overrides=$overrides
@@ -719,8 +720,9 @@ out of Key Vault or the Secret onto your machine.)
   the services hold between 5 and 15 connections (at most 15), and at most 30 while every Deployment
   rolls (old and new pod). `FATAL: sorry, too many clients already` or Hikari
   `Connection is not available` in a log means raising `postgres_sku_name` (B2s) and then the pool.
-- [ ] **Flyway `CREATE SCHEMA`**: the services connect as the server admin `chargeflow` to the database
-  `chargeflow` that Terraform created through ARM. `select pg_get_userbyid(datdba) from pg_database where
+- [ ] **`CREATE SCHEMA`**: since ADR 0021 the `db-roles` Job creates the schemas as the server admin
+  `chargeflow` in the database `chargeflow` that Terraform created through ARM (the services then log in as
+  their own roles). `select pg_get_userbyid(datdba) from pg_database where
   datname='chargeflow';` and `select has_database_privilege('chargeflow','chargeflow','CREATE');` must
   allow it; then `\dn` shows `session`, `billing`, `ocpi`, `anomaly`. A first rollout that fails with
   `permission denied for database chargeflow` needs `GRANT CREATE ON DATABASE chargeflow TO chargeflow;`
@@ -784,11 +786,20 @@ out of Key Vault or the Secret onto your machine.)
 - [ ] **Demo traffic**: `azure-demo-traffic.ps1` starts its containers, the stations show as online on
   the dashboard and sessions and CDRs appear; Ctrl+C removes the containers.
 - [ ] **In-cluster simulator** (ADR 0019): `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'`
-  lists seven keys including `simulator-seed` (do not print the values); the station-simulator pod is Running and
+  lists twelve keys including `simulator-seed` (do not print the values); the station-simulator pod is Running and
   its log shows three stations connected; the dashboard shows `CF-001`..`CF-003` online; the pod's memory
   (`kubectl -n chargeflow top pod`, needs metrics-server) stays below 384Mi and no node reports memory pressure;
   count CDRs after an hour and again the next day (`/api/cdrs`, `totalItems`) and compare with about 1,900 a day;
   watch the Postgres storage (portal, Metrics) for growth.
+- [ ] **Postgres service roles and verified TLS** ([ADR 0021](adr/0021-postgres-service-roles.md), never applied yet):
+  the Argo CD sync ran the hook `db-roles` before the services (`kubectl -n chargeflow get jobs`: `db-roles`
+  Complete; `kubectl -n chargeflow logs job/db-roles` ends with `ALTER DEFAULT PRIVILEGES` and shows no
+  `ERROR`); the five database services are Ready and their logs show no `password authentication failed`,
+  `permission denied` or certificate error (`PKIX`, `SSLHandshakeException`); in the `psql` debug pod
+  (above) `\dn` shows `session`, `billing`, `ocpi` and `anomaly` owned by `chargeflow_<schema>`, and
+  `SELECT tableowner, count(*) FROM pg_tables WHERE schemaname IN ('session','billing','ocpi','anomaly') GROUP BY 1`
+  lists only the four `chargeflow_*` owners; the smoke test (step 10) passes, which writes through every
+  service and reads through the dashboard and OCPI.
 - [ ] **NetworkPolicies** ([ADR 0020](adr/0020-network-policies.md), never applied yet):
   `kubectl -n chargeflow get networkpolicy` lists `chargeflow-default-deny-ingress` and the four
   `<service>-ingress` policies; every Deployment is Ready (probes come from the node, which Cilium allows);

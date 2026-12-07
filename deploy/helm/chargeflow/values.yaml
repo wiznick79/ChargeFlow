@@ -50,7 +50,12 @@ secrets:
     syncedSecretName: chargeflow-backends
     # Key Vault secret names; each becomes the key of the same name in the synced Secret.
     objects:
-      - db-password
+      - db-password            # administrator: read only by the db-roles Job
+      - db-password-session    # the five service roles (db.serviceRoles, ADR 0021)
+      - db-password-billing
+      - db-password-ocpi
+      - db-password-anomaly
+      - db-password-dashboard
       - redis-key
       - kafka-jaas
       - api-token-sha256
@@ -66,6 +71,18 @@ db:
   secretKey: password
   user: chargeflow
   password: chargeflow   # DEMO ONLY: used only when existingSecret is ""
+  # One login role per database service (ADR 0021): chargeflow_<services.*.dbRole>, which owns only its
+  # own schema; the dashboard's role only reads. When enabled, each service gets DB_USER
+  # chargeflow_<dbRole> and DB_PASSWORD from the key db-password-<dbRole> of existingSecret, and the
+  # Job db-roles (an Argo CD Sync hook, before the services) logs in as `user` with the key
+  # `secretKey` to create the roles and set their passwords (files/db-roles.sql). Needs the Key Vault
+  # mount (secrets.keyVault.enabled): the Job reads the passwords from it. Off on kind, where every
+  # service logs in as `user`; on in values-azure.yaml.
+  serviceRoles:
+    enabled: false
+    host: ""   # Postgres host the Job connects to (rendered through tpl)
+    # psql for the Job; pinned by digest (postgres:16-alpine, the server's major version).
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
 
 # Ingress NetworkPolicies (ADR 0020, templates/networkpolicy.yaml): default-deny ingress for every
 # ChargeFlow pod, then only the ingress controller -> the four Ingress backends, station-simulator ->
@@ -138,6 +155,7 @@ services:
       requests: { cpu: 100m, memory: 320Mi }
       limits: { cpu: "1", memory: 640Mi }
     database: true   # gets DB_USER and DB_PASSWORD
+    dbRole: session   # Postgres role chargeflow_<dbRole> when db.serviceRoles.enabled
     env:
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=session
       # 2 listener containers (station events, CDR spend) x 6 threads (application.yml) = 12 connections at most,
@@ -156,6 +174,7 @@ services:
       requests: { cpu: 100m, memory: 320Mi }
       limits: { cpu: "1", memory: 640Mi }
     database: true
+    dbRole: billing   # Postgres role chargeflow_<dbRole> when db.serviceRoles.enabled
     env:
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=billing
       SPRING_FLYWAY_CONNECT_RETRIES: "60"
@@ -171,6 +190,7 @@ services:
       limits: { cpu: "1", memory: 640Mi }
     nodePort: 30084          # host port 8084 through deploy/kind/kind-config.yaml
     database: true
+    dbRole: dashboard   # Postgres role chargeflow_<dbRole> when db.serviceRoles.enabled
     env:
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?readOnlyMode=always
       MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,redis
@@ -186,6 +206,7 @@ services:
       requests: { cpu: 100m, memory: 320Mi }
       limits: { cpu: "1", memory: 640Mi }
     database: true
+    dbRole: ocpi   # Postgres role chargeflow_<dbRole> when db.serviceRoles.enabled
     env:
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=ocpi
       SPRING_FLYWAY_CONNECT_RETRIES: "60"
@@ -202,6 +223,7 @@ services:
       requests: { cpu: 100m, memory: 320Mi }
       limits: { cpu: "1", memory: 640Mi }
     database: true
+    dbRole: anomaly   # Postgres role chargeflow_<dbRole> when db.serviceRoles.enabled
     env:
       DB_URL: jdbc:postgresql://postgres:5432/chargeflow?currentSchema=anomaly
       SPRING_FLYWAY_CONNECT_RETRIES: "60"

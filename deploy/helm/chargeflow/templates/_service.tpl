@@ -35,6 +35,26 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 {{- end }}
 
 {{/*
+Login and Secret key of a database service (dict name/svc/root): its own role chargeflow_<dbRole> and
+key db-password-<dbRole> with db.serviceRoles.enabled (ADR 0021), otherwise db.user and db.secretKey.
+*/}}
+{{- define "chargeflow.dbUser" -}}
+{{- if .root.Values.db.serviceRoles.enabled -}}
+chargeflow_{{ required (printf "services.%s.dbRole is required when db.serviceRoles.enabled" .name) .svc.dbRole }}
+{{- else -}}
+{{ .root.Values.db.user }}
+{{- end -}}
+{{- end }}
+
+{{- define "chargeflow.dbSecretKey" -}}
+{{- if .root.Values.db.serviceRoles.enabled -}}
+db-password-{{ required (printf "services.%s.dbRole is required when db.serviceRoles.enabled" .name) .svc.dbRole }}
+{{- else -}}
+{{ .root.Values.db.secretKey }}
+{{- end -}}
+{{- end }}
+
+{{/*
 Image of a service: <global.imageRegistry>/chargeflow-<name>:<global.imageTag> when both are set,
 otherwise services.<name>.image. Setting only one of the two fails, so a forgotten registry or tag
 file cannot silently fall back to the local kind images.
@@ -65,7 +85,7 @@ from azure.postgresHost and OCPI_BASE_URL from ingress.host); plain strings are 
 {{- $_ := set $env "TRACING_SAMPLING" (toString .root.Values.tracing.sampling) -}}
 {{- end }}
 {{- if .svc.database }}
-{{- $_ := set $env "DB_USER" .root.Values.db.user -}}
+{{- $_ := set $env "DB_USER" (include "chargeflow.dbUser" .) -}}
 {{- end }}
 {{- range $k, $v := $env }}
 {{ $k }}: {{ tpl ($v | toString) $.root | quote }}
@@ -152,7 +172,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ include "chargeflow.dbSecretName" $root }}
-                  key: {{ $root.Values.db.secretKey }}
+                  key: {{ include "chargeflow.dbSecretKey" . }}
             {{- end }}
             {{- range $svc.secretEnv }}
             - name: {{ .name }}
