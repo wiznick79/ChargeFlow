@@ -21,8 +21,15 @@ updates:
       maven-minor-and-patch:
         update-types: [minor, patch]
 
-  # Base images of docker/service.Dockerfile.
+  # Base images of docker/service.Dockerfile. The project targets Java 21 (LTS), and both tags
+  # float (21-jre-alpine, 3.9-eclipse-temurin-21), so every rebuild already gets JDK and Maven
+  # patches. Moving to another Java release is a deliberate change, not a Dependabot bump:
+  # eclipse-temurin majors are ignored, and so is the maven image, whose newer tags change the JDK.
   - package-ecosystem: docker
     directory: /docker
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: eclipse-temurin
+        update-types: [version-update:semver-major]
+      - dependency-name: maven
