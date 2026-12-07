@@ -1,5 +1,6 @@
 # Data services (Task 9), private access only (scripts/terraform-policy-check.ps1 guards the modules):
-#   postgres   Flexible Server 16 in the delegated subnet          -> Key Vault db-password, db-password-<role> x5
+#   postgres   Flexible Server 16 in the delegated subnet          -> main vault db-password-<role> x5;
+#                                                                     db-admin vault db-password and the five copies
 #   redis      Azure Managed Redis behind a private endpoint       -> Key Vault redis-key
 #   eventhubs  Event Hubs Standard (Kafka) behind a private endpoint -> Key Vault kafka-jaas
 # The three token hashes (api-token-sha256, ocpi-token-sha256, demo-token-sha256) are NOT written here:
@@ -34,6 +35,16 @@ resource "time_sleep" "key_vault_rbac" {
   }
 }
 
+# The same wait for the db-admin vault. A resource of its own, not a second trigger above: changing the
+# triggers would replace time_sleep.key_vault_rbac, and the secrets above take their vault id from it.
+resource "time_sleep" "db_admin_key_vault_rbac" {
+  create_duration = "120s"
+
+  triggers = {
+    key_vault_id = module.keyvault_db_admin.id
+  }
+}
+
 module "postgres" {
   source = "./modules/postgres"
 
@@ -46,6 +57,7 @@ module "postgres" {
   storage_mb            = var.postgres_storage_mb
   backup_retention_days = var.postgres_backup_retention_days
   key_vault_id          = time_sleep.key_vault_rbac.triggers["key_vault_id"]
+  admin_key_vault_id    = time_sleep.db_admin_key_vault_rbac.triggers["key_vault_id"]
   tags                  = local.tags
 }
 

@@ -52,7 +52,12 @@ variable "backup_retention_days" {
 }
 
 variable "key_vault_id" {
-  description = "Key Vault the password is written to as `db-password`. Pass it through the root's time_sleep so the write waits for the RBAC role to propagate."
+  description = "Main Key Vault, read by the services: the role passwords are written to it as `db-password-<role>`. Pass it through the root's time_sleep so the write waits for the RBAC role to propagate."
+  type        = string
+}
+
+variable "admin_key_vault_id" {
+  description = "db-admin Key Vault, read only by the db-roles Job (ADR 0022): `db-password` and a copy of every `db-password-<role>`. Pass it through the root's time_sleep, as key_vault_id."
   type        = string
 }
 

@@ -14,7 +14,7 @@
       chargeflow:     source deploy/helm/chargeflow of this repository at main, valueFiles exactly
                       [values-azure.yaml, ../../azure/image-tag.yaml], each resolving to an existing
                       file relative to the chart path (the second to deploy/azure/image-tag.yaml),
-                      parameters exactly the eight per-environment values, destination namespace
+                      parameters exactly the ten per-environment values, destination namespace
                       chargeflow with CreateNamespace=true, automated prune + self-heal, no
                       ignoreDifferences; `helm template` of the chart with exactly that chain and those
                       parameters succeeds and uses the registry and the tag of image-tag.yaml;
@@ -51,13 +51,15 @@ $stagingUrl = 'https://acme-staging-v02.api.letsencrypt.org/directory'
 $productionUrl = 'https://acme-v02.api.letsencrypt.org/directory'
 
 # What Terraform (deploy/terraform/addons) puts into the root app's helm.valuesObject, with
-# placeholders: the eight per-environment values plus the ACME email.
+# placeholders: the ten per-environment values plus the ACME email.
 $envValues = [ordered]@{
     'environment.imageRegistry'      = 'example.azurecr.io'
     'environment.ingressHost'        = 'chargeflow.example.com'
     'environment.keyVault.name'      = 'kv'
     'environment.keyVault.tenantId'  = '00000000-0000-0000-0000-000000000000'
     'environment.keyVault.clientId'  = '11111111-1111-1111-1111-111111111111'
+    'environment.dbAdmin.keyVaultName' = 'dbkv'
+    'environment.dbAdmin.clientId'   = '22222222-2222-2222-2222-222222222222'
     'environment.postgresHost'       = 'pg.example.com'
     'environment.redisHost'          = 'redis.example.com'
     'environment.eventHubsNamespace' = 'ns'
@@ -70,6 +72,8 @@ $expectedParams = [ordered]@{
     'secrets.keyVault.name'     = $envValues['environment.keyVault.name']
     'secrets.keyVault.tenantId' = $envValues['environment.keyVault.tenantId']
     'secrets.keyVault.clientId' = $envValues['environment.keyVault.clientId']
+    'db.serviceRoles.keyVault.name'     = $envValues['environment.dbAdmin.keyVaultName']
+    'db.serviceRoles.keyVault.clientId' = $envValues['environment.dbAdmin.clientId']
     'azure.postgresHost'        = $envValues['environment.postgresHost']
     'azure.redisHost'           = $envValues['environment.redisHost']
     'azure.eventHubsNamespace'  = $envValues['environment.eventHubsNamespace']
@@ -186,7 +190,7 @@ if ($cf) {
     $params = [ordered]@{}
     foreach ($p in @($src.helm.parameters)) { $params[$p.name] = "$($p.value)" }
     $got = @($params.Keys | Sort-Object) -join ','
-    Check ($got -eq (@($expectedParams.Keys | Sort-Object) -join ',')) "parameters are exactly the eight per-environment values (got $got)"
+    Check ($got -eq (@($expectedParams.Keys | Sort-Object) -join ',')) "parameters are exactly the ten per-environment values (got $got)"
     foreach ($k in $expectedParams.Keys) {
         Check ($params[$k] -eq $expectedParams[$k]) "parameter $k = $($expectedParams[$k]) (got '$($params[$k])')"
     }

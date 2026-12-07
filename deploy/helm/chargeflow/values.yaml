@@ -48,9 +48,10 @@ secrets:
     clientId: ""    # Terraform output workload_identity_client_id
     serviceAccountName: chargeflow   # federated in Terraform as chargeflow/chargeflow
     syncedSecretName: chargeflow-backends
-    # Key Vault secret names; each becomes the key of the same name in the synced Secret.
+    # Key Vault secret names; each becomes the key of the same name in the synced Secret. Never the
+    # administrator's db-password (db.secretKey): with db.serviceRoles on it lives in a vault of its own that
+    # only the db-roles Job reads (ADR 0022), and listing it here fails the render.
     objects:
-      - db-password            # administrator: read only by the db-roles Job
       - db-password-session    # the five service roles (db.serviceRoles, ADR 0021)
       - db-password-billing
       - db-password-ocpi
@@ -74,13 +75,22 @@ db:
   # One login role per database service (ADR 0021): chargeflow_<services.*.dbRole>, which owns only its
   # own schema; the dashboard's role only reads. When enabled, each service gets DB_USER
   # chargeflow_<dbRole> and DB_PASSWORD from the key db-password-<dbRole> of existingSecret, and the
-  # Job db-roles (an Argo CD Sync hook, before the services) logs in as `user` with the key
-  # `secretKey` to create the roles and set their passwords (files/db-roles.sql). Needs the Key Vault
-  # mount (secrets.keyVault.enabled): the Job reads the passwords from it. Off on kind, where every
+  # Job db-roles (an Argo CD Sync hook, before the services) logs in as `user` with the Key Vault secret
+  # `secretKey` to create the roles and set their passwords (files/db-roles.sql). Off on kind, where every
   # service logs in as `user`; on in values-azure.yaml.
   serviceRoles:
     enabled: false
     host: ""   # Postgres host the Job connects to (rendered through tpl)
+    # The Job's own identity and vault (ADR 0022). It runs as ServiceAccount `serviceAccountName`, federated
+    # to the db-admin identity, and mounts the SecretProviderClass `secretProviderClassName`: the db-admin
+    # vault's `secretKey` (db-password) and its copy of every db-password-<dbRole>. That class syncs no
+    # Kubernetes Secret, and no Deployment runs as this ServiceAccount or mounts it. Needs
+    # secrets.keyVault.enabled (the tenant, and the services' Secret with their own passwords).
+    keyVault:
+      name: ""       # Terraform output db_admin_key_vault_name
+      clientId: ""   # Terraform output db_admin_identity_client_id
+      serviceAccountName: chargeflow-db-admin   # federated in Terraform as chargeflow/chargeflow-db-admin
+      secretProviderClassName: chargeflow-db-admin
     # psql for the Job; pinned by digest (postgres:16-alpine, the server's major version).
     image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
 

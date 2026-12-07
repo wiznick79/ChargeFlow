@@ -1,6 +1,6 @@
 # Wave 0: the ChargeFlow chart on the Azure values (ADR 0015) after cert-manager and the issuer.
 # valueFiles are relative to the chart path: values-azure.yaml, then deploy/azure/image-tag.yaml (the
-# tag the CI promote job commits). The eight per-environment values come in as parameters from the
+# tag the CI promote job commits). The ten per-environment values come in as parameters from the
 # root app's values (Terraform outputs), so none of them is in git.
 {{- $env := .Values.environment }}
 apiVersion: argoproj.io/v1alpha1
@@ -38,6 +38,13 @@ spec:
           forceString: true
         - name: secrets.keyVault.clientId
           value: {{ required "environment.keyVault.clientId is required (Terraform output workload_identity_client_id)" $env.keyVault.clientId | quote }}
+          forceString: true
+        # The db-roles Job's own vault and identity (ADR 0022).
+        - name: db.serviceRoles.keyVault.name
+          value: {{ required "environment.dbAdmin.keyVaultName is required (Terraform output db_admin_key_vault_name)" $env.dbAdmin.keyVaultName | quote }}
+          forceString: true
+        - name: db.serviceRoles.keyVault.clientId
+          value: {{ required "environment.dbAdmin.clientId is required (Terraform output db_admin_identity_client_id)" $env.dbAdmin.clientId | quote }}
           forceString: true
         - name: azure.postgresHost
           value: {{ required "environment.postgresHost is required (Terraform output postgres_fqdn)" $env.postgresHost | quote }}

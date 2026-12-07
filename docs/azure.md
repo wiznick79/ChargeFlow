@@ -43,7 +43,8 @@ GitHub Actions (push to main) --OIDC--> ACR  <--AcrPull-- AKS kubelet
 Internet --443/80--> web application routing NGINX (AKS) --> /ocpp /api /ocpi /admin
                                                             + / /index.html /app.js /style.css (Exact)
 AKS pods --private endpoints / VNet--> Postgres Flexible, Managed Redis, Event Hubs (Kafka)
-AKS pods --workload identity + CSI--> Key Vault (11 secrets, 12 with the simulator) -> Secret chargeflow-backends
+AKS pods --workload identity + CSI--> Key Vault (10 secrets, 11 with the simulator) -> Secret chargeflow-backends
+db-roles Job --own identity + CSI--> db-admin Key Vault (db-password + role copies), no Secret (ADR 0022)
 AKS pods --TLS verify-full--> Postgres, each service as its own role (db-roles Job, ADR 0021)
 In-cluster ingress to the pods: NGINX -> the four backends, station-simulator -> ocpp-gateway, nothing else
   (NetworkPolicies, ADR 0020; egress not restricted)
@@ -117,7 +118,7 @@ help (`Get-Help ./scripts/azure-deploy.ps1 -Detailed`).
 | What | Why |
 |---|---|
 | An Azure subscription you may spend money in | Everything is pay-as-you-go; see [Cost](#cost) |
-| Role **Owner** on the subscription, or **Contributor + User Access Administrator** (or Contributor + Role Based Access Control Administrator) | Terraform creates role assignments: `Network Contributor` (AKS control-plane identity on the AKS subnet), `AcrPull` (kubelet), `AcrPush` (GitHub identity), `Key Vault Secrets Officer` (you), `Key Vault Secrets User` (workload identity); `azure-bootstrap.ps1` assigns you `Storage Blob Data Contributor` on the state account. Contributor alone cannot write role assignments |
+| Role **Owner** on the subscription, or **Contributor + User Access Administrator** (or Contributor + Role Based Access Control Administrator) | Terraform creates role assignments: `Network Contributor` (AKS control-plane identity on the AKS subnet), `AcrPull` (kubelet), `AcrPush` (GitHub identity), `Key Vault Secrets Officer` (you, on both vaults), `Key Vault Secrets User` (the workload identity on the main vault, the db-admin identity on the db-admin vault); `azure-bootstrap.ps1` assigns you `Storage Blob Data Contributor` on the state account. Contributor alone cannot write role assignments |
 | Permission to create user-assigned managed identities with federated credentials | `modules/identity` (covered by Contributor) |
 | az CLI, logged in | `az login`; nothing here logs in for you |
 | Terraform **1.17.x** (validated with 1.17.2; `required_version = "~> 1.17"`) | Both roots; the provider lock files pin azurerm 4.81.0, random 3.9.1, time 0.14.2, helm 3.3.0, kubernetes 3.6.0 |
@@ -203,9 +204,9 @@ current address by default when the file leaves it unset). For a throwaway envir
 also `key_vault_purge_protection_enabled = false` (see [Teardown](#teardown); it cannot be turned off
 later).
 
-What to expect: several dozen resources in `chargeflow-rg` (network, private DNS zones, AKS, ACR, Key Vault,
-identities, Postgres, Managed Redis, Event Hubs with six event hubs, two private endpoints, three Key
-Vault secrets). **Durations are unknown** (never run); the azurerm provider allows up to about 45
+What to expect: several dozen resources in `chargeflow-rg` (network, private DNS zones, AKS, ACR, two Key
+Vaults, three identities, Postgres, Managed Redis, Event Hubs with six event hubs, two private endpoints,
+the Terraform-written Key Vault secrets). **Durations are unknown** (never run); the azurerm provider allows up to about 45
 minutes for Managed Redis alone, and AKS and Postgres take several minutes each. A run of 30 to 60
 minutes would not be surprising.
 
@@ -213,7 +214,7 @@ Known first-apply failures and what to do:
 
 | Error | Cause | Action |
 |---|---|---|
-| `403` / `Forbidden` writing `db-password`, `redis-key` or `kafka-jaas` | Your `Key Vault Secrets Officer` assignment had not propagated within the built-in 120 s wait (`time_sleep.key_vault_rbac`) | wait a few minutes, `terraform apply` again; nothing to repair |
+| `403` / `Forbidden` writing `db-password`, `db-password-<role>`, `redis-key` or `kafka-jaas` | Your `Key Vault Secrets Officer` assignment on that vault had not propagated within the built-in 120 s wait (`time_sleep.key_vault_rbac`, `time_sleep.db_admin_key_vault_rbac`) | wait a few minutes, `terraform apply` again; nothing to repair |
 | `LinkedAuthorizationFailed` on the AKS cluster | the control-plane identity's `Network Contributor` on the subnet had not propagated | wait a minute, `terraform apply` again |
 | `QuotaExceeded` / `OperationNotAllowed` mentioning cores | DSv5 quota | raise the quota (portal, Quotas) or choose `node_vm_size`/`location` |
 | SKU not available for Managed Redis | region | another region or `redis_sku_name` |
@@ -269,8 +270,8 @@ pass through Terraform, so they are not in any state). **Until all of them exist
 - `simulator-seed` ([ADR 0019](adr/0019-in-cluster-simulator.md)): not a token hash but the seed itself
   (random 48 bytes, base64). The in-cluster simulator and session-service both derive the station secrets of
   `CF-001`..`CF-003` from it, so it is a root secret for the demo stations only (nobody can use it for
-  `/admin`, `/api` or `/ocpi`; the operator token never enters the cluster). Like `db-password` and the
-  others it is a file in the CSI mount of the other six pods and a key of the synced Secret; the simulator
+  `/admin`, `/api` or `/ocpi`; the operator token never enters the cluster). Like the role passwords and
+  the others it is a file in the CSI mount of the other six pods and a key of the synced Secret; the simulator
   pod itself has no mount, no workload identity and no vault access, only the one environment variable
   `STATION_PASSWORD_SEED` (a `secretKeyRef` to that Secret). Needed only while
   `simulator.enabled` is true (the Azure values default); with `simulator.enabled=false` the chart does not list
@@ -668,6 +669,32 @@ two nodes, and the pace (about one session per station every 2.1 minutes). **Not
   (about 13 KB a minute, roughly 19 MB a day) is now overridden by `LOGGING_LEVEL_DEV_CHARGEFLOW=INFO` in
   `values-azure.yaml` (asserted by `scripts/helm-azure-check.ps1`), but that has not run on Azure yet.
 
+## Moving the administrator password to the db-admin vault (ADR 0022)
+
+A deployment made before [ADR 0022](adr/0022-db-admin-identity.md) has `db-password` in the main vault,
+where every service pod can read it. The change moves it and rotates it. Do the steps without a pause
+between 2 and 3:
+
+1. Merge the change to `main`. Argo CD cannot render the new chart yet (the two `db.serviceRoles.keyVault`
+   parameters are `required`): `kubectl -n argocd get application chargeflow` shows a ComparisonError and
+   nothing changes in the cluster.
+2. `pwsh scripts/azure-deploy.ps1 -Phase Foundation` (or `terraform apply` in `deploy/terraform`). The plan
+   adds the db-admin identity, its federated credential, the db-admin vault and its role assignments,
+   `time_sleep.db_admin_key_vault_rbac` and six secrets there. It replaces `random_password.admin` and
+   `db-password` (new vault). It updates the Postgres server's `administrator_password` in place and deletes
+   nothing else. The old `db-password` in the main vault is deleted (soft-deleted; nobody can read it).
+   **From here until step 3 a ChargeFlow pod that starts fails its mount**: the old chart still lists
+   `db-password`. Running pods are not affected.
+3. `pwsh scripts/azure-deploy.ps1 -Phase Addons`: it passes the two new values to the root app. Argo CD
+   then syncs: the new ServiceAccount and class, the `db-roles` Job (it now logs in with the new
+   administrator password), and the services, whose class no longer lists `db-password`.
+4. Check the synced Secret: `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` must
+   not show a `db-password` key (do not print the values). If it does (the CSI driver may keep keys it
+   created earlier), it holds the old, rotated-away password. Delete it and restart the services, which
+   recreate it at their next mount:
+   `kubectl -n chargeflow delete secret chargeflow-backends; kubectl -n chargeflow rollout restart deployment`.
+5. Run the db-admin item of the [first-apply checks](#first-apply-checks) and the smoke test (step 10).
+
 ## First-apply checks
 
 Everything here is an open question from the Terraform, chart and Argo CD work that only a real
@@ -678,22 +705,33 @@ kubectl -n chargeflow run net --rm -it --restart=Never --image=busybox:1.37 -- s
 #   then inside: nslookup <host>
 ```
 
-For `psql` the password never leaves the cluster: the pod takes `PGPASSWORD` from the synced Secret
-`chargeflow-backends` (key `db-password`) by reference, so it is not in the command line, the shell
-history, the console or the pod spec:
+For `psql` the password never leaves the cluster. Since [ADR 0022](adr/0022-db-admin-identity.md) the
+administrator's password is in no Kubernetes Secret: the debug pod runs as the db-roles Job's ServiceAccount
+`chargeflow-db-admin` and mounts the Job's SecretProviderClass `chargeflow-db-admin`, and the shell inside the
+pod reads the file into `PGPASSWORD`. So the password is not in the command line, the shell history, the
+console or the pod spec:
 
 ```powershell
 $pg = terraform -chdir=deploy/terraform output -raw postgres_fqdn
-$overrides = @{ spec = @{ containers = @(@{
-    name = 'psql'; image = 'postgres:16'; stdin = $true; tty = $true
-    command = @('psql', "host=$pg dbname=chargeflow user=chargeflow sslmode=verify-full sslrootcert=system")
-    env = @(@{ name = 'PGPASSWORD'; valueFrom = @{ secretKeyRef = @{ name = 'chargeflow-backends'; key = 'db-password' } } })
-}) } } | ConvertTo-Json -Depth 10 -Compress
+$overrides = @{
+  metadata = @{ labels = @{ 'azure.workload.identity/use' = 'true' } }
+  spec = @{
+    serviceAccountName = 'chargeflow-db-admin'
+    containers = @(@{
+      name = 'psql'; image = 'postgres:16'; stdin = $true; tty = $true
+      command = @('sh', '-c', "export PGPASSWORD=`"`$(cat /mnt/secrets-store/db-password)`"; exec psql 'host=$pg dbname=chargeflow user=chargeflow sslmode=verify-full sslrootcert=system'")
+      volumeMounts = @(@{ name = 'db-admin'; mountPath = '/mnt/secrets-store'; readOnly = $true })
+    })
+    volumes = @(@{ name = 'db-admin'; csi = @{ driver = 'secrets-store.csi.k8s.io'; readOnly = $true
+                   volumeAttributes = @{ secretProviderClass = 'chargeflow-db-admin' } } })
+  }
+} | ConvertTo-Json -Depth 10 -Compress
 kubectl -n chargeflow run psql --rm -it --restart=Never --image=postgres:16 --overrides=$overrides
 ```
 
-(The Secret exists while at least one ChargeFlow pod mounts the CSI volume. Do not read the password
-out of Key Vault or the Secret onto your machine.)
+(Do not read the password out of Key Vault onto your machine. The ServiceAccount is the db-admin identity's
+only federated subject, so this pod is the one way besides the Job to use that identity: delete it when done,
+which `--rm` does.)
 
 - [ ] **Event Hubs Kafka compatibility** (ADR 0015, "Kafka on Event Hubs: risk and fallback"): the
   producers use `enable.idempotence: true`, the consumers manual commits and `pause()`/`resume()`
@@ -774,8 +812,8 @@ out of Key Vault or the Secret onto your machine.)
   whether the CSI driver and workload identity still work with it `false` (least privilege); if they do,
   that is a follow-up chart change.
 - [ ] **Key Vault mount**: no `FailedMount` events (`kubectl -n chargeflow get events --field-selector reason=FailedMount`),
-  and `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` lists six keys, seven with the
-  simulator (do not print the values).
+  and `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'` lists ten keys, eleven with the
+  simulator, and no `db-password` (do not print the values).
 - [ ] **TLS**: record the time to the first certificate and whether it came from production (demo
   configuration) or staging; with production, record any rate-limit error (repeated deployments on
   `cloudapp.azure.com`).
@@ -786,7 +824,7 @@ out of Key Vault or the Secret onto your machine.)
 - [ ] **Demo traffic**: `azure-demo-traffic.ps1` starts its containers, the stations show as online on
   the dashboard and sessions and CDRs appear; Ctrl+C removes the containers.
 - [ ] **In-cluster simulator** (ADR 0019): `kubectl -n chargeflow get secret chargeflow-backends -o jsonpath='{.data}'`
-  lists twelve keys including `simulator-seed` (do not print the values); the station-simulator pod is Running and
+  lists eleven keys including `simulator-seed` (do not print the values); the station-simulator pod is Running and
   its log shows three stations connected; the dashboard shows `CF-001`..`CF-003` online; the pod's memory
   (`kubectl -n chargeflow top pod`, needs metrics-server) stays below 384Mi and no node reports memory pressure;
   count CDRs after an hour and again the next day (`/api/cdrs`, `totalItems`) and compare with about 1,900 a day;
@@ -800,6 +838,15 @@ out of Key Vault or the Secret onto your machine.)
   `SELECT tableowner, count(*) FROM pg_tables WHERE schemaname IN ('session','billing','ocpi','anomaly') GROUP BY 1`
   lists only the four `chargeflow_*` owners; the smoke test (step 10) passes, which writes through every
   service and reads through the dashboard and OCPI.
+- [ ] **db-admin identity and vault** ([ADR 0022](adr/0022-db-admin-identity.md), never applied yet):
+  `az keyvault secret list --vault-name <key_vault_name> --query [].name` has no `db-password`, and the same for
+  `<db_admin_key_vault_name>` lists exactly `db-password` and the five `db-password-<role>`;
+  `az role assignment list --scope <db-admin vault id> -o table` shows `Key Vault Secrets User` for
+  `<prefix>-db-admin` only (and your `Secrets Officer`); the `db-roles` Job completes (its pod mounted
+  `chargeflow-db-admin` as ServiceAccount `chargeflow-db-admin`: `kubectl -n chargeflow get events --field-selector reason=FailedMount`
+  is empty); the Secret `chargeflow-backends` has no `db-password` key; and a negative test: a pod running as
+  ServiceAccount `chargeflow` that mounts `chargeflow-db-admin` (the psql overrides above with
+  `serviceAccountName = 'chargeflow'`) fails its mount with a token-exchange error such as `AADSTS70021` (no matching federated identity record).
 - [ ] **NetworkPolicies** ([ADR 0020](adr/0020-network-policies.md), never applied yet):
   `kubectl -n chargeflow get networkpolicy` lists `chargeflow-default-deny-ingress` and the four
   `<service>-ingress` policies; every Deployment is Ready (probes come from the node, which Cilium allows);
@@ -816,6 +863,7 @@ out of Key Vault or the Secret onto your machine.)
 | Symptom | Look at |
 |---|---|
 | Pod `ContainerCreating` for minutes | `kubectl -n chargeflow describe pod <pod>`: `FailedMount` from the CSI driver means a missing operator secret (step 4: `api-token-sha256`, `ocpi-token-sha256`, `demo-token-sha256` or, with the simulator on, `simulator-seed`; `az keyvault secret list` must show six names, seven with the simulator), a wrong vault name, or the workload identity (client id annotation on ServiceAccount `chargeflow`, federation subject `system:serviceaccount:chargeflow:chargeflow`, `Key Vault Secrets User`) |
+| `db-roles` Job pod `ContainerCreating`, `FailedMount` on `chargeflow-db-admin` (sync stuck in wave -1) | the db-admin side (ADR 0022): `db.serviceRoles.keyVault.name`/`.clientId` from the Terraform outputs `db_admin_key_vault_name`/`db_admin_identity_client_id` (addons applied after the foundation?), the client id annotation on ServiceAccount `chargeflow-db-admin`, the federation subject `system:serviceaccount:chargeflow:chargeflow-db-admin`, `Key Vault Secrets User` of `<prefix>-db-admin` on the db-admin vault, and the six secrets in that vault |
 | `CreateContainerConfigError` for a few seconds | normal on the first rollout: the Secret `chargeflow-backends` appears with the first CSI mount |
 | `ImagePullBackOff` | tag `bootstrap` before the first promotion (step 7); later: the tag in `image-tag.yaml` is missing in ACR, or the kubelet lost `AcrPull` |
 | `CrashLoopBackOff` | `kubectl -n chargeflow logs <pod> --previous`: database (`permission denied`, `too many clients`), Kafka (SASL, `UnsupportedVersion`), Redis (TLS, auth) |

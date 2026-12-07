@@ -223,6 +223,8 @@ jobs:
             --set secrets.keyVault.name=kv
             --set secrets.keyVault.tenantId=00000000-0000-0000-0000-000000000000
             --set secrets.keyVault.clientId=00000000-0000-0000-0000-000000000000
+            --set db.serviceRoles.keyVault.name=dbkv
+            --set db.serviceRoles.keyVault.clientId=22222222-2222-2222-2222-222222222222
             --set azure.postgresHost=pg.example.com --set azure.redisHost=redis.example.com
             --set azure.eventHubsNamespace=ns)
           kubeconform() {

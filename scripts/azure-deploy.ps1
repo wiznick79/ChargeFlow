@@ -165,11 +165,18 @@ function Test-TfvarsSetsApiServerRanges([string] $Text) {
     return [bool] ($Text -cmatch '(?m)^[ \t]*aks_authorized_ip_ranges[ \t]*=')
 }
 
-# The Key Vault names the chart mounts: the first eight are written by Terraform (the administrator's and the
-# five service roles' Postgres passwords, ADR 0021), the other four are operator-made.
+# The main vault's secret names, which the services' SecretProviderClass mounts: the first seven are written by
+# Terraform (the five service roles' Postgres passwords, ADR 0021, then redis-key and kafka-jaas), the other four
+# are operator-made. The administrator's db-password is not here: it is in the db-admin vault (ADR 0022).
 function Get-KeyVaultSecretNames {
-    return @('db-password', 'db-password-session', 'db-password-billing', 'db-password-ocpi', 'db-password-anomaly', 'db-password-dashboard',
+    return @('db-password-session', 'db-password-billing', 'db-password-ocpi', 'db-password-anomaly', 'db-password-dashboard',
         'redis-key', 'kafka-jaas', 'api-token-sha256', 'ocpi-token-sha256', 'demo-token-sha256', 'simulator-seed')
+}
+
+# The db-admin vault's secret names, all written by Terraform and read only by the db-roles Job (ADR 0022): the
+# administrator's password and a copy of each service role's.
+function Get-DbAdminKeyVaultSecretNames {
+    return @('db-password', 'db-password-session', 'db-password-billing', 'db-password-ocpi', 'db-password-anomaly', 'db-password-dashboard')
 }
 
 function Hide-Secret([string] $Text, [string[]] $Secrets) {
@@ -340,7 +347,11 @@ function Invoke-SelfTest {
     Assert 'deployments ready: all replicas ready' (Test-DeploymentsReady $ready)
     Assert 'deployments ready: one missing readyReplicas' (-not (Test-DeploymentsReady $notReady))
     Assert 'deployments ready: none yet is not ready' (-not (Test-DeploymentsReady '{"items":[]}'))
-    Assert 'twelve secret names, eight written by terraform' (((Get-KeyVaultSecretNames).Count -eq 12) -and ((Get-KeyVaultSecretNames).Contains('simulator-seed')) -and ((Get-KeyVaultSecretNames).Contains('db-password-dashboard')))
+    Assert 'main vault: eleven secret names, seven written by terraform' (((Get-KeyVaultSecretNames).Count -eq 11) -and ((Get-KeyVaultSecretNames).Contains('simulator-seed')) -and ((Get-KeyVaultSecretNames).Contains('db-password-dashboard')))
+    Assert 'main vault: no administrator password (ADR 0022)' (-not ((Get-KeyVaultSecretNames).Contains('db-password')))
+    Assert 'db-admin vault: db-password and the five role copies' (((Get-DbAdminKeyVaultSecretNames).Count -eq 6) -and ((Get-DbAdminKeyVaultSecretNames).Contains('db-password')) -and
+        (@(Get-KeyVaultSecretNames | Where-Object { $_ -like 'db-password-*' } | Where-Object { (Get-DbAdminKeyVaultSecretNames) -notcontains $_ }).Count -eq 0))
+    Assert 'db-admin vault: no operator-made secret' (@(Get-DbAdminKeyVaultSecretNames | Where-Object { $_ -notlike 'db-password*' }).Count -eq 0)
 
     # the runner, against a harmless child process
     $r = Invoke-Native -Name pwsh -Arguments @('-NoProfile', '-Command', 'Write-Output ok; [Console]::Error.WriteLine(''bad''); exit 3') -AllowFailure
@@ -667,7 +678,16 @@ function Invoke-SecretsPhase {
     $after = @($afterText -split '\s+' | Where-Object { $_ })
     $missing = @(Get-KeyVaultSecretNames | Where-Object { $after -notcontains $_ })
     if ($missing.Count -gt 0) { throw [DeployError]::new("Key Vault $kv still lacks: $($missing -join ', ')", $ExitCodes.Secrets) }
-    Write-Host "Key Vault $kv holds all twelve secrets (names checked, no values read)." -ForegroundColor Green
+    if ($after -contains 'db-password') {
+        throw [DeployError]::new("Key Vault $kv still holds db-password, which every service pod can read: apply the foundation again (ADR 0022 moves it to the db-admin vault).", $ExitCodes.Secrets)
+    }
+    Write-Host "Key Vault $kv holds all eleven secrets and no db-password (names checked, no values read)." -ForegroundColor Green
+    $dbkv = Get-TfOutput $FoundationDir 'db_admin_key_vault_name'
+    $adminText = (Invoke-Native -Name az -Arguments @('keyvault', 'secret', 'list', '--vault-name', $dbkv, '--query', '[].name', '-o', 'tsv') -DryRunResult ((Get-DbAdminKeyVaultSecretNames) -join "`n")).Output
+    $adminHave = @($adminText -split '\s+' | Where-Object { $_ })
+    $adminMissing = @(Get-DbAdminKeyVaultSecretNames | Where-Object { $adminHave -notcontains $_ })
+    if ($adminMissing.Count -gt 0) { throw [DeployError]::new("Key Vault $dbkv still lacks: $($adminMissing -join ', ') (written by the foundation apply)", $ExitCodes.Secrets) }
+    Write-Host "Key Vault $dbkv (db-roles Job only) holds its six secrets (names checked, no values read)." -ForegroundColor Green
 }
 
 # ---- Addons ------------------------------------------------------------------------------------------

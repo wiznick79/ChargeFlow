@@ -27,7 +27,7 @@ locals {
   dns_label    = coalesce(var.dns_label, "chargeflow-${local.foundation.name_suffix}")
   ingress_host = "${local.dns_label}.${local.foundation.location}.cloudapp.azure.com"
 
-  # deploy/argocd/apps/values.yaml: environment.* become the chargeflow Application's eight
+  # deploy/argocd/apps/values.yaml: environment.* become the chargeflow Application's ten
   # helm.parameters (values-azure.yaml header), acme.* the ClusterIssuer's account.
   root_values = {
     environment = {
@@ -37,6 +37,11 @@ locals {
         name     = local.foundation.key_vault_name
         tenantId = local.foundation.tenant_id
         clientId = local.foundation.workload_identity_client_id
+      }
+      # The db-roles Job's own vault and identity (ADR 0022).
+      dbAdmin = {
+        keyVaultName = local.foundation.db_admin_key_vault_name
+        clientId     = local.foundation.db_admin_identity_client_id
       }
       postgresHost       = local.foundation.postgres_fqdn
       redisHost          = local.foundation.redis_host

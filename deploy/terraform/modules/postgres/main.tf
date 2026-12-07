@@ -2,12 +2,22 @@
 # resolved through the private DNS zone of module.network, no public endpoint and no firewall rule.
 # One database `chargeflow` with the schemas session, billing, ocpi and anomaly. The services do not log
 # in as the administrator: each has its own role (ADR 0021), created in-cluster by the chart's db-roles
-# Job, because the server is reachable only from the VNet. Terraform generates the passwords: the
-# administrator's goes to Key Vault as `db-password` (read only by that Job), each role's as
-# `db-password-<role>`. None is an output; all are in the Terraform state (plan decision 4: state
-# storage is private to Entra principals).
+# Job, because the server is reachable only from the VNet. Terraform generates the passwords (ADR 0022):
+#   - the administrator's goes to the db-admin vault as `db-password`, readable only by that Job;
+#   - each role's goes to the main vault as `db-password-<role>` (its service reads it) and, as a copy
+#     under the same name, to the db-admin vault (the Job sets it in Postgres). Both copies come from
+#     the same random_password, so one apply changes both.
+# None is an output; all are in the Terraform state (plan decision 4: state storage is private to Entra
+# principals).
 
 resource "random_password" "admin" {
+  # Changing keepers replaces the password. "db-admin-vault" rotated it once when ADR 0022 moved it out of
+  # the main vault, where every service pod could read it; the server's administrator_password follows
+  # in the same apply, and only the db-roles Job and the operator's psql pod use it.
+  keepers = {
+    vault = "db-admin-vault"
+  }
+
   length           = 32
   special          = true
   override_special = "-_.~" # safe in JDBC properties and shells; Azure needs 3 of 4 character classes
@@ -65,7 +75,7 @@ resource "azurerm_key_vault_secret" "db_password" {
   #checkov:skip=CKV_AZURE_41:No expiration date: an expiry only means something with a rotation process behind it, and there is none to drive it in the demo; rotation is an operator step (README).
   name         = "db-password"
   value        = random_password.admin.result
-  key_vault_id = var.key_vault_id
+  key_vault_id = var.admin_key_vault_id
   content_type = "text/plain"
   tags         = var.tags
 }
@@ -87,6 +97,19 @@ resource "azurerm_key_vault_secret" "role_password" {
   name         = "db-password-${each.key}"
   value        = random_password.role[each.key].result
   key_vault_id = var.key_vault_id
+  content_type = "text/plain"
+  tags         = var.tags
+}
+
+# The db-roles Job's copy of each role password, in the db-admin vault next to db-password, so the Job
+# mounts one vault as one identity and needs no role on the main vault.
+resource "azurerm_key_vault_secret" "admin_role_password" {
+  #checkov:skip=CKV_AZURE_41:No expiration date, as db-password: rotation is an operator step (README).
+  for_each = var.service_roles
+
+  name         = "db-password-${each.key}"
+  value        = random_password.role[each.key].result
+  key_vault_id = var.admin_key_vault_id
   content_type = "text/plain"
   tags         = var.tags
 }

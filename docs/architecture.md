@@ -405,7 +405,8 @@ flowchart TB
     subgraph azure["Azure subscription, one region"]
         subgraph rg["resource group chargeflow-rg, VNet 10.40.0.0/16"]
             ACR[("ACR Basic")]
-            KV[("Key Vault, RBAC<br/>db-password, redis-key, kafka-jaas,<br/>api-token-sha256, ocpi-token-sha256,<br/>demo-token-sha256")]
+            KV[("Key Vault, RBAC<br/>db-password-&lt;role&gt;, redis-key, kafka-jaas,<br/>api-token-sha256, ocpi-token-sha256,<br/>demo-token-sha256")]
+            KVDB[("db-admin Key Vault, RBAC<br/>db-password + role copies")]
             subgraph aks["AKS Free tier, 2 x D2s_v5, subnet aks, Azure CNI overlay + Cilium"]
                 NGINX["web application routing NGINX<br/>public LB, &lt;label&gt;.&lt;region&gt;.cloudapp.azure.com"]
                 subgraph nsargo["ns argocd"]
@@ -422,6 +423,7 @@ flowchart TB
                     OCPIA["ocpi-service"]
                     ANOA["anomaly-service"]
                     CSI["Secrets Store CSI<br/>-> Secret chargeflow-backends"]
+                    DBR["db-roles Job<br/>ServiceAccount chargeflow-db-admin"]
                 end
             end
             PGF[("PostgreSQL Flexible 16, B1ms<br/>delegated subnet, private DNS")]
@@ -445,8 +447,10 @@ flowchart TB
     NGINX -- "/admin" --> SESA
     CM -- "certificate chargeflow-tls" --> NGINX
     KV -- "Key Vault Secrets User" --> CSI
+    KVDB -- "Secrets User, db-admin identity only" --> DBR
     GWA & SESA & BILA & ANOA -- "SASL_SSL" --> EH
     SESA & BILA & APIA & OCPIA & ANOA -- "TLS" --> PGF
+    DBR -- "TLS, administrator" --> PGF
     GWA & SESA & APIA & OCPIA -- "TLS" --> AMR
 ```
 
@@ -460,11 +464,13 @@ flowchart TB
   endpoints; none has a public endpoint (`scripts/terraform-policy-check.ps1` enforces it). The API
   server and Key Vault keep public endpoints with Entra RBAC (and an optional IP allow-list for the API
   server).
-- **Secrets:** Terraform writes `db-password` (the Postgres administrator's, used only by the `db-roles` Job), one
-  `db-password-<role>` per database service, `redis-key` and `kafka-jaas`; the operator writes the three
-  token hashes (operator, OCPI partner, read-only demo) and, for the in-cluster demo simulator, the
-  `simulator-seed` (ADR 0019). The CSI driver syncs all of them (eleven, twelve with the seed) into `chargeflow-backends` using the workload identity
-  federated to `chargeflow/chargeflow`. No secret is in git, values files or Terraform outputs (the
+- **Secrets:** Terraform writes one `db-password-<role>` per database service, `redis-key` and `kafka-jaas`;
+  the operator writes the three token hashes (operator, OCPI partner, read-only demo) and, for the in-cluster
+  demo simulator, the `simulator-seed` (ADR 0019). The CSI driver syncs all of them (ten, eleven with the
+  seed) into `chargeflow-backends` using the workload identity federated to `chargeflow/chargeflow`. The
+  Postgres administrator's `db-password` is in a second vault with a copy of the role passwords. Only the
+  `db-roles` Job reads it, as its own identity federated to `chargeflow/chargeflow-db-admin`, through a
+  SecretProviderClass that syncs no Secret (ADR 0022). No secret is in git, values files or Terraform outputs (the
   Terraform state does contain the generated values and lives in an Entra-only storage account).
 - **Database access:** each database service logs in as its own Postgres role, which owns only its
   schema; ocpi-service and the dashboard get read access to the schemas they read (ADR 0021). Every JDBC

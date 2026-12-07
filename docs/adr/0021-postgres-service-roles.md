@@ -53,8 +53,9 @@ operator's machine, cannot connect to it to create roles.
    - the script is idempotent: it creates missing roles, sets every password, and moves the schemas and
      any tables an earlier deploy created as the administrator to their owner role. It also re-grants the
      readers. A deploy that predates this ADR is therefore migrated by its next sync;
-   - it reads all six passwords as files from the Key Vault CSI mount. psql reads the five role passwords
-     itself (`\set` with a backquoted `cat`), so none is ever in an argument list;
+   - it reads all six passwords as files from the Key Vault CSI mount (since ADR 0022, its own mount of
+     the db-admin vault). psql reads the five role passwords itself (`\set` with a backquoted `cat`), so
+     none is ever in an argument list;
    - the image is `postgres:16-alpine`, pinned by digest. The pod runs non-root, with a read-only root file
      system and no capabilities.
    Considered and rejected:
@@ -93,13 +94,15 @@ operator's machine, cannot connect to it to create roles.
 
 - A compromised or buggy service reaches only its own schema through its database login.
   ocpi-service and the dashboard can read, but not change, what they read today.
-- **Not closed by this ADR:** every ChargeFlow pod shares one workload identity and one
-  SecretProviderClass. Code running inside any pod can still read every Key Vault secret, including
-  `db-password` (from the CSI mount or with the identity's token). Closing that needs at least a separate
-  identity, ServiceAccount and SecretProviderClass for the db-roles Job, ideally one per service, with
-  Key Vault role assignments per secret. That is a follow-up.
+- **Not closed by this ADR, closed by [ADR 0022](0022-db-admin-identity.md):** as written here, every
+  ChargeFlow pod shared one workload identity and one SecretProviderClass, so code inside any pod could read
+  every Key Vault secret, including `db-password`, from the CSI mount or with the identity's token. ADR 0022
+  gives the Job its own identity, ServiceAccount and SecretProviderClass. It also moves `db-password` (with a
+  copy of the role passwords) to a separate vault that only that identity reads, and drops it from the
+  services' class and synced Secret. Per-service identities remain a follow-up: a service can still read the
+  other services' `db-password-<role>` (ADR 0022 says why that was left).
 - The administrator's password is used only by the Job, and by the operator's `psql` debug pod
-  ([docs/azure.md](../azure.md)).
+  ([docs/azure.md](../azure.md)), which runs as the Job's ServiceAccount since ADR 0022.
 - **Rotating a role password:** taint or replace its `random_password` in Terraform, apply, then sync
   `chargeflow` in Argo CD. The Job sets the new password, and the new pods read it. The Job runs only on a
   sync, so a changed Key Vault value without a sync leaves the old password in Postgres.

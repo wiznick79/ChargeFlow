@@ -1,4 +1,4 @@
-# Non-secret only: the passwords are written to Key Vault (db-password, db-password-<role>) inside this module.
+# Non-secret only: the passwords are written to Key Vault (db-password, db-password-<role>, ADR 0022) inside this module.
 
 output "id" {
   description = "Server id."
