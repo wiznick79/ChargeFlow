@@ -1,5 +1,5 @@
 # Data services (Task 9), private access only (scripts/terraform-policy-check.ps1 guards the modules):
-#   postgres   Flexible Server 16 in the delegated subnet          -> Key Vault db-password
+#   postgres   Flexible Server 16 in the delegated subnet          -> Key Vault db-password, db-password-<role> x5
 #   redis      Azure Managed Redis behind a private endpoint       -> Key Vault redis-key
 #   eventhubs  Event Hubs Standard (Kafka) behind a private endpoint -> Key Vault kafka-jaas
 # The three token hashes (api-token-sha256, ocpi-token-sha256, demo-token-sha256) are NOT written here:

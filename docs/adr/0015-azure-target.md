@@ -88,7 +88,7 @@ Key Vault secrets (written by Terraform / the operator)
 
 | Key Vault secret = Secret key | Content | Env | Services |
 |---|---|---|---|
-| `db-password` | Postgres password | `DB_PASSWORD` (chart's `db.existingSecret`/`db.secretKey`) | session, billing, api-dashboard, ocpi, anomaly |
+| `db-password` | Postgres password | `DB_PASSWORD` (chart's `db.existingSecret`/`db.secretKey`) | session, billing, api-dashboard, ocpi, anomaly. Since [ADR 0021](0021-postgres-service-roles.md) only the `db-roles` Job reads it; each service reads its own `db-password-<role>` |
 | `redis-key` | Managed Redis access key | `SPRING_DATA_REDIS_PASSWORD` | ocpp-gateway, session, api-dashboard, ocpi |
 | `kafka-jaas` | `org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="<Event Hubs connection string>";` | `SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG` | ocpp-gateway, session, billing, anomaly |
 | `api-token-sha256` | SHA-256 hex of the operator token (roles `admin,read`) | `AUTH_TOKENS_0_SHA256` | session, api-dashboard |
@@ -126,7 +126,7 @@ everything scaled to 0), and comes back with the first pod that mounts it.
 | `SPRING_KAFKA_ADMIN_AUTO_CREATE` | `false` | `spring.kafka.admin.auto-create` (see below) |
 | `REDIS_HOST`, `REDIS_PORT` | `<azure.redisHost>`, `10000` | the services' `spring.data.redis.host/port` placeholders |
 | `SPRING_DATA_REDIS_SSL_ENABLED` | `true` | `spring.data.redis.ssl.enabled` |
-| `DB_URL` | `jdbc:postgresql://<azure.postgresHost>:5432/chargeflow?sslmode=require&currentSchema=<schema>` (api-dashboard: `?sslmode=require&readOnlyMode=always`) | `spring.datasource.url` |
+| `DB_URL` | `jdbc:postgresql://<azure.postgresHost>:5432/chargeflow?sslmode=require&currentSchema=<schema>` (api-dashboard: `?sslmode=require&readOnlyMode=always`); since [ADR 0021](0021-postgres-service-roles.md) `sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` | `spring.datasource.url` |
 | `AUTH_ENABLED`, `AUTH_TOKENS_0_NAME`, `AUTH_TOKENS_0_ROLES` | `true`, `operator`, `admin,read` (ocpi-service: `partner`, `read`) | `chargeflow.auth.*` of session-service, api-dashboard, ocpi-service (ADR 0010) |
 | `STATION_AUTH_ENABLED` | `true` | ocpp-gateway `chargeflow.gateway.station-auth.enabled` (OCPP security profile 1) |
 | `OCPI_BASE_URL` | `https://<ingress.host>` | ocpi-service `chargeflow.ocpi.base-url` (absolute URLs in OCPI responses) |

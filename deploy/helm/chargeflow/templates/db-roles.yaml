@@ -1,0 +1,142 @@
+{{- /*
+Per-service Postgres roles (ADR 0021). The Job logs in as the administrator (db.user, Key Vault
+db-password) and runs files/db-roles.sql: creates chargeflow_<dbRole> for every database service, sets
+the passwords from Key Vault db-password-<dbRole>, gives each schema to its service and grants the
+readers. Idempotent, so it runs on every Argo CD sync: a Sync hook in wave -1, after the
+ServiceAccount, SecretProviderClass and ConfigMap (wave -2) and before the services (wave 0), which
+then log in with their own roles. Only on Argo CD: with plain `helm upgrade` the Job would be immutable.
+The passwords come from the Key Vault CSI mount as files, never through a command line.
+*/ -}}
+{{- $roles := .Values.db.serviceRoles }}
+{{- if $roles.enabled }}
+{{- $kv := .Values.secrets.keyVault }}
+{{- if not $kv.enabled }}{{ fail "db.serviceRoles.enabled needs secrets.keyVault.enabled (the Job reads the passwords from the Key Vault mount)" }}{{ end }}
+{{- $dbRoles := list }}
+{{- range $name, $svc := .Values.services }}
+{{- if $svc.database }}
+{{- $dbRoles = append $dbRoles (required (printf "services.%s.dbRole is required when db.serviceRoles.enabled" $name) $svc.dbRole) }}
+{{- end }}
+{{- end }}
+{{- $expected := list "anomaly" "billing" "dashboard" "ocpi" "session" }}
+{{- if ne (sortAlpha $dbRoles | join ",") (join "," $expected) }}
+{{- fail (printf "the database services' dbRole values must be %s, the roles files/db-roles.sql creates (got %s)" (join "," $expected) (sortAlpha $dbRoles | join ",")) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-roles
+  labels:
+    app.kubernetes.io/name: db-roles
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: chargeflow
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  db-roles.sql: |
+    {{- .Files.Get "files/db-roles.sql" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-roles
+  labels:
+    app.kubernetes.io/name: db-roles
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: chargeflow
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6               # Postgres or the Key Vault mount not ready yet on a first deploy
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-roles
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: chargeflow
+        azure.workload.identity/use: "true"
+      annotations:
+        checksum/sql: {{ .Files.Get "files/db-roles.sql" | sha256sum }}
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      serviceAccountName: {{ $kv.serviceAccountName }}
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70        # the postgres user of the alpine image
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          image: {{ $roles.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          # psql reads each password file itself (\set with a backquoted cat), so no password is ever in
+          # an argument list; PGPASSWORD is in this process's own environment only.
+          args:
+            - |
+              PGPASSWORD="$(cat /mnt/secrets-store/{{ .Values.db.secretKey }})"
+              export PGPASSWORD
+              psql -X -v ON_ERROR_STOP=1 <<'SQL'
+              \set pw_session `cat /mnt/secrets-store/db-password-session`
+              \set pw_billing `cat /mnt/secrets-store/db-password-billing`
+              \set pw_ocpi `cat /mnt/secrets-store/db-password-ocpi`
+              \set pw_anomaly `cat /mnt/secrets-store/db-password-anomaly`
+              \set pw_dashboard `cat /mnt/secrets-store/db-password-dashboard`
+              \i /sql/db-roles.sql
+              SQL
+          env:
+            - name: PGHOST
+              value: {{ required "db.serviceRoles.host is required when db.serviceRoles.enabled" (tpl $roles.host $) | quote }}
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: chargeflow
+            - name: PGUSER
+              value: {{ .Values.db.user | quote }}
+            # Encrypted, and the server's certificate checked against the image's CA bundle and host name.
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: system
+            - name: PGCONNECT_TIMEOUT
+              value: "15"
+            - name: HOME
+              value: /tmp
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+            - name: secrets-store
+              mountPath: /mnt/secrets-store
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: sql
+          configMap:
+            name: db-roles
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ $kv.syncedSecretName }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+{{- end }}

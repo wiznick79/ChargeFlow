@@ -122,6 +122,10 @@ Check ((Get-Kind $docs 'Ingress').Count -eq 0) 'no Ingress'
 Check ((Get-Kind $docs 'SecretProviderClass').Count -eq 0) 'no SecretProviderClass'
 Check ((Get-Kind $docs 'ServiceAccount').Count -eq 0) 'no ServiceAccount'
 Check ((Get-Kind $docs 'NetworkPolicy').Count -eq 0) 'no NetworkPolicy (kindnet does not enforce them)'
+Check ((Get-Kind $docs 'Job').Count -eq 0) 'no db-roles Job (every service logs in as db.user on kind)'
+foreach ($m in 'session-service', 'billing-service', 'api-dashboard', 'ocpi-service', 'anomaly-service') {
+    Check ((Get-Env $docs $m).DB_USER -eq 'chargeflow') "$m DB_USER is chargeflow (got '$((Get-Env $docs $m).DB_USER)')"
+}
 foreach ($d in $deployments) {
     $image = $d.spec.template.spec.containers[0].image
     Check ($image -eq "chargeflow/$($d.metadata.name):dev") "$($d.metadata.name) image is chargeflow/$($d.metadata.name):dev (got $image)"
@@ -217,7 +221,7 @@ foreach ($m in $azureModules) {
     $env = Get-Env $docs $m
     if ($m -in $dbModules) {
         Check ($env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE -eq '3' -and $env.SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE -eq '1') "$m caps its Hikari pool at 3, minimum idle 1 (got '$($env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE)'/'$($env.SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE)')"
-        Check ($env.DB_URL -like 'jdbc:postgresql://pg.example.com:5432/chargeflow?sslmode=require*') "$m DB_URL points at azure.postgresHost with sslmode=require"
+        Check ($env.DB_URL -like 'jdbc:postgresql://pg.example.com:5432/chargeflow?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory*') "$m DB_URL points at azure.postgresHost with sslmode=verify-full and the JRE trust store"
     } else {
         Check ($null -eq $env.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE) "$m (no database) has no Hikari setting"
     }
@@ -244,10 +248,48 @@ foreach ($d in $deployments | Where-Object { $_.metadata.name -ne 'api-dashboard
     Check ($leak.Count -eq 0) "$($d.metadata.name) has no env referencing demo-token-sha256"
 }
 
+# Per-service Postgres roles (ADR 0021): each database service logs in as chargeflow_<role> with the key
+# db-password-<role>; only the db-roles Job uses the administrator and db-password.
+$roleOf = @{ 'session-service' = 'session'; 'billing-service' = 'billing'; 'api-dashboard' = 'dashboard'; 'ocpi-service' = 'ocpi'; 'anomaly-service' = 'anomaly' }
+foreach ($m in $roleOf.Keys) {
+    $d = $deployments | Where-Object { $_.metadata.name -eq $m }
+    $role = $roleOf[$m]
+    Check ((Get-Env $docs $m).DB_USER -eq "chargeflow_$role") "$m DB_USER is chargeflow_$role (got '$((Get-Env $docs $m).DB_USER)')"
+    $pw = @($d.spec.template.spec.containers[0].env | Where-Object { $_.name -eq 'DB_PASSWORD' })
+    Check ($pw.Count -eq 1 -and $pw[0].valueFrom.secretKeyRef.name -eq 'chargeflow-backends' -and $pw[0].valueFrom.secretKeyRef.key -eq "db-password-$role") "$m DB_PASSWORD comes from chargeflow-backends key db-password-$role"
+}
+foreach ($d in $deployments) {
+    $admin = @($d.spec.template.spec.containers | ForEach-Object { $_.env } | Where-Object { $_.valueFrom.secretKeyRef.key -eq 'db-password' })
+    Check ($admin.Count -eq 0) "$($d.metadata.name) has no env referencing the administrator's db-password"
+}
+$job = @(Get-Kind $docs 'Job' | Where-Object { $_.metadata.name -eq 'db-roles' })
+Check ($job.Count -eq 1) 'one db-roles Job'
+if ($job.Count -eq 1) {
+    $j = $job[0]
+    $jc = $j.spec.template.spec.containers[0]
+    $jenv = @{}; foreach ($e in $jc.env) { $jenv[$e.name] = $e.value }
+    Check ($j.metadata.annotations.'argocd.argoproj.io/hook' -eq 'Sync' -and $j.metadata.annotations.'argocd.argoproj.io/sync-wave' -eq '-1') 'db-roles is an Argo CD Sync hook in wave -1'
+    Check ($j.metadata.annotations.'argocd.argoproj.io/hook-delete-policy' -eq 'BeforeHookCreation') 'db-roles is recreated on every sync (BeforeHookCreation)'
+    Check ($jc.image -match '^postgres:16-alpine@sha256:[0-9a-f]{64}$') "db-roles runs psql 16 pinned by digest (got '$($jc.image)')"
+    Check ($jenv.PGHOST -eq 'pg.example.com' -and $jenv.PGUSER -eq 'chargeflow' -and $jenv.PGDATABASE -eq 'chargeflow') 'db-roles connects to azure.postgresHost as chargeflow to database chargeflow'
+    Check ($jenv.PGSSLMODE -eq 'verify-full' -and $jenv.PGSSLROOTCERT -eq 'system') 'db-roles verifies the server certificate (verify-full, system CA bundle)'
+    Check (-not ("$($jc.args)" -match 'pw_[a-z]+=')) 'db-roles passes no password on the psql command line'
+    Check ($j.spec.template.spec.serviceAccountName -eq 'chargeflow' -and $j.spec.template.metadata.labels.'azure.workload.identity/use' -eq 'true') 'db-roles runs as the workload identity ServiceAccount'
+    $jcsi = @($j.spec.template.spec.volumes | Where-Object { $_.csi.volumeAttributes.secretProviderClass -eq 'chargeflow-backends' -and $_.csi.readOnly -eq $true })
+    Check ($jcsi.Count -eq 1) 'db-roles mounts the Key Vault CSI volume read-only'
+    Check ($jc.securityContext.readOnlyRootFilesystem -eq $true -and $jc.securityContext.allowPrivilegeEscalation -eq $false -and $j.spec.template.spec.securityContext.runAsNonRoot -eq $true) 'db-roles runs non-root with a read-only root filesystem'
+}
+$sqlCm = @(Get-Kind $docs 'ConfigMap' | Where-Object { $_.metadata.name -eq 'db-roles' })
+Check ($sqlCm.Count -eq 1 -and $sqlCm[0].data.'db-roles.sql' -match 'chargeflow_dashboard SET default_transaction_read_only') 'ConfigMap db-roles carries files/db-roles.sql'
+foreach ($k in 'ServiceAccount', 'SecretProviderClass') {
+    $o = @(Get-Kind $docs $k)
+    Check ($o.Count -eq 1 -and $o[0].metadata.annotations.'argocd.argoproj.io/sync-wave' -eq '-2') "$k is in sync wave -2, before the db-roles Job"
+}
+
 $spc = Get-Kind $docs 'SecretProviderClass'
 Check ($spc.Count -eq 1) 'one SecretProviderClass'
 $keys = @($spc.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
-Check (($keys -join ',') -eq 'api-token-sha256,db-password,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key,simulator-seed') "SecretProviderClass syncs chargeflow-backends with the seven keys (got $($keys -join ','))"
+Check (($keys -join ',') -eq 'api-token-sha256,db-password,db-password-anomaly,db-password-billing,db-password-dashboard,db-password-ocpi,db-password-session,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key,simulator-seed') "SecretProviderClass syncs chargeflow-backends with the twelve keys (got $($keys -join ','))"
 Check ($spc.spec.parameters.objects -match 'objectName: demo-token-sha256') 'SecretProviderClass objects list includes demo-token-sha256'
 Check ($spc.spec.parameters.objects -match 'objectName: simulator-seed') 'SecretProviderClass objects list includes simulator-seed'
 
@@ -358,7 +400,7 @@ $seedOff = @($depOff | ForEach-Object { $_.spec.template.spec.containers } | For
 Check ($seedOff.Count -eq 0) 'no env anywhere references DEMO_STATIONS_SEED or simulator-seed'
 $spcOff = Get-Kind $docsOff 'SecretProviderClass'
 $keysOff = @($spcOff.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
-Check (($keysOff -join ',') -eq 'api-token-sha256,db-password,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs the six keys (got $($keysOff -join ','))"
+Check (($keysOff -join ',') -eq 'api-token-sha256,db-password,db-password-anomaly,db-password-billing,db-password-dashboard,db-password-ocpi,db-password-session,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs the eleven keys (got $($keysOff -join ','))"
 Check ($spcOff.spec.parameters.objects -notmatch 'simulator-seed') 'SecretProviderClass objects list has no simulator-seed'
 $gwOff = (Get-Kind $docsOff 'NetworkPolicy') | Where-Object { $_.metadata.name -eq 'ocpp-gateway-ingress' }
 Check ($null -ne $gwOff -and @($gwOff.spec.ingress | ForEach-Object { $_.from } | Where-Object { $null -ne $_.podSelector }).Count -eq 0) 'ocpp-gateway NetworkPolicy has no station-simulator source'
@@ -371,6 +413,10 @@ $render = Invoke-HelmTemplate $noRegistry
 Check ((-not $render.Ok) -and $render.Out -match 'global.imageRegistry') 'values-azure.yaml without global.imageRegistry fails with a message naming it'
 $render = Invoke-HelmTemplate @('--set', 'ingress.enabled=true')
 Check ((-not $render.Ok) -and $render.Out -match 'ingress.host') 'ingress.enabled without ingress.host fails with a message naming it'
+$render = Invoke-HelmTemplate @('--set', 'db.serviceRoles.enabled=true', '--set', 'db.serviceRoles.host=pg')
+Check ((-not $render.Ok) -and $render.Out -match 'secrets.keyVault.enabled') 'db.serviceRoles without the Key Vault mount fails with a message naming secrets.keyVault.enabled'
+$render = Invoke-HelmTemplate ($azureArgs + @('--set', 'services.billing-service.dbRole=ledger'))
+Check ((-not $render.Ok) -and $render.Out -match 'dbRole values must be') 'a dbRole that files/db-roles.sql does not create fails the render'
 
 if ($failures.Count -gt 0) {
     Write-Host "`n$($failures.Count) check(s) failed"

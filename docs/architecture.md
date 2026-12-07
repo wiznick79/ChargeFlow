@@ -460,11 +460,16 @@ flowchart TB
   endpoints; none has a public endpoint (`scripts/terraform-policy-check.ps1` enforces it). The API
   server and Key Vault keep public endpoints with Entra RBAC (and an optional IP allow-list for the API
   server).
-- **Secrets:** Terraform writes `db-password`, `redis-key` and `kafka-jaas`; the operator writes the three
+- **Secrets:** Terraform writes `db-password` (the Postgres administrator's, used only by the `db-roles` Job), one
+  `db-password-<role>` per database service, `redis-key` and `kafka-jaas`; the operator writes the three
   token hashes (operator, OCPI partner, read-only demo) and, for the in-cluster demo simulator, the
-  `simulator-seed` (ADR 0019). The CSI driver syncs all of them (six, seven with the seed) into `chargeflow-backends` using the workload identity
+  `simulator-seed` (ADR 0019). The CSI driver syncs all of them (eleven, twelve with the seed) into `chargeflow-backends` using the workload identity
   federated to `chargeflow/chargeflow`. No secret is in git, values files or Terraform outputs (the
   Terraform state does contain the generated values and lives in an Entra-only storage account).
+- **Database access:** each database service logs in as its own Postgres role, which owns only its
+  schema; ocpi-service and the dashboard get read access to the schemas they read (ADR 0021). Every JDBC
+  connection checks the server certificate (`verify-full`). Every pod still shares one workload identity,
+  so code inside any pod could read every Key Vault secret (ADR 0021, Consequences).
 - **Pod network:** NetworkPolicies (ADR 0020) deny all ingress to the ChargeFlow pods except NGINX to
   the four Ingress backends and station-simulator to ocpp-gateway; kubelet probes come from the node.
   Egress is not restricted.

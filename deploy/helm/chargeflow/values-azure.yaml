@@ -15,8 +15,8 @@
 #   azure.eventHubsNamespace    namespace name without domain   [eventhubs_namespace]
 #
 # Secrets come from Key Vault through the CSI driver as the Kubernetes Secret `chargeflow-backends`
-# (keys db-password, redis-key, kafka-jaas, api-token-sha256, ocpi-token-sha256,
-# demo-token-sha256: the read-only demo token, accepted by api-dashboard only; and simulator-seed, only
+# (keys db-password: the administrator's, read only by the db-roles Job; db-password-<role> for the five
+# service roles; redis-key, kafka-jaas, api-token-sha256, ocpi-token-sha256, demo-token-sha256: the read-only demo token, accepted by api-dashboard only; and simulator-seed, only
 # while simulator.enabled). Nothing secret is in this file. Environment values below go through `tpl`
 # (templates/_service.tpl).
 
@@ -52,6 +52,11 @@ global:
 db:
   existingSecret: chargeflow-backends
   secretKey: db-password
+  # Each database service logs in as its own role (ADR 0021); the db-roles Job creates them before the
+  # services start, as the administrator `chargeflow` with db-password.
+  serviceRoles:
+    enabled: true
+    host: '{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}'
 
 simulator:
   enabled: true   # in-cluster demo stations; needs the Key Vault secret simulator-seed (runbook step 4)
@@ -105,9 +110,13 @@ x-secret-env:
     key: api-key
     optional: true
 
+# Postgres TLS (DB_URL below): sslmode=verify-full checks the server certificate's chain and host name;
+# DefaultJavaSSLFactory takes the trust anchors from the JRE's cacerts (the DigiCert and Microsoft roots
+# Azure's certificates chain to) instead of a root.crt file the image does not have.
+#
 # Hikari pool of the five database services (YAML merge key `<<: *dbPool` below). Postgres B_Standard_B1ms
 # allows 50 connections, 35 of them for users (Azure reserves 15; Terraform postgres_sku_name, ADR 0015):
-# 5 services x 3 x 2 (old + new pod while every Deployment surges at once in a sync) = 30 <= 35.
+# 5 services x 3 x 2 (old + new pod while every Deployment surges at once in a sync) + 1 (db-roles Job) = 31 <= 35.
 # Spring's default (10, all opened eagerly) would need 50-100. The load-test figure (session-service peaked at 3
 # active connections, docs/performance.md) predates Phase 3: it does not count the 6 listener threads (3 session +
 # 3 CDR spend), the admin endpoints and the reconciler. Pool 3 may need raising (and the sku, B2s) if the first-apply
@@ -154,7 +163,7 @@ services:
       # session-service's default listener concurrency is 6 (docs/performance.md), which needs a pool of about 12 (16 with the kind default, to leave room for the seeder, retention and admin).
       # Azure keeps 3 until the pool and postgres_sku_name (connection limit) have been reviewed together.
       SPRING_KAFKA_LISTENER_CONCURRENCY: "3"
-      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=session'
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory&currentSchema=session'
       AUTH_ENABLED: "true"           # /admin/**
       AUTH_TOKENS_0_NAME: operator
       AUTH_TOKENS_0_ROLES: admin,read
@@ -163,14 +172,14 @@ services:
   billing-service:
     env:
       <<: *dbPool
-      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=billing'
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory&currentSchema=billing'
     secretEnv: [*kafkaJaas]
 
   api-dashboard:
     nodePort: null
     env:
       <<: *dbPool
-      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&readOnlyMode=always'
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory&readOnlyMode=always'
       AUTH_ENABLED: "true"
       AUTH_TOKENS_0_NAME: operator
       AUTH_TOKENS_0_ROLES: admin,read
@@ -183,7 +192,7 @@ services:
   ocpi-service:
     env:
       <<: *dbPool
-      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=ocpi'
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory&currentSchema=ocpi'
       AUTH_ENABLED: "true"           # OCPI "Authorization: Token <base64>" (scheme set in its application.yml)
       AUTH_TOKENS_0_NAME: partner
       AUTH_TOKENS_0_ROLES: read
@@ -194,5 +203,5 @@ services:
   anomaly-service:
     env:
       <<: *dbPool
-      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=require&currentSchema=anomaly'
+      DB_URL: 'jdbc:postgresql://{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}:5432/chargeflow?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory&currentSchema=anomaly'
     secretEnv: [*kafkaJaas, *anthropic]
