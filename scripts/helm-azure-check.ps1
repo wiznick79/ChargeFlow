@@ -16,9 +16,13 @@
                       except station-simulator mounts the Key Vault CSI volume, runs as ServiceAccount
                       chargeflow and has the workload identity label; station-simulator has no CSI volume,
                       no workload identity label and no service account token; the
-                      SecretProviderClass syncs Secret chargeflow-backends with its seven keys (the six plus
+                      SecretProviderClass chargeflow-backends syncs its eleven keys (the ten plus
                       simulator-seed, which feeds STATION_PASSWORD_SEED of station-simulator and
                       DEMO_STATIONS_SEED of session-service, and no AUTH_* or token key reaches the simulator);
+                      no service pod can mount db-password (ADR 0022): only the db-roles Job, as its own
+                      ServiceAccount chargeflow-db-admin (its own client id), mounts the SecretProviderClass
+                      chargeflow-db-admin (db-admin vault, no secretObjects); every other pod template mounts
+                      only classes whose objects lack db-password and runs as another ServiceAccount;
                       api-dashboard alone gets the read-only demo token (AUTH_TOKENS_1_*, key
                       demo-token-sha256) and AUTH_OPEN_PATHS for the dashboard files, no other
                       Deployment references that key;
@@ -35,7 +39,8 @@
                       six Secret keys and no simulator-seed, no station-simulator source on ocpp-gateway;
       both:           every container of every Deployment has readOnlyRootFilesystem: true;
       fail-fast:      the Azure values without global.imageRegistry, and ingress.enabled without
-                      ingress.host, refuse to render.
+                      ingress.host, refuse to render; so do db-password in secrets.keyVault.objects, the
+                      services' client id reused for the db-roles Job, and a missing db-admin client id.
 
     Uses helm and yq from PATH when installed (both are preinstalled on GitHub's ubuntu runners);
     otherwise runs them through Docker (alpine/helm, mikefarah/yq). Needs pwsh 7.
@@ -57,6 +62,8 @@ $azureArgs = @(
     '--set', 'secrets.keyVault.name=kv'
     '--set', 'secrets.keyVault.tenantId=00000000-0000-0000-0000-000000000000'
     '--set', 'secrets.keyVault.clientId=00000000-0000-0000-0000-000000000000'
+    '--set', 'db.serviceRoles.keyVault.name=dbkv'
+    '--set', 'db.serviceRoles.keyVault.clientId=22222222-2222-2222-2222-222222222222'
     '--set', 'azure.postgresHost=pg.example.com'
     '--set', 'azure.redisHost=redis.example.com'
     '--set', 'azure.eventHubsNamespace=ns'
@@ -274,24 +281,69 @@ if ($job.Count -eq 1) {
     Check ($jenv.PGHOST -eq 'pg.example.com' -and $jenv.PGUSER -eq 'chargeflow' -and $jenv.PGDATABASE -eq 'chargeflow') 'db-roles connects to azure.postgresHost as chargeflow to database chargeflow'
     Check ($jenv.PGSSLMODE -eq 'verify-full' -and $jenv.PGSSLROOTCERT -eq 'system') 'db-roles verifies the server certificate (verify-full, system CA bundle)'
     Check (-not ("$($jc.args)" -match 'pw_[a-z]+=')) 'db-roles passes no password on the psql command line'
-    Check ($j.spec.template.spec.serviceAccountName -eq 'chargeflow' -and $j.spec.template.metadata.labels.'azure.workload.identity/use' -eq 'true') 'db-roles runs as the workload identity ServiceAccount'
-    $jcsi = @($j.spec.template.spec.volumes | Where-Object { $_.csi.volumeAttributes.secretProviderClass -eq 'chargeflow-backends' -and $_.csi.readOnly -eq $true })
-    Check ($jcsi.Count -eq 1) 'db-roles mounts the Key Vault CSI volume read-only'
+    Check ($j.spec.template.spec.serviceAccountName -eq 'chargeflow-db-admin' -and $j.spec.template.metadata.labels.'azure.workload.identity/use' -eq 'true') 'db-roles runs as its own workload identity ServiceAccount chargeflow-db-admin'
+    $jcsi = @($j.spec.template.spec.volumes | Where-Object { $null -ne $_.csi })
+    Check ($jcsi.Count -eq 1 -and $jcsi[0].csi.volumeAttributes.secretProviderClass -eq 'chargeflow-db-admin' -and $jcsi[0].csi.readOnly -eq $true) 'db-roles mounts only the db-admin SecretProviderClass, read-only'
     Check ($jc.securityContext.readOnlyRootFilesystem -eq $true -and $jc.securityContext.allowPrivilegeEscalation -eq $false -and $j.spec.template.spec.securityContext.runAsNonRoot -eq $true) 'db-roles runs non-root with a read-only root filesystem'
 }
 $sqlCm = @(Get-Kind $docs 'ConfigMap' | Where-Object { $_.metadata.name -eq 'db-roles' })
 Check ($sqlCm.Count -eq 1 -and $sqlCm[0].data.'db-roles.sql' -match 'chargeflow_dashboard SET default_transaction_read_only') 'ConfigMap db-roles carries files/db-roles.sql'
+$expectedPair = @{ ServiceAccount = 'chargeflow,chargeflow-db-admin'; SecretProviderClass = 'chargeflow-backends,chargeflow-db-admin' }
 foreach ($k in 'ServiceAccount', 'SecretProviderClass') {
     $o = @(Get-Kind $docs $k)
-    Check ($o.Count -eq 1 -and $o[0].metadata.annotations.'argocd.argoproj.io/sync-wave' -eq '-2') "$k is in sync wave -2, before the db-roles Job"
+    $names = @($o | ForEach-Object { $_.metadata.name } | Sort-Object)
+    Check (($names -join ',') -eq $expectedPair[$k]) "$k objects are exactly $($expectedPair[$k]): the services' and the db-roles Job's (got $($names -join ','))"
+    Check (@($o | Where-Object { $_.metadata.annotations.'argocd.argoproj.io/sync-wave' -ne '-2' }).Count -eq 0) "every $k is in sync wave -2, before the db-roles Job"
 }
 
-$spc = Get-Kind $docs 'SecretProviderClass'
-Check ($spc.Count -eq 1) 'one SecretProviderClass'
+$spc = @(Get-Kind $docs 'SecretProviderClass' | Where-Object { $_.metadata.name -eq 'chargeflow-backends' })
+Check ($spc.Count -eq 1) 'one SecretProviderClass chargeflow-backends for the services'
 $keys = @($spc.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
-Check (($keys -join ',') -eq 'api-token-sha256,db-password,db-password-anomaly,db-password-billing,db-password-dashboard,db-password-ocpi,db-password-session,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key,simulator-seed') "SecretProviderClass syncs chargeflow-backends with the twelve keys (got $($keys -join ','))"
+Check (($keys -join ',') -eq 'api-token-sha256,db-password-anomaly,db-password-billing,db-password-dashboard,db-password-ocpi,db-password-session,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key,simulator-seed') "SecretProviderClass syncs chargeflow-backends with the eleven keys, no db-password (got $($keys -join ','))"
 Check ($spc.spec.parameters.objects -match 'objectName: demo-token-sha256') 'SecretProviderClass objects list includes demo-token-sha256'
 Check ($spc.spec.parameters.objects -match 'objectName: simulator-seed') 'SecretProviderClass objects list includes simulator-seed'
+
+# ADR 0022: no service pod can mount db-password. The administrator's password is only in the db-admin
+# vault; its class is mounted by the db-roles Job alone, as the one ServiceAccount federated to the
+# db-admin identity, and syncs no Kubernetes Secret.
+function Get-SpcObjects($Class) {
+    @([regex]::Matches("$($Class.spec.parameters.objects)", '(?m)objectName:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value })
+}
+$adminSpc = @(Get-Kind $docs 'SecretProviderClass' | Where-Object { $_.metadata.name -eq 'chargeflow-db-admin' })
+Check ($adminSpc.Count -eq 1) 'one SecretProviderClass chargeflow-db-admin for the db-roles Job'
+if ($adminSpc.Count -eq 1) {
+    $a = $adminSpc[0]
+    Check ($null -eq $a.spec.secretObjects) 'chargeflow-db-admin syncs no Kubernetes Secret (no secretObjects)'
+    Check ($a.spec.parameters.keyvaultName -eq 'dbkv') "chargeflow-db-admin reads the db-admin vault (got '$($a.spec.parameters.keyvaultName)')"
+    Check ($a.spec.parameters.clientID -eq '22222222-2222-2222-2222-222222222222') "chargeflow-db-admin reads as the db-admin identity (got '$($a.spec.parameters.clientID)')"
+    $adminObjects = @(Get-SpcObjects $a | Sort-Object)
+    Check (($adminObjects -join ',') -eq 'db-password,db-password-anomaly,db-password-billing,db-password-dashboard,db-password-ocpi,db-password-session') "chargeflow-db-admin holds db-password and the five role passwords (got $($adminObjects -join ','))"
+}
+$saClient = @{}
+foreach ($o in Get-Kind $docs 'ServiceAccount') { $saClient[$o.metadata.name] = $o.metadata.annotations.'azure.workload.identity/client-id' }
+Check ($saClient['chargeflow-db-admin'] -eq '22222222-2222-2222-2222-222222222222') 'ServiceAccount chargeflow-db-admin carries the db-admin client id'
+Check ($saClient['chargeflow'] -ne $saClient['chargeflow-db-admin']) 'the services and the db-roles Job have different client ids'
+$spcWithAdmin = @(Get-Kind $docs 'SecretProviderClass' | Where-Object { (Get-SpcObjects $_) -contains 'db-password' } | ForEach-Object { $_.metadata.name })
+Check (($spcWithAdmin -join ',') -eq 'chargeflow-db-admin') "only chargeflow-db-admin lists db-password (got $($spcWithAdmin -join ','))"
+$adminSaClient = $saClient['chargeflow-db-admin']
+$workloads = @($docs | Where-Object { $_.kind -in 'Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob', 'Pod' })
+foreach ($w in $workloads) {
+    $podSpec = switch ($w.kind) { 'Pod' { $w.spec } 'CronJob' { $w.spec.jobTemplate.spec.template.spec } default { $w.spec.template.spec } }
+    $label = "$($w.kind)/$($w.metadata.name)"
+    $classes = @($podSpec.volumes | Where-Object { $null -ne $_.csi } | ForEach-Object { $_.csi.volumeAttributes.secretProviderClass })
+    $mountsAdmin = @($classes | Where-Object { $spcWithAdmin -contains $_ }).Count -gt 0
+    $runsAsAdmin = ($podSpec.serviceAccountName -eq 'chargeflow-db-admin') -or ($podSpec.serviceAccountName -and $saClient[$podSpec.serviceAccountName] -eq $adminSaClient)
+    if ($label -eq 'Job/db-roles') {
+        Check ($mountsAdmin -and $runsAsAdmin) "$label mounts db-password as the db-admin identity"
+    } else {
+        Check (-not $mountsAdmin) "$label mounts no SecretProviderClass holding db-password"
+        Check (-not $runsAsAdmin) "$label does not run as the db-admin ServiceAccount or identity"
+    }
+}
+foreach ($d in $deployments) {
+    $refs = @($d.spec.template.spec.containers | ForEach-Object { $_.env; $_.envFrom } | Where-Object { $_.valueFrom.secretKeyRef.key -eq 'db-password' -or $_.secretRef })
+    Check ($refs.Count -eq 0) "$($d.metadata.name) has no secretKeyRef to db-password and no envFrom Secret"
+}
 
 # In-cluster simulator: derives the station passwords from the seed; no token of any kind.
 $sim = $deployments | Where-Object { $_.metadata.name -eq 'station-simulator' }
@@ -325,9 +377,8 @@ $seedHolders = @($deployments | Where-Object { @($_.spec.template.spec.container
 Check (($seedHolders -join ',') -eq 'session-service') "DEMO_STATIONS_SEED is set on session-service only (got $($seedHolders -join ','))"
 $sessSeed = @((($deployments | Where-Object { $_.metadata.name -eq 'session-service' }).spec.template.spec.containers[0].env) | Where-Object { $_.name -eq 'DEMO_STATIONS_SEED' -and $_.valueFrom.secretKeyRef.name -eq 'chargeflow-backends' -and $_.valueFrom.secretKeyRef.key -eq 'simulator-seed' })
 Check ($sessSeed.Count -eq 1) 'session-service DEMO_STATIONS_SEED comes from Secret chargeflow-backends key simulator-seed'
-$sa = Get-Kind $docs 'ServiceAccount'
-Check ($sa.Count -eq 1 -and $sa[0].metadata.name -eq 'chargeflow' -and
-       $sa[0].metadata.annotations.'azure.workload.identity/client-id' -eq '00000000-0000-0000-0000-000000000000') 'ServiceAccount chargeflow carries the workload identity client id'
+$sa = @(Get-Kind $docs 'ServiceAccount' | Where-Object { $_.metadata.name -eq 'chargeflow' })
+Check ($sa.Count -eq 1 -and $sa[0].metadata.annotations.'azure.workload.identity/client-id' -eq '00000000-0000-0000-0000-000000000000') 'ServiceAccount chargeflow carries the workload identity client id'
 
 # NetworkPolicies (ADR 0020): default-deny ingress for every service pod; the ingress controller
 # namespace reaches exactly the Ingress backends, station-simulator reaches only ocpp-gateway, each on
@@ -398,9 +449,9 @@ Check (($namesOff -join ',') -eq (($azureModulesNoSim | Sort-Object) -join ','))
 Check ($namesOff -notcontains 'station-simulator') 'no station-simulator Deployment'
 $seedOff = @($depOff | ForEach-Object { $_.spec.template.spec.containers } | ForEach-Object { $_.env } | Where-Object { $_.name -eq 'DEMO_STATIONS_SEED' -or $_.valueFrom.secretKeyRef.key -eq 'simulator-seed' })
 Check ($seedOff.Count -eq 0) 'no env anywhere references DEMO_STATIONS_SEED or simulator-seed'
-$spcOff = Get-Kind $docsOff 'SecretProviderClass'
+$spcOff = @(Get-Kind $docsOff 'SecretProviderClass' | Where-Object { $_.metadata.name -eq 'chargeflow-backends' })
 $keysOff = @($spcOff.spec.secretObjects | Where-Object { $_.secretName -eq 'chargeflow-backends' } | ForEach-Object { $_.data.key } | Sort-Object)
-Check (($keysOff -join ',') -eq 'api-token-sha256,db-password,db-password-anomaly,db-password-billing,db-password-dashboard,db-password-ocpi,db-password-session,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs the eleven keys (got $($keysOff -join ','))"
+Check (($keysOff -join ',') -eq 'api-token-sha256,db-password-anomaly,db-password-billing,db-password-dashboard,db-password-ocpi,db-password-session,demo-token-sha256,kafka-jaas,ocpi-token-sha256,redis-key') "SecretProviderClass syncs the ten keys (got $($keysOff -join ','))"
 Check ($spcOff.spec.parameters.objects -notmatch 'simulator-seed') 'SecretProviderClass objects list has no simulator-seed'
 $gwOff = (Get-Kind $docsOff 'NetworkPolicy') | Where-Object { $_.metadata.name -eq 'ocpp-gateway-ingress' }
 Check ($null -ne $gwOff -and @($gwOff.spec.ingress | ForEach-Object { $_.from } | Where-Object { $null -ne $_.podSelector }).Count -eq 0) 'ocpp-gateway NetworkPolicy has no station-simulator source'
@@ -417,6 +468,14 @@ $render = Invoke-HelmTemplate @('--set', 'db.serviceRoles.enabled=true', '--set'
 Check ((-not $render.Ok) -and $render.Out -match 'secrets.keyVault.enabled') 'db.serviceRoles without the Key Vault mount fails with a message naming secrets.keyVault.enabled'
 $render = Invoke-HelmTemplate ($azureArgs + @('--set', 'services.billing-service.dbRole=ledger'))
 Check ((-not $render.Ok) -and $render.Out -match 'dbRole values must be') 'a dbRole that files/db-roles.sql does not create fails the render'
+$render = Invoke-HelmTemplate ($azureArgs + @('--set', 'secrets.keyVault.objects={db-password,redis-key}'))
+Check ((-not $render.Ok) -and $render.Out -match 'must not list db-password') 'db-password in the services'' SecretProviderClass objects fails the render (ADR 0022)'
+$render = Invoke-HelmTemplate ($azureArgs + @('--set', 'db.serviceRoles.keyVault.clientId=00000000-0000-0000-0000-000000000000'))
+Check ((-not $render.Ok) -and $render.Out -match 'must differ from secrets.keyVault.clientId') 'the services'' client id reused for the db-roles Job fails the render'
+$render = Invoke-HelmTemplate ($azureArgs + @('--set', 'db.serviceRoles.keyVault.clientId='))
+Check ((-not $render.Ok) -and $render.Out -match 'db.serviceRoles.keyVault.clientId is required') 'a missing db-admin client id fails the render'
+$render = Invoke-HelmTemplate ($azureArgs + @('--set', 'db.serviceRoles.keyVault.serviceAccountName=chargeflow'))
+Check ((-not $render.Ok) -and $render.Out -match 'serviceAccountName must differ') 'the services'' ServiceAccount reused for the db-roles Job fails the render'
 
 if ($failures.Count -gt 0) {
     Write-Host "`n$($failures.Count) check(s) failed"

@@ -10,15 +10,18 @@
 #   secrets.keyVault.name       [key_vault_name]
 #   secrets.keyVault.tenantId   [tenant_id]
 #   secrets.keyVault.clientId   [workload_identity_client_id]
+#   db.serviceRoles.keyVault.name      [db_admin_key_vault_name]
+#   db.serviceRoles.keyVault.clientId  [db_admin_identity_client_id]
 #   azure.postgresHost          [postgres_fqdn]
 #   azure.redisHost             [redis_host]
 #   azure.eventHubsNamespace    namespace name without domain   [eventhubs_namespace]
 #
 # Secrets come from Key Vault through the CSI driver as the Kubernetes Secret `chargeflow-backends`
-# (keys db-password: the administrator's, read only by the db-roles Job; db-password-<role> for the five
-# service roles; redis-key, kafka-jaas, api-token-sha256, ocpi-token-sha256, demo-token-sha256: the read-only demo token, accepted by api-dashboard only; and simulator-seed, only
-# while simulator.enabled). Nothing secret is in this file. Environment values below go through `tpl`
-# (templates/_service.tpl).
+# (keys db-password-<role> for the five service roles; redis-key, kafka-jaas, api-token-sha256,
+# ocpi-token-sha256, demo-token-sha256: the read-only demo token, accepted by api-dashboard only; and
+# simulator-seed, only while simulator.enabled). The administrator's db-password is not among them: it is
+# in the db-admin vault, which only the db-roles Job mounts, as its own identity (ADR 0022). Nothing secret
+# is in this file. Environment values below go through `tpl` (templates/_service.tpl).
 
 azure:
   postgresHost: ""
@@ -47,16 +50,20 @@ global:
     REDIS_PORT: "10000"
     SPRING_DATA_REDIS_SSL_ENABLED: "true"
 
-# DB_PASSWORD of every database service from the synced Secret. `chargeflow-backends` here and in the
-# x-secret-env anchors below must equal secrets.keyVault.syncedSecretName (values.yaml default).
+# DB_PASSWORD of every database service from the synced Secret (key db-password-<dbRole>).
+# `chargeflow-backends` here and in the x-secret-env anchors below must equal
+# secrets.keyVault.syncedSecretName (values.yaml default).
 db:
   existingSecret: chargeflow-backends
-  secretKey: db-password
+  secretKey: db-password   # the administrator's, in the db-admin vault; read by the db-roles Job only
   # Each database service logs in as its own role (ADR 0021); the db-roles Job creates them before the
-  # services start, as the administrator `chargeflow` with db-password.
+  # services start, as the administrator `chargeflow`, with its own identity and vault (ADR 0022).
   serviceRoles:
     enabled: true
     host: '{{ required "azure.postgresHost is required (Terraform output postgres_fqdn)" .Values.azure.postgresHost }}'
+    keyVault:
+      name: ""       # db_admin_key_vault_name
+      clientId: ""   # db_admin_identity_client_id
 
 simulator:
   enabled: true   # in-cluster demo stations; needs the Key Vault secret simulator-seed (runbook step 4)

@@ -2,7 +2,7 @@
 # yields the Applications cert-manager (wave -2), cluster-issuer (wave -1) and chargeflow (wave 0).
 #
 # This file is NOT applied by hand and carries no environment values. deploy/terraform/addons reads it,
-# adds spec.source.helm.valuesObject (the eight per-environment values from the Terraform outputs of
+# adds spec.source.helm.valuesObject (the ten per-environment values from the Terraform outputs of
 # deploy/terraform and the ACME settings of the addons root) and installs it through the argocd-apps
 # chart. Editing it here changes the root app on the next `terraform apply` of the addons root.
 apiVersion: argoproj.io/v1alpha1

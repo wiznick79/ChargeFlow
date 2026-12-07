@@ -6,7 +6,7 @@
 repoURL: https://github.com/wiznick79/ChargeFlow.git
 targetRevision: main
 
-# Becomes the eight helm.parameters of the chargeflow Application (values-azure.yaml header).
+# Becomes the ten helm.parameters of the chargeflow Application (values-azure.yaml header).
 environment:
   imageRegistry: ""        # global.imageRegistry        <- acr_login_server
   ingressHost: ""          # ingress.host                <- addons: <dns_label>.<location>.cloudapp.azure.com
@@ -14,6 +14,9 @@ environment:
     name: ""               # secrets.keyVault.name       <- key_vault_name
     tenantId: ""           # secrets.keyVault.tenantId   <- tenant_id
     clientId: ""           # secrets.keyVault.clientId   <- workload_identity_client_id
+  dbAdmin:                 # the db-roles Job's own vault and identity (ADR 0022)
+    keyVaultName: ""       # db.serviceRoles.keyVault.name      <- db_admin_key_vault_name
+    clientId: ""           # db.serviceRoles.keyVault.clientId  <- db_admin_identity_client_id
   postgresHost: ""         # azure.postgresHost          <- postgres_fqdn
   redisHost: ""            # azure.redisHost             <- redis_host
   eventHubsNamespace: ""   # azure.eventHubsNamespace    <- eventhubs_namespace

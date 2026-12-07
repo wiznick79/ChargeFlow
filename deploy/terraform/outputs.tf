@@ -56,8 +56,18 @@ output "key_vault_id" {
 }
 
 output "workload_identity_client_id" {
-  description = "Client id of the identity federated to ServiceAccount chargeflow/chargeflow (values-azure.yaml secrets.keyVault.clientId)."
+  description = "Client id of the services' identity, federated to ServiceAccount chargeflow/chargeflow (values-azure.yaml secrets.keyVault.clientId)."
   value       = module.identity.workload_client_id
+}
+
+output "db_admin_key_vault_name" {
+  description = "Name of the db-admin Key Vault, readable only by the db-roles Job (values-azure.yaml db.serviceRoles.keyVault.name, ADR 0022)."
+  value       = module.keyvault_db_admin.name
+}
+
+output "db_admin_identity_client_id" {
+  description = "Client id of the identity federated to ServiceAccount chargeflow/chargeflow-db-admin (values-azure.yaml db.serviceRoles.keyVault.clientId)."
+  value       = module.identity.db_admin_client_id
 }
 
 output "github_oidc_client_id" {
@@ -91,8 +101,9 @@ output "private_dns_zone_ids" {
   value       = module.network.private_dns_zone_ids
 }
 
-# Data services (Task 9). Host names only: the password, access key and connection string are written
-# to Key Vault (db-password, redis-key, kafka-jaas) inside the modules and are never outputs.
+# Data services (Task 9). Host names only: the passwords, access key and connection string are written
+# to Key Vault (db-password and its role copies to the db-admin vault; db-password-<role>, redis-key,
+# kafka-jaas to the main vault) inside the modules and are never outputs.
 output "postgres_fqdn" {
   description = "PostgreSQL Flexible Server FQDN, private DNS only (values-azure.yaml azure.postgresHost)."
   value       = module.postgres.fqdn

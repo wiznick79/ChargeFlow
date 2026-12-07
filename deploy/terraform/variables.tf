@@ -78,8 +78,24 @@ variable "workload_service_account" {
   default     = "chargeflow"
 }
 
+variable "db_admin_service_account" {
+  description = "ServiceAccount of the chart's db-roles Job (values.yaml db.serviceRoles.keyVault.serviceAccountName), federated to the db-admin identity (ADR 0022). Must differ from workload_service_account."
+  type        = string
+  default     = "chargeflow-db-admin"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", var.db_admin_service_account))
+    error_message = "db_admin_service_account must be a Kubernetes name: lowercase letters, digits and hyphens."
+  }
+
+  validation {
+    condition     = var.db_admin_service_account != var.workload_service_account
+    error_message = "db_admin_service_account must differ from workload_service_account: the services must not get the db-admin identity."
+  }
+}
+
 variable "key_vault_purge_protection_enabled" {
-  description = "Key Vault purge protection. Cannot be turned off once on; `terraform destroy` then leaves the vault soft-deleted for key_vault_soft_delete_retention_days (README, Destroy)."
+  description = "Purge protection of both Key Vaults. Cannot be turned off once on; `terraform destroy` then leaves the vault soft-deleted for key_vault_soft_delete_retention_days (README, Destroy)."
   type        = bool
   default     = true
 }

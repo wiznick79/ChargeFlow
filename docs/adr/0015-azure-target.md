@@ -88,7 +88,7 @@ Key Vault secrets (written by Terraform / the operator)
 
 | Key Vault secret = Secret key | Content | Env | Services |
 |---|---|---|---|
-| `db-password` | Postgres password | `DB_PASSWORD` (chart's `db.existingSecret`/`db.secretKey`) | session, billing, api-dashboard, ocpi, anomaly. Since [ADR 0021](0021-postgres-service-roles.md) only the `db-roles` Job reads it; each service reads its own `db-password-<role>` |
+| `db-password` | Postgres password | `DB_PASSWORD` (chart's `db.existingSecret`/`db.secretKey`) | session, billing, api-dashboard, ocpi, anomaly. Since [ADR 0021](0021-postgres-service-roles.md) only the `db-roles` Job reads it; each service reads its own `db-password-<role>`. Since [ADR 0022](0022-db-admin-identity.md) it is in a separate db-admin vault that only the Job's own identity reads |
 | `redis-key` | Managed Redis access key | `SPRING_DATA_REDIS_PASSWORD` | ocpp-gateway, session, api-dashboard, ocpi |
 | `kafka-jaas` | `org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="<Event Hubs connection string>";` | `SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG` | ocpp-gateway, session, billing, anomaly |
 | `api-token-sha256` | SHA-256 hex of the operator token (roles `admin,read`) | `AUTH_TOKENS_0_SHA256` | session, api-dashboard |

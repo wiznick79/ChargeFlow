@@ -28,6 +28,21 @@ variable "workload_subject" {
   }
 }
 
+variable "db_admin_identity_name" {
+  description = "Name of the identity used by the db-roles Job (ADR 0022)."
+  type        = string
+}
+
+variable "db_admin_subject" {
+  description = "Token subject of the db-roles Job's ServiceAccount, system:serviceaccount:<namespace>:<name>. Must differ from workload_subject."
+  type        = string
+
+  validation {
+    condition     = can(regex("^system:serviceaccount:[a-z0-9-]+:[a-z0-9-]+$", var.db_admin_subject))
+    error_message = "db_admin_subject must be system:serviceaccount:<namespace>:<name>."
+  }
+}
+
 variable "github_identity_name" {
   description = "Name of the identity GitHub Actions logs in as."
   type        = string

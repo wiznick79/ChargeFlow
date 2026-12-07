@@ -1,5 +1,6 @@
 # Key Vault in RBAC mode (no access policies). Secrets Officer for whoever runs Terraform (writes the
-# secrets), Secrets User for the chart's workload identity (the CSI driver reads them).
+# secrets), Secrets User for the identities the CSI driver reads them as. Used twice by the root: the main
+# vault (services' identity) and the db-admin vault (db-roles Job's identity, ADR 0022).
 
 resource "azurerm_key_vault" "this" {
   #checkov:skip=CKV_AZURE_189:Public network access stays on: the operator writes secrets from outside the VNet; every request still needs an Entra token and an RBAC role. A private endpoint plus firewall is a follow-up.

@@ -571,6 +571,8 @@ certificate; `-Stop` removes them; it rotates the secrets of `CF-001`..`CF-00N`,
   logs in as its own role, which owns only its own schema; ocpi-service and the dashboard only read what they
   read. The Argo CD hook Job `db-roles` creates the roles before the services start, and the JDBC
   connections check the server certificate (`sslmode=verify-full`). kind keeps the single local login.
+  The Job runs as its own workload identity and reads the administrator password from a Key Vault of its
+  own, so no service pod can mount it ([ADR 0022](docs/adr/0022-db-admin-identity.md)).
 - **NetworkPolicies** ([ADR 0020](docs/adr/0020-network-policies.md)): `networkPolicy.enabled` (on in
   `values-azure.yaml`; AKS enforces them with Cilium) denies all ingress to the ChargeFlow pods except
   NGINX to the four Ingress backends and station-simulator to ocpp-gateway (plus Prometheus when the
