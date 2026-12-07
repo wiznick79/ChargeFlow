@@ -1,6 +1,6 @@
 package dev.chargeflow.billing.processing;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import tools.jackson.core.JacksonException;
 import dev.chargeflow.billing.domain.NoApplicableTariffException;
 import dev.chargeflow.billing.domain.PoisonEventException;
 import dev.chargeflow.billing.domain.Price;
@@ -82,7 +82,7 @@ public class BillingService {
         try {
             outbox.insert(Topics.CDR_CREATED, session.sessionId().toString(),
                     ChargeFlowJson.mapper().writeValueAsString(announcement));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Cannot serialize ChargeDetailRecord", e);
         }
         log.info("Billed session {} on {}: {} Wh = {} {} (tariff v{})", session.sessionId(), session.stationId(),

@@ -1,6 +1,6 @@
 package dev.chargeflow.anomaly.persistence;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import tools.jackson.core.JacksonException;
 import dev.chargeflow.anomaly.domain.Finding;
 import dev.chargeflow.anomaly.explain.ExplanationStore;
 import dev.chargeflow.common.json.ChargeFlowJson;
@@ -35,7 +35,7 @@ public class AnomalyRepository implements ExplanationStore {
         String detail;
         try {
             detail = ChargeFlowJson.mapper().writeValueAsString(finding.detail());
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Cannot serialize the detail of " + finding.rule(), e);
         }
         return jdbc.sql("""

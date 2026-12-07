@@ -2,9 +2,9 @@ package dev.chargeflow.session.config;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
-import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
-import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.StandardEnvironment;
@@ -51,7 +51,7 @@ class EventHubsEnvBindingTest {
     /** application.yml through Boot's config data loading, plus the given map as the OS environment. */
     private static ApplicationContextRunner runnerWithEnv(Map<String, Object> env) {
         return new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class, RedisAutoConfiguration.class))
+                .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class, DataRedisAutoConfiguration.class))
                 .withInitializer(context -> context.getEnvironment().getPropertySources().replace(
                         StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
                         new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, env)))
@@ -86,7 +86,7 @@ class EventHubsEnvBindingTest {
     @Test
     void redisEnvironmentBindsTlsPortAndPassword() {
         runnerWithEnv(azureEnv()).run(context -> {
-            RedisProperties redis = context.getBean(RedisProperties.class);
+            DataRedisProperties redis = context.getBean(DataRedisProperties.class);
             assertThat(redis.getHost()).isEqualTo("redis.example.com");
             assertThat(redis.getPort()).isEqualTo(10000);
             assertThat(redis.getPassword()).isEqualTo("redis-key-value");
@@ -101,7 +101,7 @@ class EventHubsEnvBindingTest {
             KafkaAdmin admin = context.getBean(KafkaAdmin.class);
             assertThat(ReflectionTestUtils.getField(admin, "autoCreate")).isEqualTo(true);
             assertThat(admin.getConfigurationProperties()).doesNotContainKeys("security.protocol", "sasl.jaas.config");
-            RedisProperties redis = context.getBean(RedisProperties.class);
+            DataRedisProperties redis = context.getBean(DataRedisProperties.class);
             assertThat(redis.getPort()).isEqualTo(6379);
             assertThat(redis.getSsl().isEnabled()).isFalse();
         });

@@ -1,6 +1,6 @@
 package dev.chargeflow.simulator;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.ocpp.OcppFrame;
 import dev.chargeflow.common.ocpp.OcppFrameCodec;
 import dev.chargeflow.common.ocpp.OcppPayloads;

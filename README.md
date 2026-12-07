@@ -7,7 +7,7 @@ An event-driven backend for an EV charging network. Simulated stations speak a s
 **OCPP 1.6J** protocol; the backend turns messages into charging sessions and priced charge detail
 records (CDRs), keeps live station state in Redis, and exposes a REST API and a small dashboard.
 
-Built with Java 21, Spring Boot 3.5, Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
+Built with Java 21, Spring Boot 4.2 (Spring Framework 7.1, Jackson 3), Kafka (KRaft), PostgreSQL 16, Redis and Testcontainers.
 
 **Want the picture first?** Open [docs/architecture-map.html](docs/architecture-map.html) in a browser:
 an interactive system map, a walk through one charging session, the topics and tables, what happens
@@ -609,8 +609,8 @@ actions, the Maven dependencies and the base images. `.github/workflows/images.y
   On pushes to `main` only, the job then pushes `ghcr.io/<owner>/chargeflow-<module>:<sha>` and
   `:main`; pull requests build and scan but never log in or push. Only this job has `packages: write`.
   The pushed image is the scanned one (re-tagged, not rebuilt). Fixable findings in the Spring Boot BOM
-  are patched by version overrides in the root `pom.xml` (Jackson, Netty, Tomcat, PostgreSQL driver,
-  lz4, snappy); the few findings with no fix on the supported line are listed in `.trivyignore`, each
+  are patched by version overrides in the root `pom.xml` (currently lz4 and snappy, which kafka-clients
+  pulls in; Boot 4.2 already ships fixed Jackson, Netty, Tomcat and PostgreSQL driver versions); the few findings with no fix on the supported line are listed in `.trivyignore`, each
   with its reason and a review-by date. Once the Azure repository variables exist, the same scanned
   image is also pushed to ACR as `<acr>/chargeflow-<module>:<sha>` (OIDC login, no stored secret).
 - **promote** (pushes to `main` with the Azure variables set): after every image is in ACR, commits the

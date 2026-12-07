@@ -1,7 +1,8 @@
 package dev.chargeflow.gateway;
 
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
-import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.Topics;
 import dev.chargeflow.common.event.MeterValuesReceived;
 import dev.chargeflow.common.event.StationBooted;
@@ -42,7 +43,8 @@ import static org.awaitility.Awaitility.await;
 
 /** gateway → Kafka: a real WebSocket station against the real app with Kafka and Redis containers. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@AutoConfigureObservability
+@AutoConfigureMetrics
+@AutoConfigureTracing
 @Testcontainers
 class OcppGatewayIT {
 
@@ -133,14 +135,14 @@ class OcppGatewayIT {
             client.send("[2,\"b1\",\"BootNotification\",{\"chargePointVendor\":\"Acme\",\"chargePointModel\":\"AC22\"}]");
             JsonNode boot = json(client.next());
             assertThat(boot.get(0).asInt()).isEqualTo(3);
-            assertThat(boot.get(1).asText()).isEqualTo("b1");
-            assertThat(boot.get(2).get("status").asText()).isEqualTo("Accepted");
+            assertThat(boot.get(1).asString()).isEqualTo("b1");
+            assertThat(boot.get(2).get("status").asString()).isEqualTo("Accepted");
 
             client.send("[2,\"s1\",\"StatusNotification\",{\"connectorId\":1,\"errorCode\":\"NoError\",\"status\":\"Preparing\"}]");
             assertThat(json(client.next()).get(0).asInt()).isEqualTo(3);
 
             client.send("[2,\"a1\",\"Authorize\",{\"idTag\":\"CARD-OK\"}]");
-            assertThat(json(client.next()).get(2).at("/idTagInfo/status").asText()).isEqualTo("Accepted");
+            assertThat(json(client.next()).get(2).at("/idTagInfo/status").asString()).isEqualTo("Accepted");
 
             client.send("[2,\"t1\",\"StartTransaction\",{\"connectorId\":1,\"idTag\":\"CARD-OK\",\"meterStart\":1000,\"timestamp\":\"2026-03-01T10:00:00Z\"}]");
             long txId = json(client.next()).get(2).get("transactionId").asLong();
@@ -187,16 +189,16 @@ class OcppGatewayIT {
             client.send("this is not json");
             JsonNode garbage = json(client.next());
             assertThat(garbage.get(0).asInt()).isEqualTo(4);
-            assertThat(garbage.get(1).asText()).isEqualTo("-1");
-            assertThat(garbage.get(2).asText()).isEqualTo("FormationViolation");
+            assertThat(garbage.get(1).asString()).isEqualTo("-1");
+            assertThat(garbage.get(2).asString()).isEqualTo("FormationViolation");
 
             client.send("[2,\"e1\",\"Authorize\",{}]");
             JsonNode invalid = json(client.next());
-            assertThat(invalid.get(1).asText()).isEqualTo("e1");
-            assertThat(invalid.get(2).asText()).isEqualTo("OccurrenceConstraintViolation");
+            assertThat(invalid.get(1).asString()).isEqualTo("e1");
+            assertThat(invalid.get(2).asString()).isEqualTo("OccurrenceConstraintViolation");
 
             client.send("[2,\"e2\",\"ReserveNow\",{}]");
-            assertThat(json(client.next()).get(2).asText()).isEqualTo("NotImplemented");
+            assertThat(json(client.next()).get(2).asString()).isEqualTo("NotImplemented");
 
             assertThat(client.isOpen()).isTrue();
             client.send("[2,\"ok\",\"Heartbeat\",{}]");
@@ -208,7 +210,7 @@ class OcppGatewayIT {
     void unknownCardIsInvalid() throws Exception {
         try (var client = OcppTestClient.connect(port, "CF-103")) {
             client.send("[2,\"a1\",\"Authorize\",{\"idTag\":\"CARD-BAD\"}]");
-            assertThat(json(client.next()).get(2).at("/idTagInfo/status").asText()).isEqualTo("Invalid");
+            assertThat(json(client.next()).get(2).at("/idTagInfo/status").asString()).isEqualTo("Invalid");
         }
     }
 

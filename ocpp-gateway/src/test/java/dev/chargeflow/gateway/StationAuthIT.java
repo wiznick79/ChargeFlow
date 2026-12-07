@@ -1,11 +1,12 @@
 package dev.chargeflow.gateway;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.chargeflow.common.RedisKeys;
 import dev.chargeflow.common.json.ChargeFlowJson;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -28,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Gateway with {@code chargeflow.gateway.station-auth.enabled=true}: Basic credentials checked against Redis. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@AutoConfigureObservability
+@AutoConfigureMetrics
+@AutoConfigureTracing
 @Testcontainers
 class StationAuthIT {
 
@@ -72,10 +74,10 @@ class StationAuthIT {
         redis.opsForHash().put(RedisKeys.STATION_SECRETS, "CF-201", sha256Hex("good-secret"));
         try (var client = OcppTestClient.connect(port, "CF-201", "good-secret")) {
             client.send("[2,\"b1\",\"BootNotification\",{\"chargePointVendor\":\"Acme\",\"chargePointModel\":\"AC22\"}]");
-            assertThat(json(client.next()).get(2).get("status").asText()).isEqualTo("Accepted");
+            assertThat(json(client.next()).get(2).get("status").asString()).isEqualTo("Accepted");
 
             client.send("[2,\"a1\",\"Authorize\",{\"idTag\":\"CARD-OK\"}]");
-            assertThat(json(client.next()).get(2).at("/idTagInfo/status").asText()).isEqualTo("Accepted");
+            assertThat(json(client.next()).get(2).at("/idTagInfo/status").asString()).isEqualTo("Accepted");
 
             client.send("[2,\"t1\",\"StartTransaction\",{\"connectorId\":1,\"idTag\":\"CARD-OK\",\"meterStart\":1000,\"timestamp\":\"2026-03-01T10:00:00Z\"}]");
             long txId = json(client.next()).get(2).get("transactionId").asLong();

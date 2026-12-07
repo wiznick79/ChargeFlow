@@ -1,10 +1,10 @@
 package dev.chargeflow.common.ocpp;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.JsonNodeFactory;
 import dev.chargeflow.common.json.ChargeFlowJson;
 
 import static dev.chargeflow.common.ocpp.OcppErrorCode.FORMATION_VIOLATION;
@@ -25,7 +25,7 @@ public final class OcppFrameCodec {
         JsonNode root;
         try {
             root = MAPPER.readTree(text);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new OcppProtocolException(FORMATION_VIOLATION, "Frame is not valid JSON");
         }
         if (root == null || !root.isArray()) {
@@ -35,7 +35,7 @@ public final class OcppFrameCodec {
             throw new OcppProtocolException(FORMATION_VIOLATION, "Frame has too few elements");
         }
 
-        String uniqueId = root.get(1).isTextual() ? root.get(1).textValue() : null;
+        String uniqueId = root.get(1).isString() ? root.get(1).stringValue() : null;
         if (uniqueId == null || uniqueId.isEmpty() || uniqueId.length() > MAX_UNIQUE_ID_LENGTH) {
             throw new OcppProtocolException(FORMATION_VIOLATION,
                     "Unique id must be a non-empty string of at most " + MAX_UNIQUE_ID_LENGTH + " characters");
@@ -69,14 +69,14 @@ public final class OcppFrameCodec {
             throw new OcppProtocolException(uniqueId, FORMATION_VIOLATION, "CALL must have 4 elements");
         }
         JsonNode action = root.get(2);
-        if (!action.isTextual() || action.textValue().isBlank()) {
+        if (!action.isString() || action.stringValue().isBlank()) {
             throw new OcppProtocolException(uniqueId, FORMATION_VIOLATION, "CALL action must be a non-empty string");
         }
         JsonNode payload = root.get(3);
         if (!payload.isObject()) {
             throw new OcppProtocolException(uniqueId, FORMATION_VIOLATION, "CALL payload must be a JSON object");
         }
-        return new OcppFrame.Call(uniqueId, action.textValue(), payload);
+        return new OcppFrame.Call(uniqueId, action.stringValue(), payload);
     }
 
     private static OcppFrame.CallResult parseCallResult(String uniqueId, JsonNode root) {
@@ -96,12 +96,12 @@ public final class OcppFrameCodec {
         JsonNode code = root.get(2);
         JsonNode description = root.get(3);
         JsonNode details = root.get(4);
-        if (!code.isTextual() || !description.isTextual()) {
+        if (!code.isString() || !description.isString()) {
             throw new OcppProtocolException(uniqueId, FORMATION_VIOLATION,
                     "CALLERROR code and description must be strings");
         }
-        return new OcppFrame.CallError(uniqueId, OcppErrorCode.fromWireName(code.textValue()),
-                description.textValue(), details.isObject() ? details : JsonNodeFactory.instance.objectNode());
+        return new OcppFrame.CallError(uniqueId, OcppErrorCode.fromWireName(code.stringValue()),
+                description.stringValue(), details.isObject() ? details : JsonNodeFactory.instance.objectNode());
     }
 
     private OcppFrameCodec() {

@@ -21,7 +21,8 @@ pipeline is healthy. The cluster is a laptop-sized local one: the stack must be 
    so the W3C `traceparent` header travels on every record and a consumer span continues the producer's
    trace. `TracePropagationIT` proves it with an in-memory span exporter.
 2. **Export is off by default.** Spans leave the process over OTLP/HTTP only when `TRACING_ENABLED=true`
-   (`management.otlp.tracing.export.enabled`), to `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. The sampling
+   (`management.tracing.export.otlp.enabled`), to `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`
+   (`management.opentelemetry.tracing.export.otlp.endpoint`; Boot 3.5 called these `management.otlp.tracing.*`). The sampling
    probability is `TRACING_SAMPLING` (default 0.1). Local runs and tests need no collector and log no
    export errors. Log lines carry `[application,traceId,spanId]` through `logging.pattern.correlation`.
 3. **Tempo as the trace backend, with no OpenTelemetry Collector.** Services send OTLP straight to

@@ -19,7 +19,7 @@ one port, configuration through environment variables).
    or a prior `mvn package`. Poms are copied before sources and a BuildKit cache mount on `/root/.m2`
    keeps dependencies between builds.
 3. **Layered extraction.** The jar is unpacked with `java -Djarmode=tools -jar app.jar extract --layers`
-   (Spring Boot 3.3+; the old `layertools` mode is gone). The layers (`dependencies`,
+   (Spring Boot 3.3+, still the mode in Boot 4.2; the old `layertools` mode is gone). The layers (`dependencies`,
    `spring-boot-loader`, `snapshot-dependencies`, `application`) are copied from least to most frequently
    changing, so a code change rebuilds and pushes only the small application layer. The extracted
    `app.jar` is a thin launcher whose manifest points at `lib/`.
@@ -43,5 +43,9 @@ one port, configuration through environment variables).
 - Negative: the Dockerfile lists every module's `pom.xml`, so adding a module means touching it.
 - Negative: Alpine uses musl; if a native-library dependency ever needs glibc, switch the run stage to
   the Debian-based JRE image.
+- Since 2026-12-06 the jars are Spring Boot 4.2.0 / Spring Framework 7.1.0 on Tomcat 11 (ADR 0001 update).
+  The Boot 4.2 BOM ships fixed Jackson, Netty, Tomcat and PostgreSQL driver versions, so the root `pom.xml`
+  overrides only lz4-java and snappy-java (kafka-clients 4.4 still pulls older ones). `.trivyignore` no
+  longer needs the two spring-webmvc 6.2 entries.
 - The dev password in compose is the same local-development value as in `application-dev.yml`; real
   environments inject it through the environment (Phase 2 Kubernetes tasks).

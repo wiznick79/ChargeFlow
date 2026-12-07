@@ -1,7 +1,7 @@
 package dev.chargeflow.api.query;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
 import dev.chargeflow.api.model.AnomalyView;
 import dev.chargeflow.api.model.PageResponse;
 import dev.chargeflow.common.json.ChargeFlowJson;
@@ -56,7 +56,7 @@ public class AnomalyQueries {
     private static Map<String, Object> detail(String json) {
         try {
             return ChargeFlowJson.mapper().readValue(json, DETAIL);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Stored anomaly detail is not valid JSON", e);
         }
     }
