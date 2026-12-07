@@ -16,7 +16,9 @@ demonstration backend: there are no end users, only operators, dashboards and ro
 1. **Static tokens, stored hashed.** Each token is configured as `{name, sha256, roles}` where `sha256`
    is the hex SHA-256 of the real token; the plain token never appears in configuration, images or
    logs. Tokens are long random strings, so a fast hash is sufficient (there is nothing to brute-force
-   from a leaked hash, unlike passwords). The filter hashes the presented token and compares it with
+   from a leaked hash, unlike passwords). That argument holds only for long random tokens: nothing
+   rate-limits attempts, so `scripts/azure-deploy.ps1` refuses tokens under 32 characters or with fewer
+   than 12 different characters, and the runbook asks for 43+ random characters from a password manager. The filter hashes the presented token and compares it with
    `MessageDigest.isEqual` against every configured hash without stopping at the first match.
 2. **Two roles.** `read` allows GET/HEAD/OPTIONS; `admin` allows everything. 401 (missing, malformed
    or unknown credential, with `WWW-Authenticate: <scheme>`) and 403 (known token, insufficient role)

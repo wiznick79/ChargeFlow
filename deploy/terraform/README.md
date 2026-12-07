@@ -104,7 +104,7 @@ variables `workload_namespace` / `workload_service_account`.
 | `node_vm_size` | `Standard_D2s_v5` | 2 vCPU / 8 GiB, not burstable: two nodes carry the six services, the add-ons and a rolling update |
 | `node_count` | `2` | fixed size, no autoscaler |
 | `kubernetes_version` | `null` | AKS default of the region |
-| `aks_authorized_ip_ranges` | `[]` | API server allow-list; set it to your IP |
+| `aks_authorized_ip_ranges` | `[]` | API server allow-list; set it to your IP (`scripts/azure-deploy.ps1` passes your current public IPv4 when this file leaves it unset) |
 | `github_repository` | `wiznick79/ChargeFlow` | OIDC subject `repo:<owner>/<repo>:ref:refs/heads/main` |
 | `github_oidc_subject` | `null` | Exact subject to trust instead of the default form; needed when the repository uses GitHub's immutable subject format (`<sub_claim_prefix>:ref:refs/heads/main`) |
 | `workload_namespace`, `workload_service_account` | `chargeflow`, `chargeflow` | federation subject of the chart's pods |

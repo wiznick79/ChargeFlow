@@ -15,6 +15,7 @@ on:
       - 'scripts/terraform-policy-check.ps1'
       - 'scripts/argocd-check.ps1'
       - 'scripts/promote-tag.ps1'
+      - 'scripts/azure-deploy.ps1'
       - '.github/workflows/terraform.yml'
   push:
     branches: [main]
@@ -26,6 +27,7 @@ on:
       - 'scripts/terraform-policy-check.ps1'
       - 'scripts/argocd-check.ps1'
       - 'scripts/promote-tag.ps1'
+      - 'scripts/azure-deploy.ps1'
       - '.github/workflows/terraform.yml'
 
 permissions:
@@ -114,3 +116,9 @@ jobs:
       - name: Argo CD checks
         shell: pwsh
         run: ./scripts/argocd-check.ps1
+
+      # Unit checks of the deploy wrapper's pure helpers (token shape, API server ranges, plan parsing,
+      # config, secret masking). Offline: no Azure login, nothing is deployed.
+      - name: Deploy wrapper self-test
+        shell: pwsh
+        run: ./scripts/azure-deploy.ps1 -SelfTest
