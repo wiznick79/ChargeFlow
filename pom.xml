@@ -43,7 +43,7 @@
              driver versions, so the former overrides of those are gone. Re-check these against the Trivy image scan
              (CI job "images") on every Boot upgrade, and drop an override once kafka-clients ships that version or newer. -->
         <!-- Not managed by the Boot BOM; pulled in by kafka-clients, managed below. -->
-        <lz4-java.version>1.11.4</lz4-java.version>
+        <lz4-java.version>1.15.0</lz4-java.version>
         <snappy-java.version>1.1.10.9</snappy-java.version>
     </properties>
 
