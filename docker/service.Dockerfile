@@ -30,7 +30,10 @@ FROM eclipse-temurin:21-jre-alpine AS run
 ARG PORT=8080
 # The base image is rebuilt less often than Alpine publishes security fixes, and the CI Trivy gate fails
 # on any fixable HIGH finding, so pull the current package versions into the runtime image.
-RUN apk upgrade --no-cache
+# APK_REFRESH changes on every CI run (images.yml passes the run id). Without it the layer cache keeps the
+# result of an old `apk upgrade`, so a package fixed since then (sqlite-libs, December 2026) stays vulnerable.
+ARG APK_REFRESH=local
+RUN echo "apk refresh: ${APK_REFRESH}" && apk upgrade --no-cache
 RUN addgroup -g 10001 chargeflow && adduser -u 10001 -G chargeflow -S -H chargeflow
 WORKDIR /app
 COPY --from=build /extracted/dependencies/ ./
