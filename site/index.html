@@ -50,8 +50,12 @@
   figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
   figure img { display:block; width:100%; height:auto; }
   figcaption { padding:10px 14px; color:var(--muted); font-size:14px; }
-  .shots { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
-  .shots .wide { grid-column:1/-1; }
+  .shots { display:grid; gap:20px; grid-template-columns:1fr; }
+  .shots a.zoom { display:block; cursor:zoom-in; }
+  #lb { position:fixed; inset:0; z-index:20; background:rgba(0,0,0,.88); overflow:auto; display:none; cursor:zoom-out; padding:16px; }
+  #lb.open { display:block; }
+  #lb img { display:block; max-width:none; width:auto; margin:0 auto; border-radius:6px; }
+  #lb .hint { position:fixed; top:10px; right:16px; color:#fff; font-size:13px; background:rgba(0,0,0,.6); padding:4px 10px; border-radius:6px; pointer-events:none; }
   ol.steps { list-style:none; margin:0; padding:0; counter-reset:s; }
   ol.steps li { counter-increment:s; display:grid; grid-template-columns:34px 1fr; gap:14px; padding:12px 0; border-bottom:1px solid var(--line); }
   ol.steps li::before { content:counter(s); width:28px; height:28px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:13px; font-weight:600; }
@@ -68,7 +72,6 @@
   .chip { background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:3px 12px; font-size:13px; color:var(--muted); }
   pre { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow-x:auto; font:13px/1.5 var(--mono); }
   footer { border-top:1px solid var(--line); padding:26px 0 40px; color:var(--muted); font-size:14px; }
-  @media (max-width:640px) { .shots { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
@@ -87,11 +90,11 @@
   <h1>An event-driven backend for an EV charging network</h1>
   <p class="lead">Simulated charging stations speak the public <b>OCPP 1.6J</b> protocol. The backend turns their messages into
   charging sessions and priced charge detail records, keeps live station state in Redis, and serves a REST API, a dashboard
-  and an <b>OCPI 2.2.1</b> roaming interface. Java 21, Spring Boot, Kafka, PostgreSQL, Redis, Kubernetes, Terraform and Azure.</p>
+  and an <b>OCPI 2.2.1</b> roaming interface. Java 21, Spring Boot 4.2, Kafka, PostgreSQL, Redis, Kubernetes, Terraform and Azure.</p>
   <div class="btns">
     <a class="btn primary" href="map.html">Open the interactive architecture map</a>
     <a class="btn" href="https://github.com/wiznick79/ChargeFlow">Source code on GitHub</a>
-    <a class="btn" href="https://github.com/wiznick79/ChargeFlow/tree/main/docs/adr">18 design decision records</a>
+    <a class="btn" href="https://github.com/wiznick79/ChargeFlow/tree/main/docs/adr">22 design decision records</a>
   </div>
   <div class="notice">
     <b>The live demo is not running.</b>
@@ -106,7 +109,7 @@
   <p class="sub">A portfolio project built to show how a real event-driven system is designed, tested, deployed and operated, not only that it runs.</p>
   <div class="stats">
     <div class="stat"><b>6</b><span>services plus a station simulator</span></div>
-    <div class="stat"><b>18</b><span>architecture decision records</span></div>
+    <div class="stat"><b>22</b><span>architecture decision records</span></div>
     <div class="stat"><b>3</b><span>runtimes: local, kind, Azure</span></div>
     <div class="stat"><b>2 s</b><span>event-latency SLO, 99 %</span></div>
   </div>
@@ -187,11 +190,13 @@
     <div class="box"><h3>Transactional outbox</h3>
       <p>Billing writes the CDR and its announcement together, and a relay publishes it, so a crash can neither lose the event nor announce something that did not commit. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0004-billing-model.md">ADR 0004</a></p></div>
     <div class="box"><h3>Security</h3>
-      <p>Hashed static tokens with read and admin roles, per-station secrets over OCPP Basic auth, fleet and card spend limits, and a test that a read token cannot reach the actuator through a path trick on real Tomcat. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0010-authentication.md">ADR 0010</a></p></div>
+      <p>Hashed static tokens with read and admin roles, per-station secrets over OCPP Basic auth, fleet and card spend limits, and a test that a read token cannot reach the actuator through a path trick on real Tomcat. Station-controlled text is sanitised before it reaches the logs or metric labels. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0010-authentication.md">ADR 0010</a></p></div>
+    <div class="box"><h3>Least privilege on Azure</h3>
+      <p>One PostgreSQL role per service with verified TLS, a separate identity and vault for the one job that needs the database admin, and ingress NetworkPolicies so only the intended pods can reach each service. Found by a security review of my own project. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0021-postgres-service-roles.md">ADR 0021</a>, <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0022-db-admin-identity.md">0022</a>, <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0020-network-policies.md">0020</a></p></div>
     <div class="box"><h3>Roaming and anomalies</h3>
       <p>A pull-only OCPI 2.2.1 CPO interface (Locations with live status, CDRs) and three fixed anomaly rules that report but never block. <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0012-ocpi-slice.md">ADR 0012</a>, <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0013-anomaly-rules.md">ADR 0013</a></p></div>
     <div class="box"><h3>Tested against the real thing</h3>
-      <p>Integration tests use real PostgreSQL, Redis and Kafka containers (Testcontainers). An end-to-end test launches the actual service jars and the simulator. CI builds, scans images (Trivy) and promotes the image tag.</p></div>
+      <p>Integration tests use real PostgreSQL, Redis and Kafka containers (Testcontainers). An end-to-end test launches the actual service jars and the simulator. CI builds, scans images (Trivy) and promotes the image tag. Every GitHub Action is pinned to a commit SHA and Dependabot keeps them current. The project was migrated to Spring Boot 4.2 when 3.5 reached end of OSS support (<a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0001-maven-multi-module-monorepo.md">ADR 0001</a>).</p></div>
   </div>
 </section>
 
@@ -204,23 +209,23 @@
     <tr><td>3 listener threads</td><td><span class="pill ok">held</span></td><td><span class="pill bad">failed</span> in 2 of 4 runs</td><td><span class="pill bad">failed</span> (SLI 0.09)</td></tr>
     <tr><td>6 listener threads</td><td>n/a</td><td><span class="pill ok">held</span> (SLI 1)</td><td><span class="pill bad">failed</span> (SLI 0.51)</td></tr>
   </table>
-  <p class="sub" style="margin-top:12px">The OCPP round trip never came close to its limit (p95 at most 9 ms). The evidence points to the number of consumer threads, not database commit latency, as the bottleneck.
+  <p class="sub" style="margin-top:12px">The OCPP round trip never came close to its limit (p95 at most 9 ms). The evidence points to the number of consumer threads, not database commit latency, as the bottleneck. These runs were made on the Spring Boot 3.5 build, before the migration to 4.2, and have not been repeated since.
   I kept the failures in the write-up on purpose.</p>
 </section>
 
 <section id="azure">
   <h2>Deployed on Azure, then torn down</h2>
-  <p class="sub">The runbook was applied for real on an Azure for Students subscription, twice, and the results are recorded in <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/azure.md">docs/azure.md</a>.</p>
+  <p class="sub">The runbook was applied for real four times (2 to 5 December 2026) on an Azure for Students subscription, and the results are recorded in <a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/azure.md">docs/azure.md</a>.</p>
   <div class="grid">
     <div class="box"><h3>What ran</h3>
       <ul><li>AKS with two small burstable nodes, managed PostgreSQL and Redis, Event Hubs as Kafka</li>
       <li>Argo CD deploying from git; GitHub Actions promoting image tags</li>
       <li>Ingress with a production Let's Encrypt certificate</li>
-      <li>The dashboard with live traffic from a local simulator, behind a read-only demo token</li></ul></div>
+      <li>The dashboard with live traffic, behind a read-only demo token, from simulated stations running inside the cluster (<a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0019-in-cluster-simulator.md">ADR 0019</a>), so no laptop is needed</li><li>One command (<code>scripts/azure-deploy.ps1</code>) that deploys and tears everything down; the real run found two bugs in it, now fixed</li></ul></div>
     <div class="box"><h3>What I learned</h3>
       <p>The write-up lists what differed from the plan: restricted VM families on the student quota, RBAC propagation delays, a dashboard that could not be opened by a browser until the access model was changed (<a href="https://github.com/wiznick79/ChargeFlow/blob/main/docs/adr/0018-azure-dashboard-access.md">ADR 0018</a>), and an intermittent AKS delete block.</p></div>
     <div class="box"><h3>Teardown</h3>
-      <p>Everything is destroyed afterwards (50 resources in one clean run), leaving only the state storage. Hence "deployed on request".</p></div>
+      <p>Everything is destroyed afterwards (50 resources in one clean run, and the one-command wrapper did it cleanly on the fourth apply), leaving only the state storage. Hence "deployed on request".</p></div>
   </div>
 </section>
 
@@ -228,23 +233,23 @@
   <h2>Screenshots</h2>
   <p class="sub">From the running system (local demo for the dashboard, local Kubernetes with observability for the others).</p>
   <div class="shots">
-    <figure class="wide"><img src="img/dashboard.jpg" alt="The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue" loading="lazy">
-      <figcaption>The dashboard: four simulated stations, live connector status, sessions, priced CDRs and revenue.</figcaption></figure>
-    <figure><img src="img/grafana-slo-dashboard.png" alt="Grafana dashboard showing the event-latency SLO" loading="lazy">
-      <figcaption>Grafana: the event-latency SLO dashboard.</figcaption></figure>
-    <figure><img src="img/tempo-trace-gateway-session-billing.png" alt="Tempo trace across gateway, session and billing services" loading="lazy">
-      <figcaption>Tempo: one trace from gateway through session to billing.</figcaption></figure>
+    <figure><a class="zoom" href="img/dashboard.jpg" title="Click to enlarge"><img src="img/dashboard.jpg" alt="The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue" loading="lazy"></a>
+      <figcaption>Click to enlarge. The dashboard: four simulated stations, live connector status, sessions, priced CDRs and revenue.</figcaption></figure>
+    <figure><a class="zoom" href="img/grafana-slo-dashboard.png" title="Click to enlarge"><img src="img/grafana-slo-dashboard.png" alt="Grafana dashboard showing the event-latency SLO" loading="lazy"></a>
+      <figcaption>Click to enlarge. Grafana: the event-latency SLO dashboard.</figcaption></figure>
+    <figure><a class="zoom" href="img/tempo-trace-gateway-session-billing.png" title="Click to enlarge"><img src="img/tempo-trace-gateway-session-billing.png" alt="Tempo trace across gateway, session and billing services" loading="lazy"></a>
+      <figcaption>Click to enlarge. Tempo: one trace from gateway through session to billing.</figcaption></figure>
   </div>
 </section>
 
 <section id="stack">
   <h2>Tech stack</h2>
   <div class="chips" style="margin-bottom:22px">
-    <span class="chip">Java 21</span><span class="chip">Spring Boot 3.5</span><span class="chip">Virtual threads</span>
-    <span class="chip">Apache Kafka (KRaft)</span><span class="chip">PostgreSQL 16</span><span class="chip">Redis</span>
+    <span class="chip">Java 21</span><span class="chip">Spring Boot 4.2</span><span class="chip">Spring Framework 7.1</span><span class="chip">Jackson 3</span><span class="chip">Virtual threads</span>
+    <span class="chip">Apache Kafka (KRaft)</span><span class="chip">PostgreSQL 16</span><span class="chip">Redis 7</span>
     <span class="chip">Flyway</span><span class="chip">Testcontainers</span><span class="chip">OCPP 1.6J</span><span class="chip">OCPI 2.2.1</span>
     <span class="chip">Docker</span><span class="chip">Helm</span><span class="chip">Kubernetes (kind, AKS)</span>
-    <span class="chip">Terraform</span><span class="chip">Argo CD</span><span class="chip">GitHub Actions</span><span class="chip">Trivy</span>
+    <span class="chip">Terraform</span><span class="chip">Cilium NetworkPolicies</span><span class="chip">Dependabot</span><span class="chip">Argo CD</span><span class="chip">GitHub Actions</span><span class="chip">Trivy</span>
     <span class="chip">Prometheus</span><span class="chip">Grafana</span><span class="chip">Tempo</span><span class="chip">k6</span>
   </div>
   <p class="sub">Want to run it yourself? With JDK 21, Maven and Docker, one command starts everything and opens the dashboard:</p>
@@ -259,5 +264,20 @@ cd ChargeFlow
   ChargeFlow is a personal portfolio project by Nikolaos Perris. No real stations, drivers or payments are involved; all data is simulated.
   <a href="https://github.com/wiznick79/ChargeFlow">GitHub</a> · <a href="https://www.wiznick.net">wiznick.net</a>
 </div></footer>
+<div id="lb" role="dialog" aria-label="Enlarged screenshot"><span class="hint">Click or press Esc to close</span><img alt=""></div>
+<script>
+(function () {
+  var lb = document.getElementById('lb'), big = lb.querySelector('img');
+  function close() { lb.classList.remove('open'); big.removeAttribute('src'); document.body.style.overflow = ''; }
+  document.querySelectorAll('a.zoom').forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault(); big.src = a.href; big.alt = a.querySelector('img').alt;
+      lb.classList.add('open'); lb.scrollTop = 0; document.body.style.overflow = 'hidden';
+    });
+  });
+  lb.addEventListener('click', close);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+})();
+</script>
 </body>
 </html>
