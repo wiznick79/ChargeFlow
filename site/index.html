@@ -50,8 +50,12 @@
   figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
   figure img { display:block; width:100%; height:auto; }
   figcaption { padding:10px 14px; color:var(--muted); font-size:14px; }
-  .shots { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
-  .shots .wide { grid-column:1/-1; }
+  .shots { display:grid; gap:20px; grid-template-columns:1fr; }
+  .shots a.zoom { display:block; cursor:zoom-in; }
+  #lb { position:fixed; inset:0; z-index:20; background:rgba(0,0,0,.88); overflow:auto; display:none; cursor:zoom-out; padding:16px; }
+  #lb.open { display:block; }
+  #lb img { display:block; max-width:none; width:auto; margin:0 auto; border-radius:6px; }
+  #lb .hint { position:fixed; top:10px; right:16px; color:#fff; font-size:13px; background:rgba(0,0,0,.6); padding:4px 10px; border-radius:6px; pointer-events:none; }
   ol.steps { list-style:none; margin:0; padding:0; counter-reset:s; }
   ol.steps li { counter-increment:s; display:grid; grid-template-columns:34px 1fr; gap:14px; padding:12px 0; border-bottom:1px solid var(--line); }
   ol.steps li::before { content:counter(s); width:28px; height:28px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:13px; font-weight:600; }
@@ -68,7 +72,6 @@
   .chip { background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:3px 12px; font-size:13px; color:var(--muted); }
   pre { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow-x:auto; font:13px/1.5 var(--mono); }
   footer { border-top:1px solid var(--line); padding:26px 0 40px; color:var(--muted); font-size:14px; }
-  @media (max-width:640px) { .shots { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
@@ -230,12 +233,12 @@
   <h2>Screenshots</h2>
   <p class="sub">From the running system (local demo for the dashboard, local Kubernetes with observability for the others).</p>
   <div class="shots">
-    <figure class="wide"><img src="img/dashboard.jpg" alt="The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue" loading="lazy">
-      <figcaption>The dashboard: four simulated stations, live connector status, sessions, priced CDRs and revenue.</figcaption></figure>
-    <figure><img src="img/grafana-slo-dashboard.png" alt="Grafana dashboard showing the event-latency SLO" loading="lazy">
-      <figcaption>Grafana: the event-latency SLO dashboard.</figcaption></figure>
-    <figure><img src="img/tempo-trace-gateway-session-billing.png" alt="Tempo trace across gateway, session and billing services" loading="lazy">
-      <figcaption>Tempo: one trace from gateway through session to billing.</figcaption></figure>
+    <figure><a class="zoom" href="img/dashboard.jpg" title="Click to enlarge"><img src="img/dashboard.jpg" alt="The ChargeFlow dashboard with four simulated stations, live connector status, sessions and revenue" loading="lazy"></a>
+      <figcaption>Click to enlarge. The dashboard: four simulated stations, live connector status, sessions, priced CDRs and revenue.</figcaption></figure>
+    <figure><a class="zoom" href="img/grafana-slo-dashboard.png" title="Click to enlarge"><img src="img/grafana-slo-dashboard.png" alt="Grafana dashboard showing the event-latency SLO" loading="lazy"></a>
+      <figcaption>Click to enlarge. Grafana: the event-latency SLO dashboard.</figcaption></figure>
+    <figure><a class="zoom" href="img/tempo-trace-gateway-session-billing.png" title="Click to enlarge"><img src="img/tempo-trace-gateway-session-billing.png" alt="Tempo trace across gateway, session and billing services" loading="lazy"></a>
+      <figcaption>Click to enlarge. Tempo: one trace from gateway through session to billing.</figcaption></figure>
   </div>
 </section>
 
@@ -261,5 +264,20 @@ cd ChargeFlow
   ChargeFlow is a personal portfolio project by Nikolaos Perris. No real stations, drivers or payments are involved; all data is simulated.
   <a href="https://github.com/wiznick79/ChargeFlow">GitHub</a> · <a href="https://www.wiznick.net">wiznick.net</a>
 </div></footer>
+<div id="lb" role="dialog" aria-label="Enlarged screenshot"><span class="hint">Click or press Esc to close</span><img alt=""></div>
+<script>
+(function () {
+  var lb = document.getElementById('lb'), big = lb.querySelector('img');
+  function close() { lb.classList.remove('open'); big.removeAttribute('src'); document.body.style.overflow = ''; }
+  document.querySelectorAll('a.zoom').forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault(); big.src = a.href; big.alt = a.querySelector('img').alt;
+      lb.classList.add('open'); lb.scrollTop = 0; document.body.style.overflow = 'hidden';
+    });
+  });
+  lb.addEventListener('click', close);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+})();
+</script>
 </body>
 </html>
