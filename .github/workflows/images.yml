@@ -60,6 +60,7 @@ jobs:
           build-args: |
             MODULE=${{ matrix.module }}
             PORT=${{ matrix.port }}
+            APK_REFRESH=${{ github.run_id }}
           load: true
           tags: ${{ env.LOCAL_IMAGE }}
           cache-from: type=gha,scope=${{ matrix.module }}
